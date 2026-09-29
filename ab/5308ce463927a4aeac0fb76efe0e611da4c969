@@ -1,0 +1,24 @@
+libs/sdk/src/react/stream.lgp.tsx
+  s_aea60a5f7a27f5::t_66241105231aba 473-477,495-499,501-506
+libs/sdk/src/ui/orchestrator.ts
+  s_aea60a5f7a27f5::t_a8b7f5acba76b2 1279
+  s_aea60a5f7a27f5::t_d3d64e29ae9465 806-811,832-836,838-843
+.changeset/few-needles-take.md
+  s_aea60a5f7a27f5::t_00715b8f468b79 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "ab5308ce463927a4aeac0fb76efe0e611da4c969",
+  "prompts": {},
+  "sessions": {
+    "s_aea60a5f7a27f5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3212f29-9a79-494c-96f8-74ff068cbb4c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "gdibben <gethin.dibben@langchain.dev>"
+    }
+  }
+}
