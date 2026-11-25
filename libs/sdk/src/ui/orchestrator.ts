@@ -73,6 +73,7 @@ import {
   runStartValues,
   snapshotKeys,
   type OptimisticKeySnapshot,
+  type PreparedOptimisticInput,
 } from "./optimistic-input.js";
 import {
   MessageMetadataTracker,
@@ -1373,6 +1374,52 @@ export class StreamOrchestrator<
   }
 
   /**
+   * The messages of a joined run's input when nothing shown holds them yet:
+   * the head shown is not one the run wrote, and no message shown has the id
+   * of one of them. A run that streams no `values` shows its input only from
+   * the read after it otherwise.
+   */
+  #unshownInput(
+    runId: string,
+    input: unknown
+  ): PreparedOptimisticInput | undefined {
+    const prepared = prepareSubmitInput(
+      input,
+      this.#accessors.getMessagesKey()
+    );
+    if (prepared == null || prepared.optimisticMessages.length === 0) {
+      return undefined;
+    }
+    const head = this.#history.data?.at(0)?.metadata as
+      | { run_id?: unknown }
+      | null
+      | undefined;
+    if (head?.run_id === runId) return undefined;
+    const ids = new Set(prepared.echoedIds);
+    const shown = this.#getMessages(this.values);
+    if (shown.some(({ id }) => id != null && ids.has(id))) return undefined;
+    return prepared;
+  }
+
+  /**
+   * Shows a joined run's input after the messages shown, until the run's
+   * `values` or the read after it replace it.
+   */
+  #showJoinedInput(input: PreparedOptimisticInput): void {
+    this.stream.setStreamValues(() =>
+      runStartValues(
+        { ...this.historyValues, ...this.stream.values },
+        { ...input, extraValues: {} },
+        undefined,
+        {
+          get: (values) => this.#getMessages(values),
+          set: (values, messages) => this.#setMessages(values, messages),
+        }
+      )
+    );
+  }
+
+  /**
    * Calls an `onFinish` that takes no state. What it throws comes back, to
    * throw once the read after the run is done: the run still ends as an
    * error, and the read still shows the head.
@@ -2358,7 +2405,9 @@ export class StreamOrchestrator<
       async (signal: AbortSignal) => {
         clearStarting();
         this.#runStarted(tid);
-        this.#startTurn(input, true);
+        // A run 1.x started keeps what is shown until it ends.
+        const unshownInput = v3 ? undefined : this.#unshownInput(runId, input);
+        this.#startTurn(input, unshownInput == null);
         run.signal = signal;
         releaseStream = holdStream();
         if (own) this.#streamingRunId = runId;
@@ -2368,6 +2417,7 @@ export class StreamOrchestrator<
           await this.#runEnd.catch(() => undefined);
           if (!this.#disposed) this.#options.onCreated?.(callbackMeta);
         }
+        if (unshownInput != null) this.#showJoinedInput(unshownInput);
         const mode = v3
           ? { filtered: false, subgraphs: false }
           : this.#options.scopedSubagents

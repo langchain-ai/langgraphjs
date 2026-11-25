@@ -3909,6 +3909,40 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it("doesn't show again the input of a running run whose step it read", async () => {
+      (client.threads.getState as Mock).mockResolvedValue({
+        ...createThreadState({
+          messages: [{ id: "h1", type: "human", content: "from slack" }],
+        }),
+        metadata: { run_id: "run-9" },
+      });
+      listRuns([
+        {
+          run_id: "run-9",
+          kwargs: {
+            input: { messages: [{ role: "user", content: "from slack" }] },
+          },
+        },
+      ]);
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        new Promise(() => {})
+      );
+      const orch = orchestrator();
+
+      orch.initThreadId("t1");
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
+      );
+      orch.dispose();
+    });
+
     it("with durableRuns false, loads a thread without asking for its runs", async () => {
       const orch = orchestrator({ durableRuns: false });
 
@@ -8082,6 +8116,78 @@ describe("StreamOrchestrator runs", () => {
       );
       expect(orch.isLoading).toBe(true);
       expect(open()).toBeUndefined();
+      orch.dispose();
+    });
+
+    it("shows the input of a run started elsewhere until the read after it", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: { messages: [{ role: "user", content: "from slack" }] },
+        },
+      });
+      const ended = deferred();
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        ended.promise
+      );
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(
+          orch.messageInstances.map((m) => [m.getType(), m.content])
+        ).toEqual([
+          ["human", "from slack"],
+          ["ai", "On it"],
+        ])
+      );
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [
+            { id: "h1", type: "human", content: "from slack" },
+            { id: "a1", type: "ai", content: "On it" },
+          ],
+        })
+      );
+      ended.resolve();
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
+      );
+      orch.dispose();
+    });
+
+    it("shows a joined run's values in place of its input", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: { messages: [{ role: "user", content: "from slack" }] },
+        },
+      });
+      mockJoinStream([
+        {
+          event: "values",
+          data: {
+            messages: [{ id: "h1", type: "human", content: "from slack" }],
+          },
+        },
+      ]);
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1"])
+      );
       orch.dispose();
     });
 
