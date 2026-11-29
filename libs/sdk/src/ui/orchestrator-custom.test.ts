@@ -1,5 +1,6 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { CustomStreamOrchestrator } from "./orchestrator-custom.js";
+import { queueTask } from "./utils.js";
 import type { AnyStreamCustomOptions } from "./types.js";
 
 type TestState = {
@@ -1309,7 +1310,7 @@ describe("CustomStreamOrchestrator", () => {
     it("disposes a tick after activate()'s cleanup, unless activated again", async () => {
       const orch = new CustomStreamOrchestrator<TestState>(createOptions());
       const stop = vi.spyOn(orch.stream, "stop").mockResolvedValue(undefined);
-      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const tick = () => new Promise<void>((resolve) => queueTask(resolve));
 
       orch.activate()();
       orch.activate();
@@ -1318,6 +1319,20 @@ describe("CustomStreamOrchestrator", () => {
 
       orch.activate()();
       await tick();
+      expect(stop).toHaveBeenCalled();
+    });
+
+    it("disposes after activate()'s cleanup even when other code clears every pending timer", async () => {
+      const orch = new CustomStreamOrchestrator<TestState>(createOptions());
+      const stop = vi.spyOn(orch.stream, "stop").mockResolvedValue(undefined);
+
+      const release = orch.activate();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      release();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => queueTask(resolve));
+
       expect(stop).toHaveBeenCalled();
     });
   });

@@ -15,6 +15,7 @@ import {
 } from "./orchestrator.js";
 import type { AnyStreamOptions } from "./types.js";
 import { ThreadCache } from "./thread-cache.js";
+import { queueTask } from "./utils.js";
 import { Client } from "../client.js";
 import type { HeadlessToolImplementation } from "../headless-tools.js";
 import { HumanMessage } from "@langchain/core/messages";
@@ -6852,26 +6853,38 @@ describe("StreamOrchestrator runs", () => {
   });
 
   describe("activate()", () => {
-    it("survives StrictMode's remount, and the last release disposes", () => {
-      vi.useFakeTimers();
-      try {
-        const orch = orchestrator();
-        const listener = vi.fn();
-        orch.subscribe(listener);
+    const nextTask = () => new Promise<void>((resolve) => queueTask(resolve));
 
-        orch.activate()();
-        const release = orch.activate();
-        vi.runAllTimers();
-        orch.setBranch("a");
-        expect(listener).toHaveBeenCalledOnce();
+    it("survives StrictMode's remount, and the last release disposes", async () => {
+      const orch = orchestrator();
+      const listener = vi.fn();
+      orch.subscribe(listener);
 
-        release();
-        vi.runAllTimers();
-        orch.setBranch("b");
-        expect(listener).toHaveBeenCalledOnce();
-      } finally {
-        vi.useRealTimers();
-      }
+      orch.activate()();
+      const release = orch.activate();
+      await nextTask();
+      orch.setBranch("a");
+      expect(listener).toHaveBeenCalledOnce();
+
+      release();
+      await nextTask();
+      orch.setBranch("b");
+      expect(listener).toHaveBeenCalledOnce();
+    });
+
+    it("disposes on release even when other code clears every pending timer", async () => {
+      const orch = orchestrator();
+      const listener = vi.fn();
+      orch.subscribe(listener);
+
+      const release = orch.activate();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      release();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      await nextTask();
+      orch.setBranch("a");
+      expect(listener).not.toHaveBeenCalled();
     });
   });
 

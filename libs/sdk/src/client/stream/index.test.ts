@@ -1,5 +1,5 @@
 import type { Event } from "@langchain/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ProtocolError,
@@ -10,6 +10,7 @@ import {
 } from "./index.js";
 import { ToolCallAssembler } from "./handles/tools.js";
 import type { ThreadExtension } from "./types.js";
+import { queueTask } from "../../ui/utils.js";
 import {
   MockSseTransport,
   MockTransport,
@@ -775,6 +776,41 @@ describe("thread.extensions projection", () => {
     expect(items).toEqual([{ step: 1 }, { step: 2 }]);
     await expect(activity).resolves.toEqual({ step: 2 });
   });
+
+  it("resolves a late-constructed handle at the replayed run end even when other code clears every pending timer", async () => {
+    const transport = new MockSseTransport();
+    const thread = new ThreadStream<{ activity: { step: number } }>(transport, {
+      assistantId: "test-agent",
+    });
+    await thread.run.start({ input: {} });
+    transport.pushEvent(
+      eventOf(
+        "custom",
+        { name: "activity", payload: { step: 1 } },
+        { namespace: [], seq: 1 }
+      )
+    );
+    transport.pushEvent(
+      eventOf(
+        "lifecycle",
+        { event: "completed" },
+        { namespace: [], seq: 2 }
+      )
+    );
+    await new Promise((r) => setTimeout(r, 0));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const activity = thread.extensions.activity;
+    await new Promise<void>((resolve) => queueTask(resolve));
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    const outcome = await Promise.race([
+      activity,
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(outcome).toEqual({ step: 1 });
+  });
 });
 
 describe("ProtocolError", () => {
@@ -1066,6 +1102,30 @@ describe("thread.values projection", () => {
 
     const final = await thread.output;
     expect(final).toEqual({ step: 2 });
+  });
+
+  it("resolves output at the end of a run even when other code clears every pending timer", async () => {
+    const transport = new MockTransport();
+    const thread = new ThreadStream(transport, { assistantId: "test-agent" });
+    void thread.values;
+    await new Promise((r) => setTimeout(r, 0));
+
+    transport.pushEvent(
+      eventOf("values", { step: 1 }, { namespace: [], seq: 1 })
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    transport.pushEvent(
+      eventOf("lifecycle", { event: "completed" }, { namespace: [], seq: 2 })
+    );
+    await new Promise<void>((resolve) => queueTask(resolve));
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    const outcome = await Promise.race([
+      thread.output,
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(outcome).toEqual({ step: 1 });
   });
 });
 
