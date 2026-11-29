@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { StreamController } from "./controller.js";
 import { toolCallsProjection } from "./projections/tool-calls.js";
 import type { ThreadStream } from "../client/stream/index.js";
+import { queueTask } from "../ui/utils.js";
 
 interface State {
   messages?: unknown[];
@@ -250,6 +251,13 @@ function namespacedLifecycleEvent(
     },
   } as Event;
 }
+
+const nextTask = () => new Promise<void>((resolve) => queueTask(resolve));
+
+// A flush timer left from before (hydrate() leaves one) would otherwise commit
+// values that a test expects only the end of the run to commit.
+const firePendingTimers = () =>
+  new Promise((resolve) => setTimeout(resolve, 0));
 
 async function waitForExpectation(
   assertion: () => void,
@@ -712,6 +720,232 @@ describe("StreamController", () => {
     rootSubscription.push(lifecycleEvent("completed", 2));
     await waitForExpectation(() => {
       expect(onCompleted).toHaveBeenCalledWith({ reason: "success" });
+    });
+
+    await controller.dispose();
+  });
+
+  it("ends an observed run with its last values when other code clears every pending timer", async () => {
+    const rootSubscription = makePushableSubscription();
+    const onCompleted = vi.fn();
+    const thread = {
+      subscribe: vi.fn(async () => rootSubscription),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn(() => vi.fn()),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, next: ["agent"] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+    const controller = new StreamController<State, unknown>({
+      assistantId: "deep-agent",
+      client: client as never,
+      threadId: "thread-1",
+      onCompleted,
+    });
+    await controller.hydrationPromise;
+    await rootSubscription.started;
+    rootSubscription.push(lifecycleEvent("running", 1));
+    await waitForExpectation(() => {
+      expect(controller.rootStore.getSnapshot().isLoading).toBe(true);
+    });
+    const messageIdsWhenIdle: unknown[][] = [];
+    controller.rootStore.subscribe(() => {
+      const snapshot = controller.rootStore.getSnapshot();
+      if (!snapshot.isLoading) {
+        messageIdsWhenIdle.push(snapshot.messages.map((m) => m.id));
+      }
+    });
+
+    await firePendingTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootSubscription.push(
+      valuesEvent([{ type: "ai", id: "ai-1", content: "done" }], 2)
+    );
+    rootSubscription.push(lifecycleEvent("completed", 3));
+    await nextTask();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => {
+      expect(onCompleted).toHaveBeenCalledWith({ reason: "success" });
+    });
+    expect(messageIdsWhenIdle[0]).toEqual(["ai-1"]);
+
+    await controller.dispose();
+  });
+
+  it("settles submit() with the run's last values when other code clears every pending timer", async () => {
+    const rootSubscription = makePushableSubscription();
+    const thread = {
+      subscribe: vi.fn(async () => rootSubscription),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn(() => vi.fn()),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      submitRun: vi.fn(async () => ({ run_id: "run-1" })),
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({
+          values: { messages: [] },
+          next: [],
+          tasks: [],
+        })),
+        getHistory: vi.fn(async () => []),
+        stream: vi.fn(() => thread),
+      },
+    };
+    const controller = new StreamController<State>({
+      assistantId: "agent",
+      client: client as never,
+      threadId: "thread-idle",
+    });
+    await controller.hydrationPromise;
+
+    const submitted = controller.submit({ messages: [] });
+    await rootSubscription.started;
+    const messageIdsWhenIdle: unknown[][] = [];
+    controller.rootStore.subscribe(() => {
+      const snapshot = controller.rootStore.getSnapshot();
+      if (!snapshot.isLoading) {
+        messageIdsWhenIdle.push(snapshot.messages.map((m) => m.id));
+      }
+    });
+
+    await firePendingTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootSubscription.push(runLifecycleEvent("run-1", "running", 1));
+    rootSubscription.push(
+      valuesEvent([{ type: "ai", id: "ai-1", content: "done" }], 2)
+    );
+    rootSubscription.push(runLifecycleEvent("run-1", "completed", 3));
+    await nextTask();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => {
+      expect(controller.rootStore.getSnapshot().isLoading).toBe(false);
+    });
+    await submitted;
+    expect(messageIdsWhenIdle[0]).toEqual(["ai-1"]);
+
+    await controller.dispose();
+  });
+
+  it("settles submit() when a store listener throws on the run's last values", async () => {
+    const rootSubscription = makePushableSubscription();
+    const thread = {
+      subscribe: vi.fn(async () => rootSubscription),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn(() => vi.fn()),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      submitRun: vi.fn(async () => ({ run_id: "run-1" })),
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({
+          values: { messages: [] },
+          next: [],
+          tasks: [],
+        })),
+        getHistory: vi.fn(async () => []),
+        stream: vi.fn(() => thread),
+      },
+    };
+    const controller = new StreamController<State>({
+      assistantId: "agent",
+      client: client as never,
+      threadId: "thread-idle",
+    });
+    await controller.hydrationPromise;
+
+    const submitted = controller.submit({ messages: [] });
+    await rootSubscription.started;
+    let thrown = false;
+    controller.rootStore.subscribe(() => {
+      if (!thrown && controller.rootStore.getSnapshot().messages.length > 0) {
+        thrown = true;
+        throw new Error("listener failed");
+      }
+    });
+
+    await firePendingTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootSubscription.push(runLifecycleEvent("run-1", "running", 1));
+    rootSubscription.push(
+      valuesEvent([{ type: "ai", id: "ai-1", content: "done" }], 2)
+    );
+    rootSubscription.push(runLifecycleEvent("run-1", "completed", 3));
+    await nextTask();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => {
+      expect(controller.rootStore.getSnapshot().isLoading).toBe(false);
+    });
+    await submitted;
+    expect(thrown).toBe(true);
+
+    await controller.dispose();
+  });
+
+  it("calls onCompleted after the run's last values land when the next run starts at once", async () => {
+    const rootSubscription = makePushableSubscription();
+    const messageIdsOnCompleted: unknown[][] = [];
+    const thread = {
+      subscribe: vi.fn(async () => rootSubscription),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn(() => vi.fn()),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, next: ["agent"] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+    const controller: StreamController<State, unknown> = new StreamController<
+      State,
+      unknown
+    >({
+      assistantId: "deep-agent",
+      client: client as never,
+      threadId: "thread-1",
+      onCompleted: () => {
+        messageIdsOnCompleted.push(
+          controller.rootStore.getSnapshot().messages.map((m) => m.id)
+        );
+      },
+    });
+    await controller.hydrationPromise;
+    await rootSubscription.started;
+    rootSubscription.push(runLifecycleEvent("run-1", "running", 1));
+    await waitForExpectation(() => {
+      expect(controller.rootStore.getSnapshot().isLoading).toBe(true);
+    });
+
+    await firePendingTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootSubscription.push(
+      valuesEvent([{ type: "ai", id: "ai-1", content: "done" }], 2)
+    );
+    rootSubscription.push(runLifecycleEvent("run-1", "completed", 3));
+    rootSubscription.push(runLifecycleEvent("run-2", "running", 4));
+    await nextTask();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => {
+      expect(messageIdsOnCompleted).toEqual([["ai-1"]]);
     });
 
     await controller.dispose();

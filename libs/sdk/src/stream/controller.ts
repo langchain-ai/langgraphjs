@@ -44,6 +44,7 @@ import { normalizeHitlResponseForServer } from "../ui/hitl-interrupt-payload.js"
 import type { Message } from "../types.messages.js";
 import { DEFAULT_MESSAGES_KEY } from "../ui/constants.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { ensureMessageInstances } from "../ui/message-coercion.js";
 import { SubagentDiscovery, type SubagentMap } from "./discovery/index.js";
@@ -493,6 +494,7 @@ export class StreamController<
       // event here can't leave the flag stuck.
       ignore: (event) => this.#submittedRunMatch(event) != null,
       runId: (event) => synthesizedEventRunId(event.event_id),
+      defer: (callback) => this.#afterRootFlush(callback),
     });
     this.messageMetadataStore = this.#messageMetadata.store;
     this.queueStore = new StreamStore<SubmissionQueueSnapshot<StateType>>(
@@ -1391,7 +1393,7 @@ export class StreamController<
     if (runId != null && runId === this.#activeRunId) {
       this.#activeRunId = undefined;
     }
-    setTimeout(() => {
+    this.#afterRootFlush(() => {
       if (this.#disposed) return;
       try {
         this.#options.onCompleted?.(
@@ -1400,7 +1402,25 @@ export class StreamController<
       } catch {
         /* caller-supplied callback errors must not crash the stream */
       }
-    }, 0);
+    });
+  }
+
+  /**
+   * Runs `callback` in a later task, after committing root messages and
+   * values still waiting on a timer. Other code can clear a timer, and
+   * nothing would run `callback` again, so this uses `queueTask`. That can
+   * run ahead of the timer that commits those values, which is why they're
+   * committed here first.
+   */
+  #afterRootFlush(callback: () => void): void {
+    queueTask(() => {
+      try {
+        this.#rootMessages.flush();
+      } catch {
+        /* a throwing store listener must not stop the run from ending */
+      }
+      callback();
+    });
   }
 
   readonly #runLifecycleListener = (event: Event): void => {
@@ -3136,6 +3156,8 @@ export class StreamController<
         resolve(result);
       }
       const finishAborted = () => finish({ event: "aborted" });
+      const finishAfterFlush = (result: TerminalResult) =>
+        this.#afterRootFlush(() => finish(result));
       const onEvent = (event: Event) => {
         if (settled) return;
         if (event.method !== "lifecycle") return;
@@ -3155,23 +3177,19 @@ export class StreamController<
           return;
         }
         if (lifecycle?.event === "completed") {
-          setTimeout(() => finish({ event: "completed" }), 0);
+          finishAfterFlush({ event: "completed" });
         } else if (lifecycle?.event === "failed") {
           const refusal = toRefusal(lifecycle);
-          setTimeout(
-            () =>
-              finish({
-                event: "failed",
-                error: lifecycle.error,
-                ...(refusal != null ? { refusal } : {}),
-              }),
-            0
-          );
+          finishAfterFlush({
+            event: "failed",
+            error: lifecycle.error,
+            ...(refusal != null ? { refusal } : {}),
+          });
         } else if (lifecycle?.event === "interrupted") {
           if (options.skipInterruptedUntilRunning && !sawRunning) {
             return;
           }
-          setTimeout(() => finish({ event: "interrupted" }), 0);
+          finishAfterFlush({ event: "interrupted" });
         }
       };
       const releaseHeld = () => {
