@@ -1668,6 +1668,47 @@ describe("StreamManager", () => {
         vi.useRealTimers();
       }
     });
+
+    it("still notifies after other code clears its pending timer", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.clearAllTimers();
+        vi.advanceTimersByTime(2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("notifies once when its pending timer runs more than a second late", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.setSystemTime(Date.now() + 2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("onError callback", () => {

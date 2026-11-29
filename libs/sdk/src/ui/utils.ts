@@ -34,3 +34,30 @@ export async function* filterStream<T, TReturn>(
     if (filter(value)) yield value as T;
   }
 }
+
+/**
+ * Calls `fn` once, `ms` after the first `schedule()` since it last ran or
+ * was canceled, however many `schedule()` calls come in between.
+ */
+export function batchCalls(fn: () => void, ms: number) {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let lostAt = 0;
+  return {
+    schedule: () => {
+      // Other code can clear the timer, which would then drop every later
+      // call. Hidden tabs run timers up to a second late, so only a timer
+      // more than a second overdue counts as lost.
+      if (timeoutId !== undefined && Date.now() < lostAt) return;
+      clearTimeout(timeoutId);
+      lostAt = Date.now() + ms + 1_000;
+      timeoutId = setTimeout(() => {
+        timeoutId = undefined;
+        fn();
+      }, ms);
+    },
+    cancel: () => {
+      clearTimeout(timeoutId);
+      timeoutId = undefined;
+    },
+  };
+}
