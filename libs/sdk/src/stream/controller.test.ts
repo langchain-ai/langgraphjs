@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { StreamController } from "./controller.js";
 import { toolCallsProjection } from "./projections/tool-calls.js";
 import type { ThreadStream } from "../client/stream/index.js";
+import { queueTask } from "../ui/utils.js";
 
 interface State {
   messages?: unknown[];
@@ -1120,6 +1121,67 @@ describe("StreamController", () => {
     expect(getState).toHaveBeenCalledTimes(3);
 
     await controller.dispose();
+  });
+
+  it("shows an interrupt raised after a passive rejoin when other code clears the poll's timer", async () => {
+    const { controller, emit, getState } = passiveRejoinFixture([
+      runningAtRefresh,
+      runningAtRefresh,
+      interruptedOn("raised-after-refresh"),
+    ]);
+    await controller.hydrationPromise;
+    await new Promise<void>((resolve) => queueTask(resolve));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    emit(inputRequestedEvent("raised-after-refresh", {}, [], 12));
+    emit(lifecycleEvent("interrupted", 13));
+    await new Promise<void>((resolve) => queueTask(resolve));
+    expect(getState).toHaveBeenCalledTimes(2);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => {
+      expect(
+        controller.rootStore.getSnapshot().interrupts.map((item) => item.id)
+      ).toEqual(["raised-after-refresh"]);
+    }, 3_000);
+
+    await controller.dispose();
+  });
+
+  it("survives StrictMode's remount, and the last release disposes even when other code clears every pending timer", async () => {
+    const thread = {
+      subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn(() => vi.fn()),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, next: [], tasks: [] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+    const controller = new StreamController<State, unknown>({
+      assistantId: "agent",
+      client: client as never,
+      threadId: "thread-1",
+    });
+    await controller.hydrationPromise;
+
+    controller.activate()();
+    const release = controller.activate();
+    await new Promise<void>((resolve) => queueTask(resolve));
+    expect(thread.close).not.toHaveBeenCalled();
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    release();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    await waitForExpectation(() => expect(thread.close).toHaveBeenCalled());
   });
 
   it("drops replayed interrupts the server no longer lists", async () => {

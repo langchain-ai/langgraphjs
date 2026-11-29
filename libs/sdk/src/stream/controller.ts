@@ -44,6 +44,7 @@ import { normalizeHitlResponseForServer } from "../ui/hitl-interrupt-payload.js"
 import type { Message } from "../types.messages.js";
 import { DEFAULT_MESSAGES_KEY } from "../ui/constants.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { ensureMessageInstances } from "../ui/message-coercion.js";
 import { SubagentDiscovery, type SubagentMap } from "./discovery/index.js";
@@ -280,7 +281,7 @@ export class StreamController<
   #threadEventUnsubscribe: (() => void) | undefined;
   #threadErrorUnsubscribe: (() => void) | undefined;
   #disposed = false;
-  #pendingDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+  #pendingDispose: object | null = null;
   /**
    * Interrupt ids this controller has locally marked resolved via
    * {@link respond} / {@link respondAll}. Used only to suppress
@@ -1695,7 +1696,7 @@ export class StreamController<
    */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    this.#cancelPendingDispose();
+    this.#pendingDispose = null;
     this.#disposed = true;
     this.#submitter.abortActiveRun();
     await this.#teardownThread();
@@ -1714,29 +1715,22 @@ export class StreamController<
    *
    * Call {@link activate} from the bind site's effect and return the
    * result as the effect's cleanup. The controller uses deferred
-   * disposal: a `release()` only schedules a dispose on the next
-   * microtask, which is cancelled if another `activate()` arrives
-   * before it fires (the normal StrictMode remount path).
+   * disposal: a `release()` only schedules a dispose for a later task,
+   * which is cancelled if another `activate()` arrives before it runs
+   * (the normal StrictMode remount path).
    */
   activate(): () => void {
-    this.#cancelPendingDispose();
+    this.#pendingDispose = null;
     return () => {
       if (this.#disposed) return;
-      this.#pendingDisposeTimer = setTimeout(() => {
-        this.#pendingDisposeTimer = null;
-        void this.dispose().catch(() => undefined);
-      }, 0);
+      const pending = {};
+      this.#pendingDispose = pending;
+      queueTask(() => {
+        if (this.#pendingDispose === pending) {
+          void this.dispose().catch(() => undefined);
+        }
+      });
     };
-  }
-
-  /**
-   * Cancel a deferred dispose scheduled by {@link activate}.
-   */
-  #cancelPendingDispose(): void {
-    if (this.#pendingDisposeTimer != null) {
-      clearTimeout(this.#pendingDisposeTimer);
-      this.#pendingDisposeTimer = null;
-    }
   }
 
   // ---------- thread access ----------
@@ -3043,7 +3037,14 @@ export class StreamController<
           }
           if (Date.now() >= deadline) return;
           await new Promise<void>((resolve) => {
-            setTimeout(resolve, PARKED_INTERRUPT_SETTLE_POLL_MS);
+            const ms = PARKED_INTERRUPT_SETTLE_POLL_MS;
+            setTimeout(resolve, ms);
+            // Other code can clear a timer it doesn't own, which would stop
+            // this loop for good. Chromium and Firefox keep AbortSignal
+            // timers out of reach of `clearTimeout`.
+            AbortSignal.timeout?.(ms).addEventListener("abort", () =>
+              resolve()
+            );
           });
         }
       } finally {
