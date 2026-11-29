@@ -32,6 +32,7 @@ import {
 } from "./subagents.js";
 import type { SubagentStreamInterface } from "./types.js";
 import { pickKeys } from "./state-keys.js";
+import { batchCalls } from "./utils.js";
 
 /**
  * Special ID used by LangGraph's messagesStateReducer to signal
@@ -579,21 +580,14 @@ export class StreamManager<
       return () => this.listeners.delete(listener);
     }
 
-    const timeoutMs = this.throttle === true ? 0 : this.throttle;
-    let timeoutId: NodeJS.Timeout | number | undefined;
-
-    const throttledListener = () => {
-      if (timeoutId !== undefined) return;
-      timeoutId = setTimeout(() => {
-        timeoutId = undefined;
-        listener();
-      }, timeoutMs);
-    };
-
-    this.listeners.add(throttledListener);
+    const throttled = batchCalls(
+      listener,
+      this.throttle === true ? 0 : this.throttle
+    );
+    this.listeners.add(throttled.schedule);
     return () => {
-      clearTimeout(timeoutId);
-      this.listeners.delete(throttledListener);
+      throttled.cancel();
+      this.listeners.delete(throttled.schedule);
     };
   };
 

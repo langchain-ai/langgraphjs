@@ -11,7 +11,9 @@ const token = (id: string, content: string) => [
 const human = (id: string) => ({ id, type: "human", content: id });
 
 function setup(
-  join: (namespaces: string[] | undefined) => JoinEvent[] = () => [],
+  join: (
+    namespaces: string[] | undefined
+  ) => Iterable<JoinEvent> | AsyncIterable<JoinEvent> = () => [],
   host: Partial<ScopeHost> = {}
 ) {
   const signals: AbortSignal[] = [];
@@ -548,5 +550,35 @@ describe("ScopeRegistry", () => {
 
     expect(listener).toHaveBeenCalledOnce();
     registry.dispose();
+  });
+
+  it("still notifies a scope's listeners after other code clears its pending timer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let sendNext!: () => void;
+      const { registry } = setup(async function* () {
+        yield { id: "1", event: "messages|tools:a", data: token("a1", "a") };
+        await new Promise<void>((resolve) => {
+          sendNext = resolve;
+        });
+        yield { id: "2", event: "messages|tools:a", data: token("a1", "b") };
+      });
+      registry.setRun("run-1");
+      const a = registry.acquire(["tools:a"]);
+      const listener = vi.fn();
+      a.subscribe(listener);
+
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(a.getSnapshot().messages[0]?.content).toBe("a");
+      vi.clearAllTimers();
+      vi.advanceTimersByTime(2_000);
+      sendNext();
+      await new Promise((resolve) => setImmediate(resolve));
+      vi.runAllTimers();
+
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

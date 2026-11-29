@@ -34,3 +34,33 @@ export async function* filterStream<T, TReturn>(
     if (filter(value)) yield value as T;
   }
 }
+
+/**
+ * Calls `fn` once, `ms` after the first `schedule()` since it last ran or
+ * was canceled, however many `schedule()` calls come in between.
+ */
+export function batchCalls(fn: () => void, ms: number) {
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  let lostAt = 0;
+  const cancel = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers = [];
+  };
+  return {
+    schedule: () => {
+      // Other code can clear the pending timer, which would then drop every
+      // later call. A timer more than a second overdue may be lost, so add
+      // another but keep it, since one that is only late still fires. The
+      // first to fire clears the rest and runs `fn`.
+      if (timers.length > 0 && Date.now() < lostAt) return;
+      lostAt = Date.now() + ms + 1_000;
+      timers.push(
+        setTimeout(() => {
+          cancel();
+          fn();
+        }, ms)
+      );
+    },
+    cancel,
+  };
+}
