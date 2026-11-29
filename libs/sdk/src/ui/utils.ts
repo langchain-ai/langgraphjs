@@ -24,6 +24,30 @@ export function findLast<T>(array: T[], predicate: (item: T) => boolean) {
   return undefined;
 }
 
+/**
+ * Runs `callback` in a later task, as `setTimeout(callback, 0)` would, but
+ * out of reach of `clearTimeout`. Code that passes `clearTimeout` an id it
+ * doesn't own, such as one from `requestIdleCallback`, can clear a live timer.
+ * Unlike a timer, the task can run before timers that are already due.
+ */
+export function queueTask(callback: () => void): void {
+  if (typeof MessageChannel === "undefined") {
+    setTimeout(callback, 0);
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  // Chaining now, not when the message lands, keeps `callback` in the
+  // caller's zone.js zone, as a timer would. zone.js leaves `MessagePort`
+  // unpatched.
+  void new Promise<void>((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+  }).then(callback);
+  port2.postMessage(null);
+}
+
 export async function* filterStream<T, TReturn>(
   stream: AsyncGenerator<T, TReturn>,
   filter: (event: T) => boolean
