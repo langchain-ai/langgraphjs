@@ -43,7 +43,12 @@ import {
   valuesInterrupts,
 } from "./interrupts.js";
 import type { StreamEngine } from "./engine.js";
-import { unique, filterStream, onFinishRequiresThreadState } from "./utils.js";
+import {
+  unique,
+  filterStream,
+  onFinishRequiresThreadState,
+  queueTask,
+} from "./utils.js";
 import { STOP_RUN_ID_WAIT_MS } from "./constants.js";
 import {
   pickKeys,
@@ -589,7 +594,7 @@ export class StreamOrchestrator<
 
   #startingJoins = 0;
 
-  #pendingDispose: ReturnType<typeof setTimeout> | undefined;
+  #pendingDispose: object | undefined;
 
   /** Threads a read found missing, which the next submit creates first. */
   #missingThreads = new Set<string>();
@@ -3218,7 +3223,7 @@ export class StreamOrchestrator<
    * After calling this method, the orchestrator should not be reused.
    */
   dispose(): void {
-    clearTimeout(this.#pendingDispose);
+    this.#pendingDispose = undefined;
     this.#disposed = true;
     for (const check of this.#namespaceWaits) check();
     this.scopes.dispose();
@@ -3250,7 +3255,7 @@ export class StreamOrchestrator<
    * load held.
    */
   activate(): () => void {
-    clearTimeout(this.#pendingDispose);
+    this.#pendingDispose = undefined;
     if (!this.#active) {
       this.#active = true;
       globalThis.document?.addEventListener(
@@ -3279,7 +3284,11 @@ export class StreamOrchestrator<
     }
     return () => {
       if (this.#disposed) return;
-      this.#pendingDispose = setTimeout(() => this.dispose(), 0);
+      const pending = {};
+      this.#pendingDispose = pending;
+      queueTask(() => {
+        if (this.#pendingDispose === pending) this.dispose();
+      });
     };
   }
 

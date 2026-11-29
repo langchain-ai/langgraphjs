@@ -3,6 +3,7 @@ import type { Event, LifecycleEvent } from "@langchain/protocol";
 
 import { LifecycleLoadingTracker } from "./lifecycle-loading-tracker.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 
 interface TestSnapshot {
   readonly isLoading: boolean;
@@ -28,6 +29,8 @@ function lifecycleEvent(
     },
   } as unknown as LifecycleEvent & Event;
 }
+
+const nextTask = () => new Promise<void>((resolve) => queueTask(resolve));
 
 function nonLifecycleEvent(): Event {
   return {
@@ -62,7 +65,7 @@ describe("LifecycleLoadingTracker", () => {
     expect(store.getSnapshot().other).toBe(0);
   });
 
-  it("flips isLoading to false after a terminal event on the next macrotask", () => {
+  it("flips isLoading to false after a terminal event on the next macrotask", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -75,13 +78,13 @@ describe("LifecycleLoadingTracker", () => {
     // The terminal flip is deferred — synchronous read still loading.
     expect(store.getSnapshot().isLoading).toBe(true);
 
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(false);
   });
 
   it.each([["completed"], ["failed"], ["interrupted"]])(
     "treats %s as terminal",
-    (terminal) => {
+    async (terminal) => {
       const store = makeStore();
       const tracker = new LifecycleLoadingTracker({
         store,
@@ -90,11 +93,26 @@ describe("LifecycleLoadingTracker", () => {
 
       tracker.handle(lifecycleEvent({ event: "running" }, { seq: 1 }));
       tracker.handle(lifecycleEvent({ event: terminal }, { seq: 2 }));
-      vi.runAllTimers();
+      await nextTask();
 
       expect(store.getSnapshot().isLoading).toBe(false);
     }
   );
+
+  it("flips isLoading to false when other code clears every pending timer", async () => {
+    const store = makeStore();
+    const tracker = new LifecycleLoadingTracker({
+      store,
+      isDisposed: () => false,
+    });
+
+    tracker.handle(lifecycleEvent({ event: "running" }, { seq: 1 }));
+    tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 2 }));
+    vi.clearAllTimers();
+    await nextTask();
+
+    expect(store.getSnapshot().isLoading).toBe(false);
+  });
 
   it("ignores non-root lifecycle events", () => {
     const store = makeStore();
@@ -134,7 +152,7 @@ describe("LifecycleLoadingTracker", () => {
     expect(store.getSnapshot().isLoading).toBe(false);
   });
 
-  it("drops stale running events that arrive after a terminal", () => {
+  it("drops stale running events that arrive after a terminal", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -143,7 +161,7 @@ describe("LifecycleLoadingTracker", () => {
 
     tracker.handle(lifecycleEvent({ event: "running" }, { seq: 5 }));
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 10 }));
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(false);
 
     // Replay an old `running` (e.g. SSE rotation re-streaming history).
@@ -155,7 +173,7 @@ describe("LifecycleLoadingTracker", () => {
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("keeps isLoading true when a terminal's second copy arrives after the next run started", () => {
+  it("keeps isLoading true when a terminal's second copy arrives after the next run started", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -166,12 +184,12 @@ describe("LifecycleLoadingTracker", () => {
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 6 }));
     tracker.handle(lifecycleEvent({ event: "running" }, { seq: 7 }));
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 6 }));
-    vi.runAllTimers();
+    await nextTask();
 
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("keeps isLoading true when a newer running supersedes a deferred interrupt reset", () => {
+  it("keeps isLoading true when a newer running supersedes a deferred interrupt reset", async () => {
     // Hydration / SSE replay of an answered HITL interrupt delivers
     // interrupted → running in the same turn. The interrupt's deferred
     // isLoading=false must not stomp the subsequent running.
@@ -187,11 +205,11 @@ describe("LifecycleLoadingTracker", () => {
 
     expect(store.getSnapshot().isLoading).toBe(true);
 
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("still clears isLoading when a deferred terminal is not superseded", () => {
+  it("still clears isLoading when a deferred terminal is not superseded", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -202,11 +220,11 @@ describe("LifecycleLoadingTracker", () => {
     tracker.handle(lifecycleEvent({ event: "interrupted" }, { seq: 34 }));
 
     expect(store.getSnapshot().isLoading).toBe(true);
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(false);
   });
 
-  it("running events without a seq always pass through", () => {
+  it("running events without a seq always pass through", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -214,14 +232,14 @@ describe("LifecycleLoadingTracker", () => {
     });
 
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 5 }));
-    vi.runAllTimers();
+    await nextTask();
 
     // No seq → no stale check.
     tracker.handle(lifecycleEvent({ event: "running" }));
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("does not write to the store after disposal", () => {
+  it("does not write to the store after disposal", async () => {
     const store = makeStore();
     let disposed = false;
     const tracker = new LifecycleLoadingTracker({
@@ -233,14 +251,14 @@ describe("LifecycleLoadingTracker", () => {
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 2 }));
 
     disposed = true;
-    vi.runAllTimers();
+    await nextTask();
 
     // The store still reflects the synchronous `running=true`; the
     // deferred terminal flip was suppressed.
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("reset() clears the terminal-seq guard so a new thread's running events apply", () => {
+  it("reset() clears the terminal-seq guard so a new thread's running events apply", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -249,7 +267,7 @@ describe("LifecycleLoadingTracker", () => {
 
     tracker.handle(lifecycleEvent({ event: "running" }, { seq: 5 }));
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 10 }));
-    vi.runAllTimers();
+    await nextTask();
 
     tracker.reset();
     // After reset, an old-seq running is no longer considered stale.
@@ -257,7 +275,7 @@ describe("LifecycleLoadingTracker", () => {
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
-  it("settles a new thread's terminal after reset()", () => {
+  it("settles a new thread's terminal after reset()", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -271,11 +289,11 @@ describe("LifecycleLoadingTracker", () => {
     tracker.handle(lifecycleEvent({ event: "running" }, { seq: 1 }));
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 2 }));
 
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(false);
   });
 
-  it("tracks runs by id across a new connection that numbers events from 1", () => {
+  it("tracks runs by id across a new connection that numbers events from 1", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -287,18 +305,18 @@ describe("LifecycleLoadingTracker", () => {
 
     tracker.handle(runEvent("run-1", "running", 300));
     tracker.handle(runEvent("run-1", "completed", 301));
-    vi.runAllTimers();
+    await nextTask();
     const updates = vi.fn();
     store.subscribe(updates);
     tracker.handle(runEvent("run-1", "running", 1));
     tracker.handle(runEvent("run-1", "completed", 2));
-    vi.runAllTimers();
+    await nextTask();
     expect(updates).not.toHaveBeenCalled();
 
     tracker.handle(runEvent("run-2", "running", 3));
     expect(store.getSnapshot().isLoading).toBe(true);
     tracker.handle(runEvent("run-2", "interrupted", 4));
-    vi.runAllTimers();
+    await nextTask();
     expect(store.getSnapshot().isLoading).toBe(false);
   });
 
@@ -320,7 +338,7 @@ describe("LifecycleLoadingTracker", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it("does not emit a redundant store update when isLoading is already false at terminal", () => {
+  it("does not emit a redundant store update when isLoading is already false at terminal", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
       store,
@@ -330,7 +348,7 @@ describe("LifecycleLoadingTracker", () => {
     store.subscribe(listener);
 
     tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 1 }));
-    vi.runAllTimers();
+    await nextTask();
 
     expect(listener).not.toHaveBeenCalled();
   });

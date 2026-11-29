@@ -37,6 +37,7 @@ import {
 import { PendingRunsTracker } from "./queue.js";
 import type { Scope, ScopeSnapshot } from "./scoped.js";
 import { StreamStore } from "./store.js";
+import { queueTask } from "./utils.js";
 import { getToolCallsWithResults } from "../utils/tools.js";
 import { flushPendingHeadlessToolInterrupts } from "../headless-tools.js";
 import type {
@@ -132,7 +133,7 @@ export class CustomStreamOrchestrator<
 
   #disposed = false;
 
-  #pendingDispose: ReturnType<typeof setTimeout> | undefined;
+  #pendingDispose: object | undefined;
 
   #handledHeadlessToolInterruptIds = new Set<string>();
 
@@ -310,10 +311,14 @@ export class CustomStreamOrchestrator<
    * mounts a component twice.
    */
   activate(): () => void {
-    clearTimeout(this.#pendingDispose);
+    this.#pendingDispose = undefined;
     return () => {
       if (this.#disposed) return;
-      this.#pendingDispose = setTimeout(() => this.dispose(), 0);
+      const pending = {};
+      this.#pendingDispose = pending;
+      queueTask(() => {
+        if (this.#pendingDispose === pending) this.dispose();
+      });
     };
   }
 

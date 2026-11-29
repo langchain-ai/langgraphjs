@@ -1668,6 +1668,73 @@ describe("StreamManager", () => {
         vi.useRealTimers();
       }
     });
+
+    it("still notifies after other code clears its pending timer", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.clearAllTimers();
+        vi.advanceTimersByTime(2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("notifies once when its pending timer runs more than a second late", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.setSystemTime(Date.now() + 2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps notifying while every timer runs seconds late", () => {
+      vi.useFakeTimers();
+      const onTime = globalThis.setTimeout;
+      const late = vi
+        .spyOn(globalThis, "setTimeout")
+        .mockImplementation(((fn: () => void, ms = 0) =>
+          onTime(fn, ms + 3_000)) as unknown as typeof setTimeout);
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        for (let i = 0; i < 100; i += 1) {
+          manager.setStreamValues({ messages: [], count: i });
+          vi.advanceTimersByTime(100);
+        }
+
+        expect(listener).toHaveBeenCalledTimes(3);
+      } finally {
+        late.mockRestore();
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("onError callback", () => {

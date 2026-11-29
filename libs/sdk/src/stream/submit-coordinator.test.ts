@@ -6,6 +6,7 @@ import {
   type SubmissionQueueSnapshot,
 } from "./submit-coordinator.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 import type { ThreadStream } from "../client/stream/index.js";
 import type {
   RootSnapshot,
@@ -269,6 +270,8 @@ function makeHarness(
   };
 }
 
+const nextTask = () => new Promise<void>((resolve) => queueTask(resolve));
+
 async function flush(times = 3): Promise<void> {
   for (let i = 0; i < times; i += 1) {
     await Promise.resolve();
@@ -404,6 +407,7 @@ describe("SubmitCoordinator", () => {
       h.resolveTerminal({ event: "completed" });
       await vi.runAllTimersAsync();
       await first;
+      await nextTask();
 
       expect(beginOptimistic).toHaveBeenCalledTimes(2);
     });
@@ -716,7 +720,7 @@ describe("SubmitCoordinator", () => {
       ]);
 
       h.coordinator.scheduleQueueDrainOnObservedIdle();
-      await vi.runAllTimersAsync();
+      await nextTask();
 
       expect(h.submitRun).toHaveBeenCalledTimes(1);
       expect(h.submitRun.mock.calls[0]?.[0]?.input).toEqual({ count: 2 });
@@ -741,12 +745,34 @@ describe("SubmitCoordinator", () => {
       ]);
 
       h.coordinator.scheduleQueueDrainOnObservedIdle();
-      // A second observed run starts before the drain's setTimeout(0) fires.
+      // A second observed run starts before the drain runs.
       h.rootStore.setState((s) => ({ ...s, isLoading: true }));
-      await vi.runAllTimersAsync();
+      await nextTask();
 
       expect(h.submitRun).not.toHaveBeenCalled();
       expect(h.queueStore.getSnapshot()).toHaveLength(1);
+    });
+
+    it("drains the queue when other code clears every pending timer", async () => {
+      const h = makeHarness();
+      h.queueStore.setState(() => [
+        {
+          id: "queued-1",
+          values: { count: 2 },
+          options: undefined,
+          createdAt: new Date(),
+        },
+      ]);
+
+      h.coordinator.scheduleQueueDrainOnObservedIdle();
+      vi.clearAllTimers();
+      await vi.waitFor(() => expect(h.submitRun).toHaveBeenCalledTimes(1));
+
+      expect(h.queueStore.getSnapshot()).toHaveLength(0);
+      await h.terminalRegistered();
+      h.resolveSubmit({ run_id: "run-drained" });
+      h.resolveTerminal({ event: "completed" });
+      await vi.runAllTimersAsync();
     });
 
     it("enqueues a follow-up fired in the same tick as dispatch", async () => {
@@ -783,8 +809,7 @@ describe("SubmitCoordinator", () => {
       await vi.runAllTimersAsync();
       await first;
 
-      // Drain runs on next macrotask; advance fake timers.
-      await vi.runAllTimersAsync();
+      await nextTask();
       // The queued submit now in-flight; ack it so we don't leak.
       const second = await h.currentTerminal();
       expect(second).toBeDefined();
@@ -1225,7 +1250,7 @@ describe("SubmitCoordinator", () => {
 
       // Local adapter drains client-side once the active run terminates;
       // a server-backed adapter would never do this on its own.
-      await vi.runAllTimersAsync();
+      await nextTask();
       expect(h.submitRun).toHaveBeenCalledTimes(2);
     });
 

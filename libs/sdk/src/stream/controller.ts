@@ -44,6 +44,7 @@ import { normalizeHitlResponseForServer } from "../ui/hitl-interrupt-payload.js"
 import type { Message } from "../types.messages.js";
 import { DEFAULT_MESSAGES_KEY } from "../ui/constants.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { ensureMessageInstances } from "../ui/message-coercion.js";
 import { SubagentDiscovery, type SubagentMap } from "./discovery/index.js";
@@ -280,7 +281,7 @@ export class StreamController<
   #threadEventUnsubscribe: (() => void) | undefined;
   #threadErrorUnsubscribe: (() => void) | undefined;
   #disposed = false;
-  #pendingDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+  #pendingDispose: object | null = null;
   /**
    * Interrupt ids this controller has locally marked resolved via
    * {@link respond} / {@link respondAll}. Used only to suppress
@@ -493,6 +494,7 @@ export class StreamController<
       // event here can't leave the flag stuck.
       ignore: (event) => this.#submittedRunMatch(event) != null,
       runId: (event) => synthesizedEventRunId(event.event_id),
+      defer: (callback) => this.#afterRootFlush(callback),
     });
     this.messageMetadataStore = this.#messageMetadata.store;
     this.queueStore = new StreamStore<SubmissionQueueSnapshot<StateType>>(
@@ -1391,7 +1393,7 @@ export class StreamController<
     if (runId != null && runId === this.#activeRunId) {
       this.#activeRunId = undefined;
     }
-    setTimeout(() => {
+    this.#afterRootFlush(() => {
       if (this.#disposed) return;
       try {
         this.#options.onCompleted?.(
@@ -1400,7 +1402,25 @@ export class StreamController<
       } catch {
         /* caller-supplied callback errors must not crash the stream */
       }
-    }, 0);
+    });
+  }
+
+  /**
+   * Runs `callback` in a later task, after committing root messages and
+   * values still waiting on a timer. Other code can clear a timer, and
+   * nothing would run `callback` again, so this uses `queueTask`. That can
+   * run ahead of the timer that commits those values, which is why they're
+   * committed here first.
+   */
+  #afterRootFlush(callback: () => void): void {
+    queueTask(() => {
+      try {
+        this.#rootMessages.flush();
+      } catch {
+        /* a throwing store listener must not stop the run from ending */
+      }
+      callback();
+    });
   }
 
   readonly #runLifecycleListener = (event: Event): void => {
@@ -1695,7 +1715,7 @@ export class StreamController<
    */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    this.#cancelPendingDispose();
+    this.#pendingDispose = null;
     this.#disposed = true;
     this.#submitter.abortActiveRun();
     await this.#teardownThread();
@@ -1714,29 +1734,22 @@ export class StreamController<
    *
    * Call {@link activate} from the bind site's effect and return the
    * result as the effect's cleanup. The controller uses deferred
-   * disposal: a `release()` only schedules a dispose on the next
-   * microtask, which is cancelled if another `activate()` arrives
-   * before it fires (the normal StrictMode remount path).
+   * disposal: a `release()` only schedules a dispose for a later task,
+   * which is cancelled if another `activate()` arrives before it runs
+   * (the normal StrictMode remount path).
    */
   activate(): () => void {
-    this.#cancelPendingDispose();
+    this.#pendingDispose = null;
     return () => {
       if (this.#disposed) return;
-      this.#pendingDisposeTimer = setTimeout(() => {
-        this.#pendingDisposeTimer = null;
-        void this.dispose().catch(() => undefined);
-      }, 0);
+      const pending = {};
+      this.#pendingDispose = pending;
+      queueTask(() => {
+        if (this.#pendingDispose === pending) {
+          void this.dispose().catch(() => undefined);
+        }
+      });
     };
-  }
-
-  /**
-   * Cancel a deferred dispose scheduled by {@link activate}.
-   */
-  #cancelPendingDispose(): void {
-    if (this.#pendingDisposeTimer != null) {
-      clearTimeout(this.#pendingDisposeTimer);
-      this.#pendingDisposeTimer = null;
-    }
   }
 
   // ---------- thread access ----------
@@ -3043,7 +3056,14 @@ export class StreamController<
           }
           if (Date.now() >= deadline) return;
           await new Promise<void>((resolve) => {
-            setTimeout(resolve, PARKED_INTERRUPT_SETTLE_POLL_MS);
+            const ms = PARKED_INTERRUPT_SETTLE_POLL_MS;
+            setTimeout(resolve, ms);
+            // Other code can clear a timer it doesn't own, which would stop
+            // this loop for good. Chromium and Firefox keep AbortSignal
+            // timers out of reach of `clearTimeout`.
+            AbortSignal.timeout?.(ms).addEventListener("abort", () =>
+              resolve()
+            );
           });
         }
       } finally {
@@ -3136,6 +3156,8 @@ export class StreamController<
         resolve(result);
       }
       const finishAborted = () => finish({ event: "aborted" });
+      const finishAfterFlush = (result: TerminalResult) =>
+        this.#afterRootFlush(() => finish(result));
       const onEvent = (event: Event) => {
         if (settled) return;
         if (event.method !== "lifecycle") return;
@@ -3155,23 +3177,19 @@ export class StreamController<
           return;
         }
         if (lifecycle?.event === "completed") {
-          setTimeout(() => finish({ event: "completed" }), 0);
+          finishAfterFlush({ event: "completed" });
         } else if (lifecycle?.event === "failed") {
           const refusal = toRefusal(lifecycle);
-          setTimeout(
-            () =>
-              finish({
-                event: "failed",
-                error: lifecycle.error,
-                ...(refusal != null ? { refusal } : {}),
-              }),
-            0
-          );
+          finishAfterFlush({
+            event: "failed",
+            error: lifecycle.error,
+            ...(refusal != null ? { refusal } : {}),
+          });
         } else if (lifecycle?.event === "interrupted") {
           if (options.skipInterruptedUntilRunning && !sawRunning) {
             return;
           }
-          setTimeout(() => finish({ event: "interrupted" }), 0);
+          finishAfterFlush({ event: "interrupted" });
         }
       };
       const releaseHeld = () => {

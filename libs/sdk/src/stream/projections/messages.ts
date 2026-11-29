@@ -31,6 +31,7 @@ import {
   reconcileMessagesFromValues,
   shouldPreferValuesMessage,
 } from "../message-reconciliation.js";
+import { queueTask } from "../../ui/utils.js";
 import { openProjectionSubscription } from "./runtime.js";
 
 export function messagesProjection(
@@ -300,13 +301,13 @@ export function messagesProjection(
         if (!isRootNamespace(event.params.namespace)) return;
         const lifecycle = (event.params.data as { event?: string })?.event;
         if (lifecycle === "running") {
-          setTimeout(() => !disposed && closeRun(false), 0);
+          queueTask(() => !disposed && closeRun(false));
         } else if (
           lifecycle === "completed" ||
           lifecycle === "interrupted" ||
           lifecycle === "failed"
         ) {
-          setTimeout(() => !disposed && closeRun(true), 0);
+          queueTask(() => !disposed && closeRun(true));
         }
       });
 

@@ -9,6 +9,7 @@ import {
   isSubagentNamespace,
   namespaceFromMessageMetadata,
 } from "./subagents.js";
+import { batchCalls } from "./utils.js";
 
 /** What a scope's panel shows of its subgraph. */
 export interface ScopeSnapshot {
@@ -95,7 +96,7 @@ interface ScopeState {
   seen: Set<string>;
   snapshot: ScopeSnapshot;
   listeners: Set<() => void>;
-  notifying: boolean;
+  notify: ReturnType<typeof batchCalls>;
   /** Shows nothing until it has read what its subgraph saved. */
   reading: boolean;
 }
@@ -147,6 +148,7 @@ export class ScopeRegistry {
     const key = namespace.join("|");
     let scope = this.#scopes.get(key);
     if (scope == null) {
+      const listeners = new Set<() => void>();
       scope = {
         key,
         keeps: inNamespaces([key])!,
@@ -157,8 +159,11 @@ export class ScopeRegistry {
         values: undefined,
         seen: new Set(),
         snapshot: EMPTY,
-        listeners: new Set(),
-        notifying: false,
+        listeners,
+        // One notification per macrotask, as the main stream's `throttle: true`.
+        notify: batchCalls(() => {
+          for (const listener of listeners) listener();
+        }, 0),
         reading: false,
       };
       const created = scope;
@@ -478,13 +483,7 @@ export class ScopeRegistry {
   #publish(scope: ScopeState): void {
     if (scope.reading) return;
     scope.snapshot = { messages: scope.list, values: scope.values };
-    if (scope.notifying) return;
-    scope.notifying = true;
-    // One notification per macrotask, as the main stream's `throttle: true`.
-    setTimeout(() => {
-      scope.notifying = false;
-      for (const listener of scope.listeners) listener();
-    }, 0);
+    scope.notify.schedule();
   }
 }
 
