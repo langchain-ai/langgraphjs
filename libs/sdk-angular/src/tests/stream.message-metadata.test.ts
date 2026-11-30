@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { render } from "vitest-browser-angular";
 
-import { MessageMetadataStreamComponent } from "./components/MessageMetadataStream.js";
+import {
+  MessageMetadataShapeComponent,
+  MessageMetadataStreamComponent,
+} from "./components/MessageMetadataStream.js";
 
 it("records parentCheckpointId metadata for checkpointed messages", async () => {
   const screen = await render(MessageMetadataStreamComponent);
@@ -43,4 +46,15 @@ it("records parentCheckpointId metadata for checkpointed messages", async () => 
       { timeout: 5_000 },
     )
     .not.toBe("none");
+});
+
+it("gives an object with empty fields for a message with no metadata, and undefined without an id", async () => {
+  const screen = await render(MessageMetadataShapeComponent);
+
+  await expect
+    .element(screen.getByTestId("unknown"))
+    .toHaveTextContent("object, parent none");
+  await expect
+    .element(screen.getByTestId("no-id"))
+    .toHaveTextContent("undefined");
 });

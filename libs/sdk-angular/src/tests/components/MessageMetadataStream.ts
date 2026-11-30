@@ -7,7 +7,10 @@ import {
 import { HumanMessage, type BaseMessage } from "@langchain/core/messages";
 
 import { injectStream } from "../../inject-stream.js";
-import { injectMessageMetadata } from "../../selectors-metadata.js";
+import {
+  injectMessageMetadata,
+  type MessageMetadata,
+} from "../../selectors-metadata.js";
 import { apiUrl } from "./apiUrl.js";
 
 interface StreamState {
@@ -66,5 +69,30 @@ export class MessageMetadataStreamComponent {
 
   selectFirst(): void {
     this.selectedId.set(this.stream.messages()[0]?.id);
+  }
+}
+
+@Component({
+  selector: "lg-message-metadata-shape",
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div data-testid="unknown">{{ shape(unknown()) }}</div>
+    <div data-testid="no-id">{{ shape(noId()) }}</div>
+  `,
+})
+export class MessageMetadataShapeComponent {
+  readonly stream = injectStream<StreamState>({
+    assistantId: "agent",
+    apiUrl,
+  });
+
+  readonly unknown = injectMessageMetadata(this.stream, "no-such-message");
+  readonly noId = injectMessageMetadata(this.stream, undefined);
+
+  shape(metadata: MessageMetadata | undefined): string {
+    return metadata === undefined
+      ? "undefined"
+      : `object, parent ${metadata.parentCheckpointId ?? "none"}`;
   }
 }

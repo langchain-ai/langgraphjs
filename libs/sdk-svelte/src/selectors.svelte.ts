@@ -552,6 +552,10 @@ export function useFiles(
  *
  * `messageId` accepts a plain string or a getter — the binding
  * re-evaluates whenever the id changes.
+ *
+ * `current` is an object for every message id, with each field
+ * `undefined` until there is metadata, as in `@langchain/react`. It is
+ * `undefined` only without a message id.
  */
 export function useMessageMetadata(
   stream: AnyStream,
@@ -574,10 +578,14 @@ export function useMessageMetadata(
     get current(): MessageMetadata | undefined {
       const key = getId();
       if (key == null) return undefined;
-      return map.get(key);
+      return map.get(key) ?? NO_METADATA;
     },
   };
 }
+
+const NO_METADATA: MessageMetadata = Object.freeze({
+  parentCheckpointId: undefined,
+});
 
 /**
  * Reactive handle on the server-side submission queue.

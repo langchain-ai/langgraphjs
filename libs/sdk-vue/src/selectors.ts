@@ -479,6 +479,10 @@ const EMPTY_FILES: FileMedia[] = [];
  *
  * `messageId` accepts a raw string, a `Ref<string | undefined>`, or
  * a getter — the binding re-evaluates whenever the id changes.
+ *
+ * The value is an object for every message id, with each field
+ * `undefined` until there is metadata, as in `@langchain/react`. It is
+ * `undefined` only without a message id.
  */
 export function useMessageMetadata(
   stream: AnyStream,
@@ -494,9 +498,13 @@ export function useMessageMetadata(
   return computed<MessageMetadata | undefined>(() => {
     const key = toValue(messageId);
     if (key == null) return undefined;
-    return mapRef.value.get(key);
+    return mapRef.value.get(key) ?? NO_METADATA;
   });
 }
+
+const NO_METADATA: MessageMetadata = Object.freeze({
+  parentCheckpointId: undefined,
+});
 
 /**
  * Reactive handle on the server-side submission queue.

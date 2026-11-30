@@ -44,6 +44,11 @@ export class EditButtonComponent {
 }
 ```
 
+The signal holds an object for every message id, with each field
+`undefined` until there is metadata, and `undefined` only without a
+message id. Check the field you need, as `editFromHere` does, not the
+object.
+
 ## What `parentCheckpointId` means
 
 Every message assembled by the stream carries metadata describing the
