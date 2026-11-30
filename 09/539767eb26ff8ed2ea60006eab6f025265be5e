@@ -1,0 +1,18 @@
+.changeset/postgres-prune.md
+  h_165b1a46d63d52 5
+libs/checkpoint-postgres/src/index.ts
+  h_165b1a46d63d52 123-139,931-934,1001
+libs/checkpoint-postgres/src/tests/prune.int.test.ts
+  h_165b1a46d63d52 10,343-347,498-501
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "09539767eb26ff8ed2ea60006eab6f025265be5e",
+  "prompts": {},
+  "humans": {
+    "h_165b1a46d63d52": {
+      "author": "gdibben <gethin.dibben@langchain.dev>"
+    }
+  }
+}
