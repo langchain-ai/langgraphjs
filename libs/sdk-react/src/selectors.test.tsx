@@ -633,6 +633,129 @@ it("starts reading fork points when a click handler first reads parentCheckpoint
   expect(forkedFrom[0]).toBeUndefined();
 });
 
+function ForkPoint({
+  stream,
+  id,
+}: {
+  stream: ReturnType<typeof useStream>;
+  id: string;
+}) {
+  const metadata = useMessageMetadata(stream, id);
+  return (
+    <span>{`${id} ${metadata?.parentCheckpointId ?? "no fork point"}`}</span>
+  );
+}
+
+const historyReads = (
+  server: ReturnType<typeof fakeServer>,
+  threadId: string
+) =>
+  server.calls.filter((call) => call === `getHistory ${threadId}`).length;
+
+it("keeps reading fork points after a thread switch for a hook that read parentCheckpointId", async () => {
+  const server = fakeServer({
+    t1: { messages: [human("h1", "hi")] },
+    t2: { messages: [human("h2", "hello")] },
+  });
+  function Chat() {
+    const [threadId, setThreadId] = useState("t1");
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId,
+    });
+    return (
+      <>
+        <button onClick={() => setThreadId("t2")}>switch</button>
+        <ForkPoint stream={stream} id="h1" />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
+
+  await screen.getByRole("button").click();
+  await expect.poll(() => historyReads(server, "t2")).toBeGreaterThan(0);
+});
+
+it("reads no fork points after a run once the hook that read parentCheckpointId unmounts", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  function Chat() {
+    const [shown, setShown] = useState(true);
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button onClick={() => setShown(false)}>hide</button>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        <span>{stream.isLoading ? "running" : "idle"}</span>
+        {shown && <ForkPoint stream={stream} id="h1" />}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
+  await tick();
+  const readsAtLoad = historyReads(server, "t1");
+
+  await screen.getByText("hide").click();
+  await screen.getByText("send").click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  server.runs[0].finish({
+    messages: [human("h1", "hi"), human("h2", "again"), ai("a2", "ok")],
+  });
+  await expect.element(screen.getByText("idle")).toBeVisible();
+  await tick();
+
+  expect(historyReads(server, "t1")).toBe(readsAtLoad);
+});
+
+it("reads fork points once the run ends for a parentCheckpointId first read during it", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  function Chat() {
+    const [shown, setShown] = useState(false);
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button onClick={() => setShown(true)}>show</button>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        {shown && <ForkPoint stream={stream} id="h1" />}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await screen.getByText("send").click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  await screen.getByText("show").click();
+  await expect.element(screen.getByText("h1 no fork point")).toBeVisible();
+  await tick();
+  expect(historyReads(server, "t1")).toBe(0);
+
+  server.runs[0].finish({
+    messages: [human("h1", "hi"), human("h2", "again"), ai("a2", "ok")],
+  });
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
+});
+
 it("lists a submit queued during a run and cancels it", async () => {
   const server = fakeServer({ t1: { messages: [] } });
   const { result } = await renderHook(() => {
