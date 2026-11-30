@@ -347,13 +347,19 @@ function useForkPointRead(engine: StreamEngine): () => void {
  *
  * A hook whose caller reads only `optimisticStatus` makes no request.
  * `undefined` only without a message id.
+ *
+ * Pass `{ forkPointsOnMount: true }` to read fork points as the hook mounts,
+ * for a caller that reads `parentCheckpointId` only in a click handler, which
+ * otherwise gets `undefined` on its first click.
  */
 export function useMessageMetadata(
   stream: StreamLike,
-  messageId: string | undefined
+  messageId: string | undefined,
+  options?: { forkPointsOnMount?: boolean }
 ): MessageMetadata | undefined {
   const engine = engineOf(stream);
   const askForkPoints = useForkPointRead(engine);
+  if (options?.forkPointsOnMount) askForkPoints();
   const { subscribe, getSnapshot } = engine.messageMetadataStore;
   const metadata = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const entry = messageId == null ? undefined : metadata.get(messageId);

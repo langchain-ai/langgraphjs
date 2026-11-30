@@ -23,7 +23,7 @@ Fork points are read from the thread's history once a mounted `useMessageMetadat
 
 - a message that is still streaming has no `parentCheckpointId` yet,
 - a message more than about 500 steps back gets none,
-- a click handler that reads it first starts the read, and gets none on that click.
+- a click handler that reads it first starts the read, and gets none on that click, unless the hook is given `{ forkPointsOnMount: true }`, which reads fork points as it mounts.
 
 Disable the edit button while `parentCheckpointId` is missing, as the examples below do. That reads it while rendering, so the read starts as the button mounts.
 
