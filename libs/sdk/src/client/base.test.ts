@@ -238,6 +238,20 @@ describe.each([["global"], ["mocked"]])(
       });
     });
 
+    describe("deprecated fetch()", () => {
+      it("forwards to request()", async () => {
+        const client = new Client({ apiKey: "test-api-key" });
+        const threads = client.threads as any;
+        const requestSpy = vi.spyOn(threads, "request");
+        const options = { method: "POST", json: { a: 1 } };
+
+        const result = await threads.fetch("/test", options);
+
+        expect(requestSpy).toHaveBeenCalledWith("/test", options);
+        expect(result).toBe(await requestSpy.mock.results[0].value);
+      });
+    });
+
     describe("in-flight read coalescing", () => {
       let pending: Array<() => void>;
 
