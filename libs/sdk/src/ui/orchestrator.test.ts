@@ -3502,6 +3502,54 @@ describe("StreamOrchestrator runs", () => {
       }
     );
 
+    it.each([
+      {
+        name: "a thread switch",
+        whileWaiting: (orch: StreamOrchestrator<TestState>) =>
+          orch.switchThread("t2"),
+      },
+      {
+        name: "a stop",
+        whileWaiting: (orch: StreamOrchestrator<TestState>) => orch.stop(),
+      },
+    ])(
+      "doesn't show the input of a run it queued after $name while the run waits its turn",
+      async ({ whileWaiting }) => {
+        const firstEnded = deferred();
+        mockRunStream(undefined, { ended: firstEnded.promise });
+        mockJoinStream([], new Promise(() => {}));
+        const firstStatus = deferred();
+        (client.runs.get as Mock).mockImplementation(
+          async (_threadId: string, runId: string) => {
+            if (runId === "run-1") await firstStatus.promise;
+            return { status: "success" };
+          }
+        );
+        (client.runs.create as Mock).mockResolvedValueOnce({
+          run_id: "run-2",
+          created_at: "2026-01-01",
+        });
+        // The end of the run before it waits for its status.
+        const orch = orchestrator({ onRunEnd: () => {} });
+        orch.initThreadId("t1");
+        void orch.submit({ messages: [] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+        await orch.submit({
+          messages: [{ id: "q1", type: "human", content: "queued" }],
+        });
+
+        firstEnded.resolve();
+        await vi.waitFor(() => expect(orch.queueSize).toBe(0));
+        await flushMicrotasks(20);
+        await whileWaiting(orch);
+        firstStatus.resolve();
+        await flushMicrotasks(20);
+
+        expect(orch.messages.map(({ id }) => id)).not.toContain("q1");
+        orch.dispose();
+      }
+    );
+
     it("turns off the v3 marker on every run it creates", async () => {
       mockRunStream();
       const config = { configurable: { user_id: "u1" } };

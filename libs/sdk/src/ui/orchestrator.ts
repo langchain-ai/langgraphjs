@@ -2408,6 +2408,9 @@ export class StreamOrchestrator<
         // A run 1.x started keeps what is shown until it ends.
         const unshownInput = v3 ? undefined : this.#unshownInput(runId, input);
         this.#startTurn(input, unshownInput == null);
+        // In the same tick as the check: a stop or a thread switch during the
+        // wait below then clears the input with the rest of what shows.
+        if (unshownInput != null) this.#showJoinedInput(unshownInput);
         run.signal = signal;
         releaseStream = holdStream();
         if (own) this.#streamingRunId = runId;
@@ -2417,7 +2420,6 @@ export class StreamOrchestrator<
           await this.#runEnd.catch(() => undefined);
           if (!this.#disposed) this.#options.onCreated?.(callbackMeta);
         }
-        if (unshownInput != null) this.#showJoinedInput(unshownInput);
         const mode = v3
           ? { filtered: false, subgraphs: false }
           : this.#options.scopedSubagents
