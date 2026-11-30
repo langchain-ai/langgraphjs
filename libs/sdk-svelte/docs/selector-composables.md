@@ -58,8 +58,6 @@ See [Media](./media.md) for `useMediaURL`, `useAudioPlayer`, and `useVideoPlayer
 Parent: {meta.current?.parentCheckpointId ?? "root"}
 ```
 
-`meta.current` is an object for every message id, with each field `undefined` until there is metadata, and `undefined` only without a message id. Check the field you need, not the object.
-
 ## Raw events via `useChannel`
 
 Reach for `useChannel` when you need to observe the wire protocol directly — for debugging, telemetry, or bridging to an external event bus. The buffer is bounded; pass `{ limit }` to tune it:

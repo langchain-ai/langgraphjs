@@ -1,11 +1,7 @@
 import { computed, defineComponent, ref } from "vue";
 import { HumanMessage, type BaseMessage } from "@langchain/core/messages";
 
-import {
-  useStream,
-  useMessageMetadata,
-  type MessageMetadata,
-} from "../../index.js";
+import { useStream, useMessageMetadata } from "../../index.js";
 
 interface StreamState {
   messages: BaseMessage[];
@@ -75,33 +71,6 @@ export const MessageMetadataStream = defineComponent({
         >
           Select message 1
         </button>
-      </div>
-    );
-  },
-});
-
-const shape = (metadata: MessageMetadata | undefined) =>
-  metadata === undefined
-    ? "undefined"
-    : `object, parent ${metadata.parentCheckpointId ?? "none"}`;
-
-export const MessageMetadataShape = defineComponent({
-  name: "MessageMetadataShape",
-  props: {
-    apiUrl: { type: String, default: undefined },
-  },
-  setup(props) {
-    const stream = useStream<StreamState>({
-      assistantId: "agent",
-      apiUrl: props.apiUrl,
-    });
-    const unknown = useMessageMetadata(stream, "no-such-message");
-    const noId = useMessageMetadata(stream, undefined);
-
-    return () => (
-      <div>
-        <div data-testid="unknown">{shape(unknown.value)}</div>
-        <div data-testid="no-id">{shape(noId.value)}</div>
       </div>
     );
   },

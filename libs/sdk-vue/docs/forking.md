@@ -48,9 +48,6 @@ function editFromHere() {
   checkpoint hasn't been reported yet (e.g. optimistic messages
   before the server has responded). Disable the "edit" affordance
   while it's missing.
-- The value is an object for every message id, with each field
-  `undefined` until there is metadata, and `undefined` only without a
-  message id. Check the field you need, not the object.
 - Each `forkFrom` submit spawns a new run against the parent
   checkpoint without discarding the existing thread history on the
   server side.
