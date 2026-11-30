@@ -2849,6 +2849,66 @@ describe("StreamManager", () => {
       ]);
     });
 
+    it("a JS graph's tools node's ToolMessage, named by the node's task, stays in the main conversation", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages|model_request:m1",
+          data: [
+            {
+              ...ai("ai-1", ""),
+              tool_calls: [{ id: "call_1", name: "get_weather", args: {} }],
+            },
+            { langgraph_checkpoint_ns: "model_request:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:x1",
+          data: [
+            { id: "tool-1", type: "tool", content: "foggy", tool_call_id: "call_1" },
+            { langgraph_checkpoint_ns: "tools:x1" },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1", "tool-1"]);
+      expect(manager.getSubagents().size).toBe(0);
+    });
+
+    it("a JS deep agent's subagent keeps its messages, and the task's ToolMessage is the main conversation's", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages|model_request:m1",
+          data: [
+            { ...ai("ai-1", ""), tool_calls: [task("call_1", "Research")] },
+            { langgraph_checkpoint_ns: "model_request:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:x1|model_request:m2",
+          data: [
+            ai("sub-1", "found it"),
+            {
+              langgraph_checkpoint_ns: "tools:x1|model_request:m2",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+        {
+          event: "messages|tools:x1",
+          data: [
+            { id: "tool-task", type: "tool", content: "found it", tool_call_id: "call_1" },
+            { langgraph_checkpoint_ns: "tools:x1" },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1", "tool-task"]);
+      expect(manager.getSubagent("call_1")).toMatchObject({ status: "complete" });
+      expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual(["sub-1"]);
+    });
+
     it("a graph a tool runs inside a subagent leaves the subagent's namespace alone", async () => {
       const manager = subagentManager();
       await run(manager, [

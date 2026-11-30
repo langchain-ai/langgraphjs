@@ -28,11 +28,11 @@ import {
   SubagentManager,
   extractToolCallIdFromNamespace,
   isSubagentNamespace,
-  namespaceFromMessageMetadata,
 } from "./subagents.js";
 import type { SubagentStreamInterface } from "./types.js";
 import { pickKeys } from "./state-keys.js";
 import { batchCalls } from "./utils.js";
+import { messageNamespace } from "../client/runs/namespaces.js";
 
 /**
  * Special ID used by LangGraph's messagesStateReducer to signal
@@ -1096,11 +1096,7 @@ export class StreamManager<
           const [serialized, metadata] = data;
           if (namespace == null && !clearedPreviousInterrupts) dropInterrupts();
 
-          // Check if this message is from a subagent namespace
-          const checkpointNs =
-            namespace && isSubagentNamespace(namespace)
-              ? namespace
-              : namespaceFromMessageMetadata(metadata);
+          const checkpointNs = messageNamespace(namespace, metadata);
           const isFromSubagent = isSubagentNamespace(checkpointNs);
           const toolCallId = isFromSubagent
             ? extractToolCallIdFromNamespace(checkpointNs)

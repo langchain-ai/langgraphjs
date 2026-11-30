@@ -5,10 +5,7 @@ import { inNamespaces } from "../client/runs/namespaces.js";
 import type { Message } from "../types.messages.js";
 import type { StreamReconnectOptions } from "../utils/stream.js";
 import { MessageTupleManager, ensureMessageInstances } from "./messages.js";
-import {
-  isSubagentNamespace,
-  namespaceFromMessageMetadata,
-} from "./subagents.js";
+import { isSubagentNamespace } from "./subagents.js";
 import { batchCalls } from "./utils.js";
 
 /** What a scope's panel shows of its subgraph. */
@@ -355,12 +352,9 @@ export class ScopeRegistry {
     if (method === "lifecycle" || (bar === -1 && method !== "messages")) {
       return false;
     }
-    // Old JS cores name a subgraph's tokens without its namespace.
-    const named =
-      method === "messages" && bar === -1 ? namespaceFromMetadata(data) : event;
     let fresh = false;
     for (const scope of this.#scopes.values()) {
-      if (!scope.keeps({ event: named, data })) continue;
+      if (!scope.keeps({ event, data })) continue;
       if (id != null && scope.seen.has(id)) continue;
       if (id != null) scope.seen.add(id);
       fresh = true;
@@ -485,13 +479,4 @@ export class ScopeRegistry {
     scope.snapshot = { messages: scope.list, values: scope.values };
     scope.notify.schedule();
   }
-}
-
-function namespaceFromMetadata(data: unknown): string {
-  const namespace = namespaceFromMessageMetadata(
-    (Array.isArray(data) ? data[1] : undefined) as
-      | Record<string, unknown>
-      | undefined
-  );
-  return namespace.length > 0 ? `messages|${namespace.join("|")}` : "messages";
 }
