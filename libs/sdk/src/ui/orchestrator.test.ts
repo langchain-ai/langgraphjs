@@ -8285,6 +8285,68 @@ describe("StreamOrchestrator runs", () => {
       }
     );
 
+    it("doesn't show the input of a joined run 1.x started", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          __protocol_stream_run: true,
+          input: { messages: [{ role: "user", content: "from 1.x" }] },
+        },
+      });
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        yield { event: "metadata", data: { run_id: runId, attempt: 1 } };
+        await openUntil(payload.signal);
+      });
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+      await flushMicrotasks(20);
+
+      expect(orch.isLoading).toBe(true);
+      expect(orch.messages).toEqual([]);
+      orch.dispose();
+    });
+
+    it("doesn't show again the input of a joined run whose message is shown", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [{ id: "h1", type: "human", content: "from slack" }],
+        })
+      );
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: {
+            messages: [{ id: "h1", role: "user", content: "from slack" }],
+          },
+        },
+      });
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        new Promise(() => {})
+      );
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
+      );
+      orch.dispose();
+    });
+
     it("pauses while this tab's own run streams, then resumes from its last event and joins a run started meanwhile", async () => {
       const ended = deferred();
       mockRunStream(undefined, { ended: ended.promise });

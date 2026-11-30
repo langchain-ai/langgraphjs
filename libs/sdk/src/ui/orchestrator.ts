@@ -1395,7 +1395,7 @@ export class StreamOrchestrator<
       | null
       | undefined;
     if (head?.run_id === runId) return undefined;
-    const ids = new Set(prepared.echoedIds);
+    const ids = inputMessageIds(input, this.#accessors.getMessagesKey());
     const shown = this.#getMessages(this.values);
     if (shown.some(({ id }) => id != null && ids.has(id))) return undefined;
     return prepared;
