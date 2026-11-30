@@ -1463,7 +1463,7 @@ export class StreamOrchestrator<
       this.#backgroundRead = undefined;
       this.#placeForkPoints();
     };
-    void read.then(landed, landed);
+    void readOrTimeout(read).then(landed);
   }
 
   /**
