@@ -677,50 +677,6 @@ it("starts reading fork points when a click handler first reads parentCheckpoint
   expect(forkedFrom[0]).toBeUndefined();
 });
 
-it("gives a click handler the fork point on its first click with forkPointsOnMount", async () => {
-  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
-  server.threadHistory.set("t1", [
-    {
-      checkpoint: { checkpoint_id: "t1-cp" },
-      parent_checkpoint: { checkpoint_id: "cp-1" },
-      tasks: [],
-    },
-    {
-      checkpoint: { checkpoint_id: "cp-1" },
-      parent_checkpoint: { checkpoint_id: "cp-0" },
-      tasks: [{ id: "input", result: { messages: [human("h1", "hi")] } }],
-    },
-    { checkpoint: { checkpoint_id: "cp-0" }, tasks: [] },
-  ]);
-  const forkedFrom: (string | undefined)[] = [];
-  function EditButton({ stream }: { stream: ReturnType<typeof useStream> }) {
-    const metadata = useMessageMetadata(stream, "h1", {
-      forkPointsOnMount: true,
-    });
-    return (
-      <button onClick={() => forkedFrom.push(metadata?.parentCheckpointId)}>
-        edit
-      </button>
-    );
-  }
-  function Chat() {
-    const stream = useStream({
-      assistantId: "agent",
-      client: server.client,
-      threadId: "t1",
-    });
-    return <EditButton stream={stream} />;
-  }
-  const screen = await render(<Chat />);
-  await expect
-    .poll(() => server.calls.includes("getHistory t1"))
-    .toBe(true);
-  await tick();
-
-  await screen.getByRole("button").click();
-  expect(forkedFrom).toEqual(["cp-1"]);
-});
-
 function ForkPoint({
   stream,
   id,

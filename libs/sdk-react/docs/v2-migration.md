@@ -200,7 +200,7 @@ Use the [selector hooks](./selectors.md).
 ### Fork points arrive after a run
 
 - **1.x:** `useMessageMetadata(stream, id).parentCheckpointId` came with the stream.
-- **2.0:** it is read from the thread's history once a mounted hook's `parentCheckpointId` is read, then when a run ends or a thread loads, so a message has none while it streams. Read it while rendering, or pass `{ forkPointsOnMount: true }`: read first in a click handler without it, it is `undefined` on that click. Messages more than about 500 steps back get none, so hide their edit button. A hook that reads only `optimisticStatus` makes no request.
+- **2.0:** it is read from the thread's history once a mounted hook's `parentCheckpointId` is read, then when a run ends or a thread loads, so a message has none while it streams. Read it while rendering: read first in a click handler, it is `undefined` on that click. Messages more than about 500 steps back get none, so hide their edit button. A hook that reads only `optimisticStatus` makes no request.
 
 ### `useMessageMetadata` gives an object for every message id
 

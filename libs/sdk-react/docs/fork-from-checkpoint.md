@@ -23,7 +23,7 @@ A mounted `useMessageMetadata` hook reads its message's fork point from the thre
 
 - a message that is still streaming has no `parentCheckpointId` yet,
 - a message more than about 500 steps back gets none,
-- a click handler that reads it first starts the read, and gets none on that click, unless the hook is given `{ forkPointsOnMount: true }`, which reads fork points as it mounts.
+- a click handler that reads it first starts the read, and gets none on that click.
 
 Disable the edit button while `parentCheckpointId` is missing, as the examples below do. That reads it while rendering, so the read starts as the button mounts.
 
