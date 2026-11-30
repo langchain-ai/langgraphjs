@@ -713,6 +713,8 @@ export class StreamOrchestrator<
   /** How many trackers want each message's fork point. */
   readonly #forkWanted = new Map<string, number>();
 
+  #forkPlacingQueued = false;
+
   /** Messages a read-back placed or gave up on, so none is read for twice. */
   #forkDecided = new Set<string>();
 
@@ -1833,7 +1835,15 @@ export class StreamOrchestrator<
    */
   trackMessageMetadata(messageId?: string): () => void {
     this.#countForkWant(messageId, 1);
-    this.#placeForkPoints();
+    // A hook per message tracks one id each in the same tick: one walk for
+    // all of them, not one for the first and another for the rest.
+    if (!this.#forkPlacingQueued) {
+      this.#forkPlacingQueued = true;
+      queueMicrotask(() => {
+        this.#forkPlacingQueued = false;
+        this.#placeForkPoints();
+      });
+    }
     let released = false;
     return () => {
       if (released) return;

@@ -6659,6 +6659,34 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it("reads fork points in one walk for trackers that start together", async () => {
+      const wrote: Record<number, string[]> = {
+        0: ["h1"],
+        1: ["a1"],
+        27: ["h2"],
+        28: ["a2"],
+      };
+      serveHistory({
+        t1: Array.from({ length: 30 }, (_, index) => {
+          const n = 29 - index;
+          return step(`c${n}`, n === 0 ? null : `c${n - 1}`, wrote[n] ?? []);
+        }),
+      });
+      showState({ t1: ["c29", "h1", "a1", "h2", "a2"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      orch.trackMessageMetadata("a2");
+      orch.trackMessageMetadata("a1");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a1")?.parentCheckpointId).toBe("c1")
+      );
+      expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c28");
+      expect(client.threads.getHistory).toHaveBeenCalledTimes(2);
+      orch.dispose();
+    });
+
     it("places the fork points of a branch shown with setBranch while another is newer", async () => {
       const state = (
         id: string,
