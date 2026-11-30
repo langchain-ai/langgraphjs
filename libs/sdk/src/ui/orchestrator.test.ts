@@ -8285,6 +8285,70 @@ describe("StreamOrchestrator runs", () => {
       }
     );
 
+    it.each([
+      {
+        name: "keeps a failed run's input",
+        error: "ValueError",
+        head: [{ id: "h1", type: "human", content: "in-run-b" }],
+        shown: ["in-run-b", "in-run-c"],
+      },
+      {
+        name: "drops a rolled back run's input",
+        error: "UserRollback",
+        head: [],
+        shown: ["in-run-c"],
+      },
+    ])("$name under the next joined run's", async ({ error, head, shown }) => {
+      (client.runs.get as Mock).mockImplementation(
+        async (_threadId: string, runId: string) => ({
+          run_id: runId,
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: `in-${runId}` }] },
+          },
+        })
+      );
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        if (runId === "run-b") {
+          await ended.promise;
+          yield { event: "error", data: { error, message: error } };
+          return;
+        }
+        await openUntil(payload.signal);
+      });
+      const headRead = deferred();
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual([
+          "in-run-b",
+        ])
+      );
+      (client.threads.getState as Mock).mockImplementation(async () => {
+        await headRead.promise;
+        return createThreadState({ messages: head });
+      });
+
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      open()!.send(started("run-c", "2-0"));
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toContain(
+          "in-run-c"
+        )
+      );
+      headRead.resolve();
+      await flushMicrotasks(20);
+
+      expect(orch.messageInstances.map((m) => m.content)).toEqual(shown);
+      orch.dispose();
+    });
+
     it("doesn't show the input of a joined run 1.x started", async () => {
       (client.runs.get as Mock).mockResolvedValue({
         run_id: "run-b",

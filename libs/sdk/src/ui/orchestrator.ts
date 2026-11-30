@@ -2486,10 +2486,13 @@ export class StreamOrchestrator<
           // Before onRunEnd, whose changes to what shows the head it reads
           // must not replace. A run that failed or was rolled back has no
           // values and no read after it to replace the input it showed.
-          if (
-            endRead === "background" ||
-            (showedInput && typeof outcome === "object" && !staleAnswer)
-          ) {
+          if (showedInput && typeof outcome === "object" && !staleAnswer) {
+            // A rolled back run saved nothing. A run joined before the read
+            // lands drops the read and shows its input after what shows.
+            const { name } = (outcome.error ?? {}) as { name?: unknown };
+            if (name === "UserRollback") this.stream.setStreamValues(null);
+            this.#readInBackground(tid);
+          } else if (endRead === "background") {
             this.#readInBackground(tid);
           }
           this.scopes.endRun(runId);
