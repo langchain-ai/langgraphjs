@@ -2390,6 +2390,7 @@ export class StreamOrchestrator<
     let endRead: RunEndRead = "none";
     let staleAnswer = false;
     let staleRead: Promise<void> | undefined;
+    let showedInput = false;
 
     let releaseStream: (() => void) | undefined;
     let countedStarting = true;
@@ -2410,7 +2411,10 @@ export class StreamOrchestrator<
         this.#startTurn(input, unshownInput == null);
         // In the same tick as the check: a stop or a thread switch during the
         // wait below then clears the input with the rest of what shows.
-        if (unshownInput != null) this.#showJoinedInput(unshownInput);
+        if (unshownInput != null) {
+          this.#showJoinedInput(unshownInput);
+          showedInput = true;
+        }
         run.signal = signal;
         releaseStream = holdStream();
         if (own) this.#streamingRunId = runId;
@@ -2480,8 +2484,14 @@ export class StreamOrchestrator<
           this.#threadIdStreaming = null;
           releaseStream?.();
           // Before onRunEnd, whose changes to what shows the head it reads
-          // must not replace.
-          if (endRead === "background") this.#readInBackground(tid);
+          // must not replace. A run that failed or was rolled back has no
+          // values and no read after it to replace the input it showed.
+          if (
+            endRead === "background" ||
+            (showedInput && typeof outcome === "object" && !staleAnswer)
+          ) {
+            this.#readInBackground(tid);
+          }
           this.scopes.endRun(runId);
           if (this.#streamingRunId === runId) this.#streamingRunId = undefined;
           if (staleAnswer) staleRead = this.#reload(tid, { quiet: true });

@@ -8239,6 +8239,52 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it.each([
+      {
+        name: "fails",
+        error: "ValueError",
+        head: [{ id: "h1", type: "human", content: "from slack" }],
+      },
+      { name: "is rolled back", error: "UserRollback", head: [] },
+    ])(
+      "shows the head in place of the input of a joined run that $name",
+      async ({ error, head }) => {
+        (client.runs.get as Mock).mockResolvedValue({
+          run_id: "run-b",
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: "from slack" }] },
+          },
+        });
+        const failed = deferred();
+        (client.runs.joinStream as Mock).mockImplementation(
+          async function* () {
+            await failed.promise;
+            yield { event: "error", data: { error, message: error } };
+          }
+        );
+        const orch = await watching();
+
+        open()!.send(started("run-b", "1-0"));
+        await vi.waitFor(() =>
+          expect(orch.messageInstances.map((m) => m.content)).toEqual([
+            "from slack",
+          ])
+        );
+        (client.threads.getState as Mock).mockResolvedValue(
+          createThreadState({ messages: head })
+        );
+        failed.resolve();
+
+        await vi.waitFor(() =>
+          expect(orch.messages.map(({ id }) => id)).toEqual(
+            head.map(({ id }) => id)
+          )
+        );
+        orch.dispose();
+      }
+    );
+
     it("pauses while this tab's own run streams, then resumes from its last event and joins a run started meanwhile", async () => {
       const ended = deferred();
       mockRunStream(undefined, { ended: ended.promise });
