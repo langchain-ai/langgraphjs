@@ -478,6 +478,27 @@ describe("findForkPoints", () => {
     expect(visited).toEqual([]);
   });
 
+  it.each(["h1", "h2"])(
+    "given the shown order, takes the earliest write past a step that edits %s alone after a graph wrote the target again",
+    async (edited) => {
+      const read = history([
+        { id: "c6", parent: "c5" },
+        { id: "c5", parent: "c4", wrote: ["h1", "a1", "h2", "a2"] },
+        { id: "c4", parent: "c3", wrote: [edited] },
+        { id: "c3", parent: "c2", wrote: ["a2"] },
+        { id: "c2", parent: "c1", wrote: ["h2"] },
+        { id: "c1", parent: "c0", wrote: ["a1"] },
+        { id: "c0", wrote: ["h1"] },
+      ]);
+
+      const { forkPoints } = await find(read, ["a2"], {
+        order: ["h1", "a1", "h2", "a2"],
+      });
+
+      expect(forkPoints).toEqual(new Map([["a2", "c3"]]));
+    }
+  );
+
   it("stopped by the page limit, places none of the messages its oldest checkpoint holds", async () => {
     const read = history(
       chain(520, { 0: ["ancient"], 5: ["old"], 515: ["old", "new"] })

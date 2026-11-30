@@ -451,9 +451,12 @@ function messageIds(value: unknown): string[] {
  * get none.
  *
  * Given `order`, the shown messages' ids oldest first, it also stops once each
- * target's earliest write is known: once it reaches a step that wrote a message
- * shown before the target but not the target, which it wouldn't if the target
- * existed then, even in a graph that writes old messages again.
+ * target's earliest write is known. A target whose oldest write read so far
+ * lists every message up to it, as a subgraph node's write of all of them is,
+ * may be written again further back: it is known once a step wrote such a
+ * list, of at least two messages, without it. Another target is known once a
+ * step wrote the message shown right before it, but not the target. A step
+ * that edits one earlier message alone passes neither.
  *
  * Returns the fork points found and the checkpoints whose steps it read for
  * every message, none given `order`, since then it read them for the targets.
@@ -482,6 +485,12 @@ export async function findForkPoints(
   const visited: string[] = [];
   const rank = new Map(order?.map((id, index) => [id, index]));
   const open = new Set(order == null ? [] : targets);
+  const listedAll = new Set<string>();
+  const lastListed = (written: Set<string>) => {
+    let index = -1;
+    while (order != null && written.has(order[index + 1])) index += 1;
+    return index;
+  };
   let wholeStates = false;
   const steps = await walkChain(
     async (limit, before) => {
@@ -504,21 +513,26 @@ export async function findForkPoints(
           messageIds((task.result as Record<string, unknown>)?.[messagesKey])
         )
       );
+      const listed = lastListed(written);
       for (const messageId of written) {
-        if (targets.has(messageId)) forkPoints.set(messageId, id);
+        if (!targets.has(messageId)) continue;
+        forkPoints.set(messageId, id);
+        if (listed >= (rank.get(messageId) ?? Infinity)) {
+          listedAll.add(messageId);
+        } else {
+          listedAll.delete(messageId);
+        }
       }
       if (open.size > 0) {
-        const earliest = Math.min(
-          ...[...written].map((messageId) => rank.get(messageId) ?? Infinity)
-        );
         for (const target of open) {
-          if (
-            forkPoints.has(target) &&
-            !written.has(target) &&
-            earliest < (rank.get(target) ?? -1)
-          ) {
-            open.delete(target);
+          const index = rank.get(target);
+          if (!forkPoints.has(target) || written.has(target) || !index) {
+            continue;
           }
+          const known = listedAll.has(target)
+            ? listed >= 1
+            : written.has(order![index - 1]);
+          if (known) open.delete(target);
         }
         if (open.size === 0) return true;
       }
