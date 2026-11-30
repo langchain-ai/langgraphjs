@@ -8298,6 +8298,12 @@ describe("StreamOrchestrator runs", () => {
         head: [],
         shown: ["in-run-c"],
       },
+      {
+        name: "drops the input of a run rolled back with no event",
+        error: undefined,
+        head: [],
+        shown: ["in-run-c"],
+      },
     ])("$name under the next joined run's", async ({ error, head, shown }) => {
       (client.runs.get as Mock).mockImplementation(
         async (_threadId: string, runId: string) => ({
@@ -8316,7 +8322,9 @@ describe("StreamOrchestrator runs", () => {
       ) {
         if (runId === "run-b") {
           await ended.promise;
-          yield { event: "error", data: { error, message: error } };
+          if (error != null) {
+            yield { event: "error", data: { error, message: error } };
+          }
           return;
         }
         await openUntil(payload.signal);
@@ -8338,14 +8346,67 @@ describe("StreamOrchestrator runs", () => {
       await vi.waitFor(() => expect(orch.isLoading).toBe(false));
       open()!.send(started("run-c", "2-0"));
       await vi.waitFor(() =>
-        expect(orch.messageInstances.map((m) => m.content)).toContain(
-          "in-run-c"
-        )
+        expect(client.runs.get).toHaveBeenCalledWith("t1", "run-c")
       );
+      await flushMicrotasks(20);
+      headRead.resolve();
+
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual(shown)
+      );
+      orch.dispose();
+    });
+
+    it("doesn't show a joined run's input after a thread switch while it waits for the read after the run before", async () => {
+      (client.runs.get as Mock).mockImplementation(
+        async (_threadId: string, runId: string) => ({
+          run_id: runId,
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: `in-${runId}` }] },
+          },
+        })
+      );
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        yield { event: "metadata", data: { run_id: runId, attempt: 1 } };
+        if (runId === "run-b") {
+          await ended.promise;
+          return;
+        }
+        await openUntil(payload.signal);
+      });
+      const headRead = deferred();
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual([
+          "in-run-b",
+        ])
+      );
+      (client.threads.getState as Mock).mockImplementation(async () => {
+        await headRead.promise;
+        return createThreadState({ messages: [] });
+      });
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      open()!.send(started("run-c", "2-0"));
+      await vi.waitFor(() =>
+        expect(client.runs.get).toHaveBeenCalledWith("t1", "run-c")
+      );
+      await flushMicrotasks(20);
+
+      orch.switchThread("t2");
       headRead.resolve();
       await flushMicrotasks(20);
 
-      expect(orch.messageInstances.map((m) => m.content)).toEqual(shown);
+      expect(orch.messageInstances.map((m) => m.content)).not.toContain(
+        "in-run-c"
+      );
       orch.dispose();
     });
 

@@ -583,6 +583,12 @@ export class StreamOrchestrator<
   /** Settles once the last run streamed here has called `onRunEnd`. */
   #runEnd: Promise<void> = Promise.resolve();
 
+  /**
+   * The read after a joined run that showed its input. Only it tells whether
+   * the run kept that input, and a run that begins before it lands drops it.
+   */
+  #inputRead: Promise<unknown> | undefined;
+
   #hydration: Promise<void> = Promise.resolve();
 
   /**
@@ -1483,9 +1489,9 @@ export class StreamOrchestrator<
    * it in place of what the run streamed, unless a stop has changed that
    * since. A run begun or a thread switched to meanwhile keeps what shows.
    */
-  #readInBackground(threadId: string): void {
+  #readInBackground(threadId: string): Promise<unknown> {
     const shown = this.stream.values;
-    void this.#mutate(threadId, {
+    return this.#mutate(threadId, {
       quiet: true,
       afterRun: true,
       onRead: (states) => {
@@ -2405,11 +2411,16 @@ export class StreamOrchestrator<
     this.#dropHeld();
     run.promise = this.stream.start(
       async (signal: AbortSignal) => {
+        const inputRead = this.#inputRead;
+        this.#inputRead = undefined;
+        if (inputRead != null) await readOrTimeout(inputRead);
         clearStarting();
         this.#runStarted(tid);
         shownBefore = this.stream.values;
-        // A run 1.x started keeps what is shown until it ends.
-        const unshownInput = v3 ? undefined : this.#unshownInput(runId, input);
+        // A run 1.x started keeps what is shown until it ends, and a stop or
+        // a thread switch during the read above leaves nothing to show.
+        const unshownInput =
+          v3 || signal.aborted ? undefined : this.#unshownInput(runId, input);
         this.#startTurn(input, unshownInput == null);
         // In the same tick as the check: a stop or a thread switch during the
         // wait below then clears the input with the rest of what shows.
@@ -2502,7 +2513,8 @@ export class StreamOrchestrator<
             rolledBack ||
             (showedInput && typeof outcome === "object" && !staleAnswer)
           ) {
-            this.#readInBackground(tid);
+            const read = this.#readInBackground(tid);
+            if (showedInput) this.#inputRead = read;
           }
           this.scopes.endRun(runId);
           if (this.#streamingRunId === runId) this.#streamingRunId = undefined;
@@ -2848,7 +2860,7 @@ export class StreamOrchestrator<
           // After the keys go back, so the head it reads replaces them, and
           // before onRunEnd, whose changes to what shows it must not replace.
           if (endRead === "background" && usableThreadId != null) {
-            this.#readInBackground(usableThreadId);
+            void this.#readInBackground(usableThreadId);
           }
           if (this.#stopOwnRun === stopRun) this.#stopOwnRun = undefined;
           if (runId == null) {
