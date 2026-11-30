@@ -93,7 +93,7 @@ function SubagentCard({
 
 `useMessageMetadata(stream, messageId)` returns a message's metadata, with each field `undefined` until there is one, or `undefined` without a message id:
 
-- `parentCheckpointId`: the checkpoint to fork from to edit the message, the one right before it first appeared. It is read from the thread's history once a mounted hook's `parentCheckpointId` is read, then when a run ends and when the thread loads, so a message that is still streaming has none. Read it while rendering, as the example below does, so the read starts as the component mounts. Read first in a click handler, it starts the read there and is `undefined` on that click: for that, pass `{ forkPointsOnMount: true }` as a third argument to read fork points as the hook mounts. Messages more than about 500 steps back get none.
+- `parentCheckpointId`: the checkpoint to fork from to edit the message, the one right before it first appeared. A mounted hook reads it from the thread's history, back only as far as its message, once its `parentCheckpointId` is read, then when a run ends and when the thread loads, so a message that is still streaming has none. Read it while rendering, as the example below does, so the read starts as the component mounts. Read first in a click handler, it starts the read there and is `undefined` on that click: for that, pass `{ forkPointsOnMount: true }` as a third argument to read fork points as the hook mounts. Messages more than about 500 steps back get none.
 - `optimisticStatus`: for a message this page sent, `"pending"` until the run's state holds it, then `"sent"`, or `"failed"` when the run fails or is stopped first. It comes from this page's own submits, so a hook that reads only the status makes no request.
 
 ```tsx

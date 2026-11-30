@@ -299,34 +299,38 @@ export function useChannelEffect(
 }
 
 /**
- * Asks `engine` for fork points from the first call of the function it
- * returns until the hook unmounts. A call made while rendering takes effect
- * once the hook is mounted.
+ * Asks `engine` for `messageId`'s fork point from the first call of the
+ * function it returns until the hook unmounts, and for the new id's when it
+ * changes. A call made while rendering takes effect once the hook is mounted.
  */
-function useForkPointRead(engine: StreamEngine): () => void {
+function useForkPointRead(
+  engine: StreamEngine,
+  messageId: string | undefined
+): () => void {
   const read = useRef<{
     asked: boolean;
-    engine?: StreamEngine;
+    track?: () => () => void;
     release?: () => void;
   }>({ asked: false });
   useEffect(() => {
+    if (messageId == null) return;
     const state = read.current;
-    state.engine = engine;
-    if (state.asked) state.release = engine.trackMessageMetadata();
+    state.track = () => engine.trackMessageMetadata(messageId);
+    if (state.asked) state.release = state.track();
     return () => {
       state.release?.();
       state.release = undefined;
-      state.engine = undefined;
+      state.track = undefined;
     };
-  }, [engine]);
+  }, [engine, messageId]);
   return useMemo(
     () => () => {
       const state = read.current;
       if (state.asked) return;
       state.asked = true;
       queueMicrotask(() => {
-        if (state.engine == null || state.release != null) return;
-        state.release = state.engine.trackMessageMetadata();
+        if (state.track == null || state.release != null) return;
+        state.release = state.track();
       });
     },
     []
@@ -358,7 +362,7 @@ export function useMessageMetadata(
   options?: { forkPointsOnMount?: boolean }
 ): MessageMetadata | undefined {
   const engine = engineOf(stream);
-  const askForkPoints = useForkPointRead(engine);
+  const askForkPoints = useForkPointRead(engine, messageId);
   if (options?.forkPointsOnMount) askForkPoints();
   const { subscribe, getSnapshot } = engine.messageMetadataStore;
   const metadata = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

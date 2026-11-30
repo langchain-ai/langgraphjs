@@ -579,6 +579,50 @@ it("reads no history for useMessageMetadata hooks that read only the status, and
   expect(readsHistory()).toBe(false);
 });
 
+it("reads the fork point of the message whose parentCheckpointId is read, and another's once the id changes", async () => {
+  const server = fakeServer({
+    t1: { messages: [human("h1", "hi"), ai("a1", "hey"), human("h2", "again")] },
+  });
+  const wrote = (checkpoint: string, parent: string | null, id: string) => ({
+    checkpoint: { checkpoint_id: checkpoint },
+    parent_checkpoint: parent == null ? null : { checkpoint_id: parent },
+    tasks: [{ id: `task-${id}`, result: { messages: [{ id, type: "human" }] } }],
+  });
+  server.threadHistory.set("t1", [
+    {
+      checkpoint: { checkpoint_id: "t1-cp" },
+      parent_checkpoint: { checkpoint_id: "cp-2" },
+      tasks: [],
+    },
+    wrote("cp-2", "cp-1", "h2"),
+    wrote("cp-1", "cp-0", "a1"),
+    wrote("cp-0", null, "h1"),
+  ]);
+  let engine: ReturnType<typeof engineOf> | undefined;
+  function Chat() {
+    const [id, setId] = useState("h2");
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    engine = engineOf(stream);
+    return (
+      <>
+        <button onClick={() => setId("h1")}>first</button>
+        <ForkPoint stream={stream} id={id} />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("h2 cp-2")).toBeVisible();
+  await tick();
+  expect(engine?.messageMetadataStore.getSnapshot().has("h1")).toBe(false);
+
+  await screen.getByRole("button").click();
+  await expect.element(screen.getByText("h1 cp-0")).toBeVisible();
+});
+
 it("starts reading fork points when a click handler first reads parentCheckpointId, which gives none on that click", async () => {
   const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
   server.threadHistory.set("t1", [
@@ -711,7 +755,7 @@ it("keeps reading fork points after a thread switch for a hook that read parentC
     return (
       <>
         <button onClick={() => setThreadId("t2")}>switch</button>
-        <ForkPoint stream={stream} id="h1" />
+        <ForkPoint stream={stream} id={threadId === "t1" ? "h1" : "h2"} />
       </>
     );
   }

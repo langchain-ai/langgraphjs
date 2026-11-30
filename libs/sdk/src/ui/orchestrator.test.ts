@@ -6627,6 +6627,38 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it("reads back only as far as the messages tracked by id need", async () => {
+      const wrote: Record<number, string[]> = {
+        0: ["h1"],
+        1: ["a1"],
+        27: ["h2"],
+        28: ["a2"],
+      };
+      serveHistory({
+        t1: Array.from({ length: 30 }, (_, index) => {
+          const n = 29 - index;
+          return step(`c${n}`, n === 0 ? null : `c${n - 1}`, wrote[n] ?? []);
+        }),
+      });
+      showState({ t1: ["c29", "h1", "a1", "h2", "a2"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      orch.trackMessageMetadata("a2");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c28")
+      );
+      expect(client.threads.getHistory).toHaveBeenCalledTimes(1);
+      expect(metadata(orch, "h1")?.parentCheckpointId).toBeUndefined();
+
+      orch.trackMessageMetadata("h1");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "h1")?.parentCheckpointId).toBe("c0")
+      );
+      orch.dispose();
+    });
+
     it("places the fork points of a branch shown with setBranch while another is newer", async () => {
       const state = (
         id: string,
