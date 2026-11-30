@@ -120,6 +120,23 @@ function tryAdvanceWalk(
   }
 }
 
+/**
+ * Thrown by `PostgresSaver.prune` with the `"keep_latest"` strategy when a
+ * requested thread uses a `DeltaChannel`. `threadIds` holds every thread that
+ * was refused, so a batch job can drop them from its list and prune the rest.
+ */
+export class DeltaChannelPruneError extends Error {
+  readonly threadIds: string[];
+
+  constructor(threadIds: string[]) {
+    super(
+      `keep_latest can't prune threads that use a DeltaChannel: ${threadIds.join(", ")}`
+    );
+    this.name = "DeltaChannelPruneError";
+    this.threadIds = threadIds;
+  }
+}
+
 /** A channel version, as the checkpoints reference it and `checkpoint_blobs` stores it. */
 type BlobVersion = { channel: string; version: string };
 
@@ -911,9 +928,10 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * @param threadIds - The thread IDs to prune.
    * @param options.strategy - `"keep_latest"` (default) or `"delete"`.
    * @throws {TypeError} If `threadIds` is a single string.
-   * @throws {Error} If `strategy` is unknown, if `strategy` is `"keep_latest"`
-   * and a thread uses a `DeltaChannel`, or if another transaction, such as a
-   * second prune, changes a thread's rows while `"keep_latest"` prunes it
+   * @throws {DeltaChannelPruneError} If `strategy` is `"keep_latest"` and a
+   * thread uses a `DeltaChannel`. Its `threadIds` lists the refused threads.
+   * @throws {Error} If `strategy` is unknown, or if another transaction, such
+   * as a second prune, changes a thread's rows while `"keep_latest"` prunes it
    * (Postgres serialization failure or deadlock). Retrying is safe.
    */
   async prune(
@@ -980,10 +998,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
       [threadIds]
     );
     if (rows.length > 0) {
-      const delta = rows.map((row) => row.thread_id).sort();
-      throw new Error(
-        `keep_latest can't prune threads that use a DeltaChannel: ${delta.join(", ")}`
-      );
+      throw new DeltaChannelPruneError(rows.map((row) => row.thread_id).sort());
     }
   }
 

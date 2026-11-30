@@ -7,7 +7,7 @@ import type {
 import { emptyCheckpoint, TASKS, uuid6 } from "@langchain/langgraph-checkpoint";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import pg from "pg";
-import { PostgresSaver } from "../index.js";
+import { DeltaChannelPruneError, PostgresSaver } from "../index.js";
 import { getPruneSQLStatements, getTablesWithSchema } from "../sql.js";
 
 const { Pool } = pg;
@@ -340,9 +340,11 @@ describe("PostgresSaver.prune", () => {
       await deltaThread(deltaId, evidence);
       const before = [await rowsOf(ordinaryId), await rowsOf(deltaId)];
 
-      await expect(saver.prune([ordinaryId, deltaId])).rejects.toThrow(
-        deltaId
-      );
+      const error = await saver.prune([ordinaryId, deltaId]).catch((e) => e);
+
+      expect(error).toBeInstanceOf(DeltaChannelPruneError);
+      expect(error.threadIds).toEqual([deltaId]);
+      expect(error.message).toContain(deltaId);
 
       expect([await rowsOf(ordinaryId), await rowsOf(deltaId)]).toEqual(before);
     }
@@ -493,7 +495,10 @@ describe("PostgresSaver.prune", () => {
       );
     });
 
-    await expect(saver.prune([threadId])).rejects.toThrow(threadId);
+    const error = await saver.prune([threadId]).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DeltaChannelPruneError);
+    expect(error.threadIds).toEqual([threadId]);
 
     expect((await rowsOf(threadId)).checkpoints).toHaveLength(4);
   });
