@@ -211,7 +211,7 @@ class MediaHandleImpl {
 
   readonly #parts: Uint8Array[] = [];
   #totalBytes = 0;
-  #partialSnapshot: Uint8Array = new Uint8Array(0);
+  #partialSnapshot: Uint8Array | undefined;
 
   // Stream (lazy, idempotent getter) ----------------------------------
   //
@@ -327,10 +327,12 @@ class MediaHandleImpl {
     if (bytes.byteLength === 0) return;
     this.#parts.push(bytes);
     this.#totalBytes += bytes.byteLength;
-    this.#partialSnapshot = concatBytes(this.#parts, this.#totalBytes);
+    this.#partialSnapshot = undefined;
     if (this.#streamController != null) {
       try {
-        this.#streamController.enqueue(bytes);
+        // The reader can mutate or transfer its chunk. Keep the bytes used
+        // to build later snapshots independent of that reader.
+        this.#streamController.enqueue(bytes.slice());
       } catch {
         // Reader detached; ignore — `partialBytes`/`blob` still work.
       }
@@ -354,7 +356,7 @@ class MediaHandleImpl {
     // `BlobPart` requires `Uint8Array<ArrayBuffer>` specifically. Our
     // accumulator is allocated with `new Uint8Array(len)`, so it is
     // backed by an `ArrayBuffer` (not `SharedArrayBuffer`).
-    const blob = new Blob([this.#partialSnapshot as unknown as BlobPart], {
+    const blob = new Blob([this.partialBytes as unknown as BlobPart], {
       type: this.mimeType ?? "",
     });
     this.#blobResolve(blob);
@@ -382,7 +384,7 @@ class MediaHandleImpl {
         new MediaAssemblyError(
           kind,
           this.messageId,
-          this.#partialSnapshot,
+          this.partialBytes,
           reason,
           { cause }
         )
@@ -392,7 +394,7 @@ class MediaHandleImpl {
     const err = new MediaAssemblyError(
       kind,
       this.messageId,
-      this.#partialSnapshot,
+      this.partialBytes,
       reason,
       { cause }
     );
@@ -410,7 +412,10 @@ class MediaHandleImpl {
   // ---------- Public surface read by consumers ----------
 
   get partialBytes(): Uint8Array {
-    return this.#partialSnapshot;
+    return (this.#partialSnapshot ??= concatBytes(
+      this.#parts,
+      this.#totalBytes
+    ));
   }
 
   get blob(): Promise<Blob> {
@@ -495,7 +500,7 @@ class MediaHandleImpl {
   }
 
   #buildInlineStream(): ReadableStream<Uint8Array> {
-    const seed = this.#partialSnapshot;
+    const seed = this.partialBytes;
     const alreadyFinished = this.#finished;
     const alreadyErrored = this.error;
 
