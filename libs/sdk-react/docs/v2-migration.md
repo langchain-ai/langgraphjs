@@ -121,12 +121,6 @@ Use the [selector hooks](./selectors.md).
 - **2.0:** it cancels the run this page shows, also after a reload, or when another tab or a cron started it.
 - **Back:** `disconnect()` stops showing the run and leaves it running.
 
-### New threads are created before their first run
-
-- **1.x:** the first submit made a thread id in the browser, `onThreadId` fired at once, and the run created the thread.
-- **2.0:** the first submit shows its message at once, creates the thread with `POST /threads`, then starts the run. Your server's `threads.create` auth handler runs, so the thread gets its owner. `onThreadId` fires once the thread exists.
-- **Back:** to have the id at once, make it yourself and pass it as `threadId`. An id the server doesn't know shows an empty thread, and the first submit creates the thread with that id.
-
 ### `onThreadId` fires on every thread change
 
 - **1.x:** only for a new thread.
@@ -270,6 +264,7 @@ Use the [selector hooks](./selectors.md).
 - Headless tools (`tools` and `onTool`).
 - Nested interrupts show in `interrupts`.
 - Runs keep going when the tab closes, and a reload joins the running run.
+- A new thread's first submit makes the thread's id in the browser, `onThreadId` fires at once, and the run creates the thread, also for an id you pass as `threadId` that the server doesn't know. Your server's `threads.create_run` auth handler runs for it, not `threads.create`.
 
 ## Types
 

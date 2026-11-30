@@ -69,8 +69,8 @@ const stream = useStream({ assistantId: "agent", client });
 A proxy in front of the Agent Server must forward the routes `useStream` calls:
 
 - `GET /info`: what the server supports. Without it, 2.0 acts as on an older server: subagent panels get every event of each run (a warning in the console says so), and tool events and strict answers are off.
-- `POST /threads`, `GET /threads/{thread_id}/state` and `POST /threads/{thread_id}/history`: creating and reading threads. History is read for fork points, and for subagent panels after a reload.
-- `POST /threads/{thread_id}/runs/stream`: each submit and answer.
+- `GET /threads/{thread_id}/state` and `POST /threads/{thread_id}/history`: reading threads. History is read for fork points, and for subagent panels after a reload.
+- `POST /threads/{thread_id}/runs/stream`: each submit and answer. A new thread's first run creates the thread.
 - `GET /threads/{thread_id}/runs/{run_id}/stream`: joining a run after a reload, from another tab, or for a subagent panel.
 - `POST` and `GET /threads/{thread_id}/runs`, `GET /threads/{thread_id}/runs/{run_id}` and `POST /threads/{thread_id}/runs/{run_id}/cancel`: the server's queue, finding the running run, how a run ended, and `stop()`.
 - `GET /threads/{thread_id}/stream`: following runs started elsewhere.

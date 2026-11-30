@@ -124,7 +124,10 @@ it("loads a new threadId prop, but not the thread its own submit created", async
     });
   });
   void chat.result.current.submit({ messages: [human("h1", "hi")] });
-  await expect.poll(() => chat.result.current.threadId).toMatch(/^thread-/);
+  await expect.poll(() => server.runs).toHaveLength(1);
+  await expect
+    .poll(() => chat.result.current.threadId)
+    .toBe(server.runs[0].threadId);
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(server.calls.filter((call) => call.startsWith("getState"))).toEqual([
     "getState a",
@@ -146,7 +149,8 @@ it("calls the latest render's callbacks", async () => {
   );
   await rerender({ label: "second" });
   void result.current.submit({ messages: [human("h1", "hi")] });
-  await expect.poll(() => seen).toEqual(["second thread-1"]);
+  await expect.poll(() => server.runs).toHaveLength(1);
+  expect(seen).toEqual([`second ${server.runs[0].threadId}`]);
 });
 
 it("keeps its client when an inline fetch changes, and calls the latest fetch", async () => {

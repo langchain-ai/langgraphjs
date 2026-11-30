@@ -129,7 +129,12 @@ export function fakeServer(threads: Record<string, Values> = {}) {
         threadId: string,
         _assistantId: string,
         payload: Record<string, unknown>
-      ) => startRun(threadId, payload),
+      ) => {
+        if (payload.ifNotExists === "create" && !state.has(threadId)) {
+          state.set(threadId, {});
+        }
+        return startRun(threadId, payload);
+      },
       joinStream: (
         threadId: string,
         runId: string,

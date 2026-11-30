@@ -17,11 +17,6 @@ export const DIFFERENCES = {
     v1: "queued submits wait in the page",
     v2: "queued submits are runs in the server's queue",
   },
-  threadCreatedFirst: {
-    guide: "### New threads are created before their first run",
-    v1: "the first submit makes the thread id in the browser",
-    v2: "the first submit sends POST /threads, then the run",
-  },
   onThreadIdOnEveryChange: {
     guide: "### `onThreadId` fires on every thread change",
     v1: "onThreadId fires for a new thread only",
