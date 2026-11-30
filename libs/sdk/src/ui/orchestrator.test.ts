@@ -8349,6 +8349,75 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it("shows the head in place of the values of a joined run that is rolled back", async () => {
+      (client.runs.get as Mock).mockResolvedValue({ status: "running" });
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* () {
+        yield { event: "values", data: { messages: [message("in-run-b")] } };
+        await ended.promise;
+        yield {
+          event: "error",
+          data: { error: "UserRollback", message: "rolled back" },
+        };
+      });
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages).toEqual([message("in-run-b")])
+      );
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({ messages: [] })
+      );
+
+      ended.resolve();
+
+      await vi.waitFor(() => expect(orch.messages).toEqual([]));
+      orch.dispose();
+    });
+
+    it("keeps the run before a rolled back joined run while the read after it lands", async () => {
+      (client.runs.get as Mock).mockResolvedValue({ status: "running" });
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string
+      ) {
+        if (runId === "run-a") {
+          yield { event: "values", data: { messages: [message("a1")] } };
+          return;
+        }
+        yield {
+          event: "values",
+          data: { messages: [message("a1"), message("b1")] },
+        };
+        await ended.promise;
+        yield {
+          event: "error",
+          data: { error: "UserRollback", message: "rolled back" },
+        };
+      });
+      const orch = await watching();
+      open()!.send(started("run-a", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["a1"])
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      await vi.waitFor(() => expect(open()).toBeDefined());
+      open()!.send(started("run-b", "2-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["a1", "b1"])
+      );
+      (client.threads.getState as Mock).mockImplementation(
+        () => new Promise(() => {})
+      );
+
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.messages.map(({ id }) => id)).toEqual(["a1"]);
+      orch.dispose();
+    });
+
     it("doesn't show the input of a joined run 1.x started", async () => {
       (client.runs.get as Mock).mockResolvedValue({
         run_id: "run-b",

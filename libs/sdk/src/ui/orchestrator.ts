@@ -2391,6 +2391,7 @@ export class StreamOrchestrator<
     let staleAnswer = false;
     let staleRead: Promise<void> | undefined;
     let showedInput = false;
+    let shownBefore: StateType | null = null;
 
     let releaseStream: (() => void) | undefined;
     let countedStarting = true;
@@ -2406,6 +2407,7 @@ export class StreamOrchestrator<
       async (signal: AbortSignal) => {
         clearStarting();
         this.#runStarted(tid);
+        shownBefore = this.stream.values;
         // A run 1.x started keeps what is shown until it ends.
         const unshownInput = v3 ? undefined : this.#unshownInput(runId, input);
         this.#startTurn(input, unshownInput == null);
@@ -2483,16 +2485,23 @@ export class StreamOrchestrator<
         onFinish: () => {
           this.#threadIdStreaming = null;
           releaseStream?.();
+          const rolledBack =
+            typeof outcome === "object" &&
+            (outcome.error as { name?: unknown } | null)?.name ===
+              "UserRollback";
+          // A rolled back run saved nothing, and a run joined before the read
+          // lands drops the read and shows after what shows. The history can
+          // be older than what showed before it, as after a run whose values
+          // needed no read.
+          if (rolledBack) this.stream.setStreamValues(shownBefore);
           // Before onRunEnd, whose changes to what shows the head it reads
-          // must not replace. A run that failed or was rolled back has no
-          // values and no read after it to replace the input it showed.
-          if (showedInput && typeof outcome === "object" && !staleAnswer) {
-            // A rolled back run saved nothing. A run joined before the read
-            // lands drops the read and shows its input after what shows.
-            const { name } = (outcome.error ?? {}) as { name?: unknown };
-            if (name === "UserRollback") this.stream.setStreamValues(null);
-            this.#readInBackground(tid);
-          } else if (endRead === "background") {
+          // must not replace. A run that failed has no values and no read
+          // after it to replace the input it showed.
+          if (
+            endRead === "background" ||
+            rolledBack ||
+            (showedInput && typeof outcome === "object" && !staleAnswer)
+          ) {
             this.#readInBackground(tid);
           }
           this.scopes.endRun(runId);
