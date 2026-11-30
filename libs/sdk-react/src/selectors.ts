@@ -16,6 +16,7 @@ import {
   type ChannelEvent,
   type InferAssembledToolCalls,
   type InferStateType,
+  type StreamEngine,
 } from "@langchain/langgraph-sdk/ui";
 import { bindingOf } from "./use-stream.js";
 import {
@@ -298,24 +299,77 @@ export function useChannelEffect(
 }
 
 /**
+ * Asks `engine` for fork points from the first call of the function it
+ * returns until the hook unmounts. A call made while rendering takes effect
+ * once the hook is mounted.
+ */
+function useForkPointRead(engine: StreamEngine): () => void {
+  const read = useRef<{
+    asked: boolean;
+    engine?: StreamEngine;
+    release?: () => void;
+  }>({ asked: false });
+  useEffect(() => {
+    const state = read.current;
+    state.engine = engine;
+    if (state.asked) state.release = engine.trackMessageMetadata();
+    return () => {
+      state.release?.();
+      state.release = undefined;
+      state.engine = undefined;
+    };
+  }, [engine]);
+  return useMemo(
+    () => () => {
+      const state = read.current;
+      if (state.asked) return;
+      state.asked = true;
+      queueMicrotask(() => {
+        if (state.engine == null || state.release != null) return;
+        state.release = state.engine.trackMessageMetadata();
+      });
+    },
+    []
+  );
+}
+
+/**
  * A message's metadata: `parentCheckpointId`, the checkpoint to fork from to
- * edit it, and `optimisticStatus`. Fork points are read while a hook is
- * mounted, and arrive when a run ends:
+ * edit it, and `optimisticStatus`. Fork points are read from the thread's
+ * history once a mounted hook's `parentCheckpointId` is read, and arrive when
+ * a run ends. Read it while rendering, as below, so the read starts as the
+ * component mounts:
  *
  * ```tsx
  * const { parentCheckpointId } = useMessageMetadata(stream, message.id) ?? {};
  * if (parentCheckpointId) await stream.submit(input, { forkFrom: parentCheckpointId });
  * ```
+ *
+ * A hook whose caller reads only `optimisticStatus` makes no request.
+ * `undefined` only without a message id.
  */
 export function useMessageMetadata(
   stream: StreamLike,
   messageId: string | undefined
 ): MessageMetadata | undefined {
   const engine = engineOf(stream);
-  useEffect(() => engine.trackMessageMetadata(), [engine]);
+  const askForkPoints = useForkPointRead(engine);
   const { subscribe, getSnapshot } = engine.messageMetadataStore;
   const metadata = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return messageId == null ? undefined : metadata.get(messageId);
+  const entry = messageId == null ? undefined : metadata.get(messageId);
+  return useMemo(
+    () =>
+      messageId == null
+        ? undefined
+        : {
+            ...entry,
+            get parentCheckpointId() {
+              askForkPoints();
+              return entry?.parentCheckpointId;
+            },
+          },
+    [messageId, entry, askForkPoints]
+  );
 }
 
 export interface UseSubmissionQueueReturn<

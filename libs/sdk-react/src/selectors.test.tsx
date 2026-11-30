@@ -501,12 +501,12 @@ it("stops calling onEvent once disabled", async () => {
   expect(onEvent).toHaveBeenCalledTimes(1);
 });
 
-it("reads fork points only while useMessageMetadata is mounted", async () => {
+it("reads fork points only once a mounted useMessageMetadata hook's parentCheckpointId is read", async () => {
   const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
   const readsHistory = () => server.calls.includes("getHistory t1");
   function Message({ stream }: { stream: ReturnType<typeof useStream> }) {
-    useMessageMetadata(stream, "h1");
-    return null;
+    const metadata = useMessageMetadata(stream, "h1");
+    return <span>{metadata?.parentCheckpointId ?? "no fork point"}</span>;
   }
   function Chat() {
     const [tracked, setTracked] = useState(false);
@@ -530,6 +530,107 @@ it("reads fork points only while useMessageMetadata is mounted", async () => {
 
   await screen.getByRole("button").click();
   await expect.poll(readsHistory).toBe(true);
+});
+
+it("reads no history for useMessageMetadata hooks that read only the status, and gives a sent message's status", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const readsHistory = () => server.calls.includes("getHistory t1");
+  function Status({
+    stream,
+    id,
+  }: {
+    stream: ReturnType<typeof useStream>;
+    id: string;
+  }) {
+    const metadata = useMessageMetadata(stream, id);
+    return <span>{`${id} ${metadata?.optimisticStatus ?? "loaded"}`}</span>;
+  }
+  function Chat() {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        {stream.messages.map(({ id }) =>
+          id == null ? null : <Status key={id} stream={stream} id={id} />
+        )}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("h1 loaded")).toBeVisible();
+
+  await screen.getByRole("button").click();
+  await expect.element(screen.getByText("h2 pending")).toBeVisible();
+  await expect.poll(() => server.runs.length).toBe(1);
+  server.runs[0].send("error", { error: "Boom", message: "boom" });
+  await expect.element(screen.getByText("h2 failed")).toBeVisible();
+  await tick();
+
+  expect(readsHistory()).toBe(false);
+});
+
+it("starts reading fork points when a click handler first reads parentCheckpointId, which gives none on that click", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  server.threadHistory.set("t1", [
+    {
+      checkpoint: { checkpoint_id: "t1-cp" },
+      parent_checkpoint: { checkpoint_id: "cp-1" },
+      tasks: [],
+    },
+    {
+      checkpoint: { checkpoint_id: "cp-1" },
+      parent_checkpoint: { checkpoint_id: "cp-0" },
+      tasks: [{ id: "input", result: { messages: [human("h1", "hi")] } }],
+    },
+    { checkpoint: { checkpoint_id: "cp-0" }, tasks: [] },
+  ]);
+  const readsHistory = () => server.calls.includes("getHistory t1");
+  const forkedFrom: (string | undefined)[] = [];
+  function EditButton({ stream }: { stream: ReturnType<typeof useStream> }) {
+    const metadata = useMessageMetadata(stream, "h1");
+    return (
+      <button onClick={() => forkedFrom.push(metadata?.parentCheckpointId)}>
+        edit
+      </button>
+    );
+  }
+  function Chat() {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <span>{stream.messages.length}</span>
+        <EditButton stream={stream} />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("1")).toBeVisible();
+  await tick();
+  expect(readsHistory()).toBe(false);
+
+  await screen.getByRole("button").click();
+  await expect.poll(readsHistory).toBe(true);
+  await expect
+    .poll(async () => {
+      await screen.getByRole("button").click();
+      return forkedFrom.at(-1);
+    })
+    .toBe("cp-1");
+  expect(forkedFrom[0]).toBeUndefined();
 });
 
 it("lists a submit queued during a run and cancels it", async () => {
