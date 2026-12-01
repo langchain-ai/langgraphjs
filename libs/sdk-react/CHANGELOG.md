@@ -1,5 +1,13 @@
 # @langchain/react
 
+## 2.0.0-rc.8
+
+### Patch Changes
+
+- [#3491](https://github.com/langchain-ai/langgraphjs/pull/3491) [`1af65b4`](https://github.com/langchain-ai/langgraphjs/commit/1af65b4550e3e32f7c6a2d74d244f5195380f315) Thanks [@eliornl](https://github.com/eliornl)! - `useMessageMetadata` reads the thread's history for fork points once a hook's `parentCheckpointId` is read, not as soon as the hook mounts. A hook that reads only `optimisticStatus`, such as a status on each sent message, makes no request. A chat that mounts one per message read the history on every load and after every run anyway: on a 192-message thread, 7 requests and 2.5 MB at load and 3 requests and about 2 MB after each run. A hook reads only its own message's fork point, and the history back only as far as that message, so a retry button on the last message of a long thread reads one small page instead of the whole history. Read `parentCheckpointId` while rendering, so the read starts as the component mounts: read first in a click handler, it is `undefined` on that click. The hook now gives an object for every message id, with each field `undefined` until there is metadata, and `undefined` only without a message id.
+- Updated dependencies [[`7090e06`](https://github.com/langchain-ai/langgraphjs/commit/7090e06a881592961199d11239eb661d3b1706e7), [`1af65b4`](https://github.com/langchain-ai/langgraphjs/commit/1af65b4550e3e32f7c6a2d74d244f5195380f315), [`565f571`](https://github.com/langchain-ai/langgraphjs/commit/565f571d5284a0531085da625caa01824c376131)]:
+  - @langchain/langgraph-sdk@1.18.0-rc.8
+
 ## 2.0.0-rc.7
 
 ### Patch Changes
