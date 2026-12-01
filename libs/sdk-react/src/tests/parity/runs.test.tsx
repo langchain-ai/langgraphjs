@@ -57,10 +57,10 @@ it("a reply streams in parts, and both sides end with the same messages and valu
       useToolCallsIsStreamToolCalls: true,
     });
   }
-  expect(v1.wire[0], is("threadCreatedFirst")).toBe("POST /threads/:id/commands");
-  expect(v2.wire, is("threadCreatedFirst")).toEqual([
+  // On both sides the run creates the new thread.
+  expect(v1.wire[0]).toBe("POST /threads/:id/commands");
+  expect(v2.wire).toEqual([
     "GET /info",
-    "POST /threads",
     "POST /threads/:id/runs/stream",
     ...(messagesOnly ? ["GET /threads/:id/state"] : []),
     "GET /threads/:id/stream",
