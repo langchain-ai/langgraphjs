@@ -19,12 +19,13 @@ Two pieces work together:
 
 ## When fork points arrive
 
-Fork points are read from the thread's history, one small request, while a `useMessageMetadata` hook is mounted: when the thread loads and when each run ends. So:
+A mounted `useMessageMetadata` hook reads its message's fork point from the thread's history once its `parentCheckpointId` is read: then, when the thread loads and when each run ends. It reads back only as far as that message, so a retry button on the last message reads little, while an edit button on the first message of a long thread takes several requests, one after the other. So:
 
 - a message that is still streaming has no `parentCheckpointId` yet,
-- a message more than about 500 steps back gets none.
+- a message more than about 500 steps back gets none,
+- a click handler that reads it first starts the read, and gets none on that click.
 
-Disable the edit button while `parentCheckpointId` is missing, as the examples below do.
+Disable the edit button while `parentCheckpointId` is missing, as the examples below do. That reads it while rendering, so the read starts as the button mounts.
 
 ## Example: edit a user message
 

@@ -395,7 +395,7 @@ describe("findForkPoints", () => {
   const find = (
     read: HistoryReader,
     ids: string[],
-    options?: { seen?: Set<string>; head?: string }
+    options?: { seen?: Set<string>; head?: string; order?: string[] }
   ) => findForkPoints(read, "messages", new Set(ids), options);
 
   it("follows parent links past another branch that wrote the same message", async () => {
@@ -438,6 +438,66 @@ describe("findForkPoints", () => {
       ])
     );
   });
+
+  it("given the shown order, stops once an older step wrote an earlier message without the target, and reports no checkpoints", async () => {
+    const read = history(
+      chain(520, { 0: ["h1"], 1: ["a1"], 514: ["h2"], 515: ["a2"] })
+    );
+
+    const { forkPoints, visited } = await find(read, ["a2"], {
+      order: ["h1", "a1", "h2", "a2"],
+    });
+
+    expect(forkPoints).toEqual(new Map([["a2", "c515"]]));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(visited).toEqual([]);
+  });
+
+  it("given the shown order, still takes the earliest write of a message a graph writes again, and reports no checkpoints read to the end", async () => {
+    const read = history([
+      { id: "c6", parent: "c5" },
+      { id: "c5", parent: "c4", wrote: ["h1", "a1", "h2", "a2", "h3", "a3"] },
+      { id: "c4", parent: "c3", wrote: ["h3"] },
+      { id: "c3", parent: "c2", wrote: ["h1", "a1", "h2", "a2"] },
+      { id: "c2", parent: "c1", wrote: ["h2"] },
+      { id: "c1", parent: "c0", wrote: ["h1", "a1"] },
+      { id: "c0", wrote: ["h1"] },
+    ]);
+
+    const { forkPoints, visited } = await find(read, ["h1", "a1", "h3"], {
+      order: ["h1", "a1", "h2", "a2", "h3", "a3"],
+    });
+
+    expect(forkPoints).toEqual(
+      new Map([
+        ["h1", "c0"],
+        ["a1", "c1"],
+        ["h3", "c4"],
+      ])
+    );
+    expect(visited).toEqual([]);
+  });
+
+  it.each(["h1", "h2"])(
+    "given the shown order, takes the earliest write past a step that edits %s alone after a graph wrote the target again",
+    async (edited) => {
+      const read = history([
+        { id: "c6", parent: "c5" },
+        { id: "c5", parent: "c4", wrote: ["h1", "a1", "h2", "a2"] },
+        { id: "c4", parent: "c3", wrote: [edited] },
+        { id: "c3", parent: "c2", wrote: ["a2"] },
+        { id: "c2", parent: "c1", wrote: ["h2"] },
+        { id: "c1", parent: "c0", wrote: ["a1"] },
+        { id: "c0", wrote: ["h1"] },
+      ]);
+
+      const { forkPoints } = await find(read, ["a2"], {
+        order: ["h1", "a1", "h2", "a2"],
+      });
+
+      expect(forkPoints).toEqual(new Map([["a2", "c3"]]));
+    }
+  );
 
   it("stopped by the page limit, places none of the messages its oldest checkpoint holds", async () => {
     const read = history(
