@@ -731,6 +731,14 @@ export class StreamOrchestrator<
   #forkRead: AbortController | undefined;
 
   /**
+   * The read after a run that shows what the run streamed until it lands,
+   * `true` from when the run's end plans it until it starts. Fork points wait
+   * for it: a message the run streamed can have an id the server never saved,
+   * which only the messages of whole checkpoints would rule out.
+   */
+  #backgroundRead: Promise<unknown> | true | undefined;
+
+  /**
    * Create a new StreamOrchestrator.
    *
    * @param options - Configuration options for the stream, including callbacks,
@@ -924,6 +932,7 @@ export class StreamOrchestrator<
     this.#metadata.reset();
     this.#forkRead?.abort();
     this.#forkRead = undefined;
+    this.#backgroundRead = undefined;
     this.#forkDecided.clear();
     this.#forkSeen.clear();
     this.stream.clear();
@@ -1497,7 +1506,7 @@ export class StreamOrchestrator<
    */
   #readInBackground(threadId: string): Promise<unknown> {
     const shown = this.stream.values;
-    return this.#mutate(threadId, {
+    const read = this.#mutate(threadId, {
       quiet: true,
       afterRun: true,
       onRead: (states) => {
@@ -1506,6 +1515,15 @@ export class StreamOrchestrator<
         }
       },
     });
+    if (threadId !== this.#threadId) return read;
+    this.#backgroundRead = read;
+    const landed = () => {
+      if (this.#backgroundRead !== read) return;
+      this.#backgroundRead = undefined;
+      this.#placeForkPoints();
+    };
+    void readOrTimeout(read).then(landed);
+    return read;
   }
 
   /**
@@ -1921,6 +1939,7 @@ export class StreamOrchestrator<
       (this.#forkWantsAll === 0 && this.#forkWanted.size === 0) ||
       this.#disposed ||
       this.#forkRead != null ||
+      this.#backgroundRead != null ||
       threadId == null ||
       this.isLoading ||
       this.#history.isLoading
@@ -2515,6 +2534,7 @@ export class StreamOrchestrator<
           // Before the plan, so a run it queues counts as queued.
           const failed = this.#finishWithoutState(callbackMeta);
           endRead = this.#planEndRead(shouldRefetchJoin, sentValues);
+          if (endRead === "background") this.#backgroundRead = true;
           const shown = await this.#finishRun(tid, endRead, callbackMeta);
           if (failed != null) throw failed.error;
           return shown;
@@ -2850,6 +2870,9 @@ export class StreamOrchestrator<
           // Before the plan, so a run it queues counts as queued.
           const failed = this.#finishWithoutState(callbackMeta);
           endRead = this.#planEndRead(shouldRefetch, sentValues);
+          if (endRead === "background" && usableThreadId != null) {
+            this.#backgroundRead = true;
+          }
           const shown = await this.#finishRun(
             usableThreadId,
             endRead,

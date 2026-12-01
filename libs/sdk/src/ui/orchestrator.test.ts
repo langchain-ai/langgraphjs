@@ -6709,6 +6709,109 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    async function loadedBeforeRunWithoutValues() {
+      const history = [
+        step("c2", "c1", []),
+        step("c1", "c0", ["a1"]),
+        step("c0", null, ["h1"]),
+      ];
+      serveHistory({ t1: history });
+      showState({ t1: ["c2", "h1", "a1"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      orch.trackMessageMetadata();
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a1")?.parentCheckpointId).toBe("c1")
+      );
+
+      history.unshift(
+        step("c5", "c4", []),
+        step("c4", "c3", ["a2"]),
+        step("c3", "c2", ["h2"])
+      );
+      showState({ t1: ["c5", "h1", "a1", "h2", "a2"] });
+      const events = [
+        {
+          event: "messages",
+          data: [{ ...message("lc_run--a2"), type: "ai" }, {}],
+        },
+      ];
+      mockRunStream(events, { ended: Promise.resolve() });
+      mockJoinStream(events, Promise.resolve());
+      return orch;
+    }
+
+    const messageReads = () =>
+      (client.threads.getHistory as Mock).mock.calls.filter(([, options]) =>
+        options.select?.includes("values.messages")
+      );
+
+    it.each([
+      [
+        "submitted",
+        (orch: StreamOrchestrator<TestState>) =>
+          orch.submit({ messages: [message("h2")] }),
+      ],
+      [
+        "joined",
+        (orch: StreamOrchestrator<TestState>) => orch.joinStream("run-1"),
+      ],
+    ])(
+      "places the fork points of a %s run that streamed no values once the read after it lands, from what the server saved",
+      async (_, run) => {
+        const orch = await loadedBeforeRunWithoutValues();
+        await run(orch);
+
+        await vi.waitFor(() =>
+          expect(metadata(orch, "h2")?.parentCheckpointId).toBe("c3")
+        );
+        expect(messageReads()).toEqual([]);
+        expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c4");
+        orch.dispose();
+      }
+    );
+
+    it.each([
+      ["fails", () => Promise.reject(new Error("read failed"))],
+      ["hangs", () => new Promise(() => {})],
+    ])(
+      "places a run's fork points from what shows when the read after it %s",
+      async (_, read) => {
+        const orch = await loadedBeforeRunWithoutValues();
+        (client.threads.getState as Mock).mockImplementation(read);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          await orch.submit({ messages: [message("h2")] });
+          await vi.advanceTimersByTimeAsync(10_000);
+        } finally {
+          vi.useRealTimers();
+        }
+
+        await vi.waitFor(() =>
+          expect(metadata(orch, "h2")?.parentCheckpointId).toBe("c3")
+        );
+        orch.dispose();
+      }
+    );
+
+    it("places the fork points of a thread switched to while the read after a run hangs", async () => {
+      const orch = await loadedBeforeRunWithoutValues();
+      (client.threads.getState as Mock).mockImplementation(
+        () => new Promise(() => {})
+      );
+      await orch.submit({ messages: [message("h2")] });
+
+      serveHistory({ t2: [step("d0", null, ["x1"])] });
+      showState({ t2: ["d0", "x1"] });
+      orch.switchThread("t2");
+
+      await vi.waitFor(() =>
+        expect(metadata(orch, "x1")?.parentCheckpointId).toBe("d0")
+      );
+      orch.dispose();
+    });
+
     it("reads back only as far as the messages tracked by id need", async () => {
       const wrote: Record<number, string[]> = {
         0: ["h1"],
