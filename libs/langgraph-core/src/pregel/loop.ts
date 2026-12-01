@@ -39,7 +39,7 @@ import {
   isDeltaWritesVersioned,
 } from "../channels/base.js";
 import type { DeltaChannel } from "../channels/delta.js";
-import type { BinaryOperatorAggregate } from "../channels/binop.js";
+import { isBinaryOperatorAggregate } from "../channels/binop.js";
 import {
   isMessagesDeltaReducer,
   isMessagesStateReducer,
@@ -191,10 +191,8 @@ function channelValueWithMessageIds(
     return value;
   }
   if (
-    channel?.lc_graph_name === "BinaryOperatorAggregate" &&
-    isMessagesStateReducer(
-      (channel as BinaryOperatorAggregate<unknown>).operator
-    )
+    isBinaryOperatorAggregate(channel) &&
+    isMessagesStateReducer(channel.operator)
   ) {
     return withStateMessageIds(value);
   }

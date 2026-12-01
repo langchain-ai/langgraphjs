@@ -4,6 +4,7 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { MemorySaver } from "@langchain/langgraph-checkpoint";
 import { Annotation } from "../graph/index.js";
 import {
+  type Messages,
   messagesDeltaReducer,
   messagesStateReducer,
 } from "../graph/messages_reducer.js";
@@ -172,6 +173,34 @@ describe("a node's write to a messagesStateReducer channel", () => {
 
   it("streams a plain object as a plain object with an id", async () => {
     const graph = new StateGraph(State)
+      .addNode("write", () => ({ messages: [{ role: "user", content: "b" }] }))
+      .addEdge(START, "write")
+      .compile();
+    const chunks = [];
+    for await (const chunk of await graph.stream(
+      { messages: [] },
+      { streamMode: "updates" }
+    )) {
+      chunks.push(chunk);
+    }
+    expect(chunks).toEqual([
+      {
+        write: {
+          messages: [{ role: "user", content: "b", id: expect.any(String) }],
+        },
+      },
+    ]);
+  });
+
+  it("is recognized from another copy of the package", async () => {
+    const copy = (left: BaseMessage[], right: Messages) =>
+      messagesStateReducer(left, right);
+    Object.defineProperty(copy, Symbol.for("langgraph.messages_state_reducer"), {
+      value: true,
+    });
+    const graph = new StateGraph(
+      stateFor(Annotation<BaseMessage[]>({ reducer: copy, default: () => [] }))
+    )
       .addNode("write", () => ({ messages: [{ role: "user", content: "b" }] }))
       .addEdge(START, "write")
       .compile();
