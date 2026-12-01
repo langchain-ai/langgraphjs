@@ -78,8 +78,8 @@ function toMessage(messageLike: BaseMessageLike): BaseMessage {
  *    message chunks (e.g. `AIMessageChunk`) into their non-chunk class.
  * 3. Ensures all messages have unique, stable IDs by generating missing ones.
  * 4. If a `RemoveMessage` instance is encountered in `right` with the ID `REMOVE_ALL_MESSAGES`,
- *    all previous messages are discarded and only the subsequent messages in `right` are returned.
- * 5. Otherwise, merges `left` and `right` messages together following these rules:
+ *    discard history through the last such marker.
+ * 5. Merge the remaining messages following these rules:
  *    - If a message in `right` shares an ID with a message in `left`:
  *      - If it is a `RemoveMessage`, that message (by ID) is marked for removal.
  *      - If it is a normal message, it replaces the message with the same ID from `left`.
@@ -113,7 +113,7 @@ export function messagesStateReducer(
 
   // Convert all input to BaseMessage instances
   const leftMessages = (leftArray as BaseMessageLike[]).map(toMessage);
-  const rightMessages = (rightArray as BaseMessageLike[]).map(toMessage);
+  let rightMessages = (rightArray as BaseMessageLike[]).map(toMessage);
 
   // Assign missing IDs to any message in the left array
   for (const m of leftMessages) {
@@ -138,11 +138,13 @@ export function messagesStateReducer(
     }
   }
 
-  // If remove-all is present, all previous messages are wiped; return only subsequent ones
-  if (removeAllIdx != null) return rightMessages.slice(removeAllIdx + 1);
+  // Normalization created a fresh array, so clearing it leaves the caller's history intact.
+  const merged = leftMessages;
+  if (removeAllIdx != null) {
+    merged.length = 0;
+    rightMessages = rightMessages.slice(removeAllIdx + 1);
+  }
 
-  // Begin normal merging logic
-  const merged = [...leftMessages];
   // Only ids in `right` are ever looked up, so only those are indexed.
   const rightIds = new Set(rightMessages.map((m) => m.id));
   const mergedById = new Map<string | undefined, number>();
