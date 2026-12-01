@@ -501,12 +501,12 @@ it("stops calling onEvent once disabled", async () => {
   expect(onEvent).toHaveBeenCalledTimes(1);
 });
 
-it("reads fork points only while useMessageMetadata is mounted", async () => {
+it("reads fork points only once a mounted useMessageMetadata hook's parentCheckpointId is read", async () => {
   const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
   const readsHistory = () => server.calls.includes("getHistory t1");
   function Message({ stream }: { stream: ReturnType<typeof useStream> }) {
-    useMessageMetadata(stream, "h1");
-    return null;
+    const metadata = useMessageMetadata(stream, "h1");
+    return <span>{metadata?.parentCheckpointId ?? "no fork point"}</span>;
   }
   function Chat() {
     const [tracked, setTracked] = useState(false);
@@ -530,6 +530,274 @@ it("reads fork points only while useMessageMetadata is mounted", async () => {
 
   await screen.getByRole("button").click();
   await expect.poll(readsHistory).toBe(true);
+});
+
+it("reads no history for useMessageMetadata hooks that read only the status, and gives a sent message's status", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const readsHistory = () => server.calls.includes("getHistory t1");
+  function Status({
+    stream,
+    id,
+  }: {
+    stream: ReturnType<typeof useStream>;
+    id: string;
+  }) {
+    const metadata = useMessageMetadata(stream, id);
+    return <span>{`${id} ${metadata?.optimisticStatus ?? "loaded"}`}</span>;
+  }
+  function Chat() {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        {stream.messages.map(({ id }) =>
+          id == null ? null : <Status key={id} stream={stream} id={id} />
+        )}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("h1 loaded")).toBeVisible();
+
+  await screen.getByRole("button").click();
+  await expect.element(screen.getByText("h2 pending")).toBeVisible();
+  await expect.poll(() => server.runs.length).toBe(1);
+  server.runs[0].send("error", { error: "Boom", message: "boom" });
+  await expect.element(screen.getByText("h2 failed")).toBeVisible();
+  await tick();
+
+  expect(readsHistory()).toBe(false);
+});
+
+it("reads the fork point of the message whose parentCheckpointId is read, and another's once the id changes", async () => {
+  const server = fakeServer({
+    t1: { messages: [human("h1", "hi"), ai("a1", "hey"), human("h2", "again")] },
+  });
+  const wrote = (checkpoint: string, parent: string | null, id: string) => ({
+    checkpoint: { checkpoint_id: checkpoint },
+    parent_checkpoint: parent == null ? null : { checkpoint_id: parent },
+    tasks: [{ id: `task-${id}`, result: { messages: [{ id, type: "human" }] } }],
+  });
+  server.threadHistory.set("t1", [
+    {
+      checkpoint: { checkpoint_id: "t1-cp" },
+      parent_checkpoint: { checkpoint_id: "cp-2" },
+      tasks: [],
+    },
+    wrote("cp-2", "cp-1", "h2"),
+    wrote("cp-1", "cp-0", "a1"),
+    wrote("cp-0", null, "h1"),
+  ]);
+  let engine: ReturnType<typeof engineOf> | undefined;
+  function Chat() {
+    const [id, setId] = useState("h2");
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    engine = engineOf(stream);
+    return (
+      <>
+        <button onClick={() => setId("h1")}>first</button>
+        <ForkPoint stream={stream} id={id} />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("h2 cp-2")).toBeVisible();
+  await tick();
+  expect(engine?.messageMetadataStore.getSnapshot().has("h1")).toBe(false);
+
+  await screen.getByRole("button").click();
+  await expect.element(screen.getByText("h1 cp-0")).toBeVisible();
+});
+
+it("starts reading fork points when a click handler first reads parentCheckpointId, which gives none on that click", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  server.threadHistory.set("t1", [
+    {
+      checkpoint: { checkpoint_id: "t1-cp" },
+      parent_checkpoint: { checkpoint_id: "cp-1" },
+      tasks: [],
+    },
+    {
+      checkpoint: { checkpoint_id: "cp-1" },
+      parent_checkpoint: { checkpoint_id: "cp-0" },
+      tasks: [{ id: "input", result: { messages: [human("h1", "hi")] } }],
+    },
+    { checkpoint: { checkpoint_id: "cp-0" }, tasks: [] },
+  ]);
+  const readsHistory = () => server.calls.includes("getHistory t1");
+  const forkedFrom: (string | undefined)[] = [];
+  function EditButton({ stream }: { stream: ReturnType<typeof useStream> }) {
+    const metadata = useMessageMetadata(stream, "h1");
+    return (
+      <button onClick={() => forkedFrom.push(metadata?.parentCheckpointId)}>
+        edit
+      </button>
+    );
+  }
+  function Chat() {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <span>{stream.messages.length}</span>
+        <EditButton stream={stream} />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.element(screen.getByText("1")).toBeVisible();
+  await tick();
+  expect(readsHistory()).toBe(false);
+
+  await screen.getByRole("button").click();
+  await expect.poll(readsHistory).toBe(true);
+  await expect
+    .poll(async () => {
+      await screen.getByRole("button").click();
+      return forkedFrom.at(-1);
+    })
+    .toBe("cp-1");
+  expect(forkedFrom[0]).toBeUndefined();
+});
+
+function ForkPoint({
+  stream,
+  id,
+}: {
+  stream: ReturnType<typeof useStream>;
+  id: string;
+}) {
+  const metadata = useMessageMetadata(stream, id);
+  return (
+    <span>{`${id} ${metadata?.parentCheckpointId ?? "no fork point"}`}</span>
+  );
+}
+
+const historyReads = (
+  server: ReturnType<typeof fakeServer>,
+  threadId: string
+) =>
+  server.calls.filter((call) => call === `getHistory ${threadId}`).length;
+
+it("keeps reading fork points after a thread switch for a hook that read parentCheckpointId", async () => {
+  const server = fakeServer({
+    t1: { messages: [human("h1", "hi")] },
+    t2: { messages: [human("h2", "hello")] },
+  });
+  function Chat() {
+    const [threadId, setThreadId] = useState("t1");
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId,
+    });
+    return (
+      <>
+        <button onClick={() => setThreadId("t2")}>switch</button>
+        <ForkPoint stream={stream} id={threadId === "t1" ? "h1" : "h2"} />
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
+
+  await screen.getByRole("button").click();
+  await expect.poll(() => historyReads(server, "t2")).toBeGreaterThan(0);
+});
+
+it("reads no fork points after a run once the hook that read parentCheckpointId unmounts", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  function Chat() {
+    const [shown, setShown] = useState(true);
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button onClick={() => setShown(false)}>hide</button>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        <span>{stream.isLoading ? "running" : "idle"}</span>
+        {shown && <ForkPoint stream={stream} id="h1" />}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
+  await tick();
+  const readsAtLoad = historyReads(server, "t1");
+
+  await screen.getByText("hide").click();
+  await screen.getByText("send").click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  server.runs[0].finish({
+    messages: [human("h1", "hi"), human("h2", "again"), ai("a2", "ok")],
+  });
+  await expect.element(screen.getByText("idle")).toBeVisible();
+  await tick();
+
+  expect(historyReads(server, "t1")).toBe(readsAtLoad);
+});
+
+it("reads fork points once the run ends for a parentCheckpointId first read during it", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  function Chat() {
+    const [shown, setShown] = useState(false);
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return (
+      <>
+        <button onClick={() => setShown(true)}>show</button>
+        <button
+          onClick={() =>
+            void stream.submit({ messages: [human("h2", "again")] })
+          }
+        >
+          send
+        </button>
+        {shown && <ForkPoint stream={stream} id="h1" />}
+      </>
+    );
+  }
+  const screen = await render(<Chat />);
+  await screen.getByText("send").click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  await screen.getByText("show").click();
+  await expect.element(screen.getByText("h1 no fork point")).toBeVisible();
+  await tick();
+  expect(historyReads(server, "t1")).toBe(0);
+
+  server.runs[0].finish({
+    messages: [human("h1", "hi"), human("h2", "again"), ai("a2", "ok")],
+  });
+  await expect.poll(() => historyReads(server, "t1")).toBeGreaterThan(0);
 });
 
 it("lists a submit queued during a run and cancels it", async () => {

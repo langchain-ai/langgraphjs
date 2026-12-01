@@ -466,7 +466,11 @@ it("with stateKeys: [], keeps an earlier turn's call incomplete while a run queu
   server.runs[0].send("error", { error: "Boom", message: "boom" });
   await expect.poll(() => server.runs.length).toBe(2);
   await expect.poll(() => result.current.isLoading).toBe(true);
-  expect(result.current.messages).toHaveLength(2);
+  expect(result.current.messages.map(({ id }) => id)).toEqual([
+    "h1",
+    "a1",
+    "h2",
+  ]);
   expect(result.current.toolCalls[0]?.status).toBe("incomplete");
 });
 
