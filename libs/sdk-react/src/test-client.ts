@@ -47,6 +47,14 @@ export function fakeServer(threads: Record<string, Values> = {}) {
     parent_checkpoint: null,
   });
 
+  /** As the server, a run on an unknown thread creates it only on `ifNotExists: "create"`. */
+  function runsOn(threadId: string, payload: Record<string, unknown>) {
+    if (state.has(threadId)) return true;
+    if (payload.ifNotExists !== "create") return false;
+    state.set(threadId, {});
+    return true;
+  }
+
   function startRun(
     threadId: string,
     payload: Record<string, unknown>,
@@ -129,12 +137,14 @@ export function fakeServer(threads: Record<string, Values> = {}) {
         threadId: string,
         _assistantId: string,
         payload: Record<string, unknown>
-      ) => {
-        if (payload.ifNotExists === "create" && !state.has(threadId)) {
-          state.set(threadId, {});
-        }
-        return startRun(threadId, payload);
-      },
+      ) =>
+        runsOn(threadId, payload)
+          ? startRun(threadId, payload)
+          : {
+              [Symbol.asyncIterator]: () => ({
+                next: () => Promise.reject(notFound()),
+              }),
+            },
       joinStream: (
         threadId: string,
         runId: string,
@@ -145,8 +155,13 @@ export function fakeServer(threads: Record<string, Values> = {}) {
           ? startRun(threadId, payload, runId)
           : (async function* () {})();
       },
-      async create(threadId: string) {
+      async create(
+        threadId: string,
+        _assistantId: string,
+        payload: Record<string, unknown> = {}
+      ) {
         calls.push(`create run ${threadId}`);
+        if (!runsOn(threadId, payload)) throw notFound();
         const runId = `run-${(ids += 1)}`;
         created.add(runId);
         return { run_id: runId, created_at: new Date().toISOString() };

@@ -2766,6 +2766,16 @@ export class StreamOrchestrator<
             this.#readInBackground(usableThreadId);
           }
           if (this.#stopOwnRun === stopRun) this.#stopOwnRun = undefined;
+          // The server may have created the thread though no answer came, as
+          // after a dropped connection or a stop that outwaited the response.
+          if (
+            createsThread &&
+            usableThreadId != null &&
+            this.#missingThreads.has(usableThreadId) &&
+            !this.#disposed
+          ) {
+            void this.#mutate(usableThreadId, { quiet: true, afterRun: true });
+          }
           if (runId == null) {
             if (outcome === "aborted" && !this.#disposed) {
               this.#options.onRunEnd?.({ reason: "stopped" });

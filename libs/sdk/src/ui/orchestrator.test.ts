@@ -5405,6 +5405,7 @@ describe("StreamOrchestrator runs", () => {
       });
       const onError = vi.fn();
       const orch = await loadMissing({ onError });
+      (client.threads.getState as Mock).mockRejectedValueOnce(notFound());
 
       await orch.submit({ messages: [] });
       expect(orch.error).toBe(refused);
@@ -6434,6 +6435,9 @@ describe("StreamOrchestrator runs", () => {
         next: () => Promise.reject(new Error("HTTP 500")),
       }),
     });
+    (client.threads.getState as Mock).mockRejectedValueOnce(
+      Object.assign(new Error("HTTP 404"), { status: 404 })
+    );
     const orch = orchestrator();
 
     await orch.submit({ messages: [message("hi")] });
@@ -8723,6 +8727,21 @@ describe("StreamOrchestrator runs", () => {
       await orch.submit({ messages: [] });
 
       await vi.waitFor(() => expect(open()?.threadId).toBe("t-new"));
+      orch.dispose();
+    });
+
+    it("opens on a new thread the server created though its run's connection dropped before any answer", async () => {
+      (client.runs.stream as Mock).mockReturnValueOnce({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new TypeError("network error")),
+        }),
+      });
+      const orch = orchestrator();
+      orch.activate();
+
+      await orch.submit({ messages: [message("a")] });
+
+      await vi.waitFor(() => expect(open()?.threadId).toBe(orch.threadId));
       orch.dispose();
     });
 
