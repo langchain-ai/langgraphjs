@@ -41,9 +41,8 @@ import {
 import type { DeltaChannel } from "../channels/delta.js";
 import type { BinaryOperatorAggregate } from "../channels/binop.js";
 import {
-  inputMessageId,
   isMessagesDeltaReducer,
-  messagesStateReducer,
+  isMessagesStateReducer,
 } from "../graph/messages_reducer.js";
 import { advanceDeltaCounters, checkpointSuperseded } from "./checkpoint.js";
 import type {
@@ -140,32 +139,29 @@ import type {
 const INPUT_DONE = Symbol.for("INPUT_DONE");
 const INPUT_RESUMING = Symbol.for("INPUT_RESUMING");
 const DEFAULT_LOOP_LIMIT = 25;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ROOT = "__root__";
 
 /**
- * Give the messages written to DeltaChannels stable ids, and return the writes
- * in `writes` that go to a DeltaChannel.
+ * Give the messages written to messages channels ids before they are saved,
+ * and return the writes in `writes` that go to a DeltaChannel.
  *
- * A DeltaChannel replays its saved writes on every read, and its reducer may
- * not assign missing ids (`messagesDeltaReducer` doesn't), so a message saved
- * without an id comes back without one, or with a new one on every read, and
- * nothing can target it by id, for example `RemoveMessage`.
+ * Otherwise the reducer mints the id when it reads the write, so `updates`,
+ * the saved write and state disagree, and a replay, fork or resume mints a new
+ * one; a DeltaChannel replays its saved writes on every read.
  *
- * In a channel whose reducer is {@link messagesDeltaReducer}, every
- * message-like it accepts (a message, a plain object, a string, a
- * `[role, content]` pair; alone, in an array or in an `Overwrite`) gets an id.
- * A plain message object stays plain, with the id on a copy, except in an
- * `Overwrite`, whose value the channel keeps as it is, so there it becomes a
- * message. Other DeltaChannels may hold other data, so there only message
- * objects get ids. Anything that can't become a message is left as it is, so
- * it fails where it always has, when the reducer reads it.
+ * A StateGraph's input is one write to START, so its values get ids by the
+ * channel they go to (the whole input in a root-channel graph).
  *
- * A write that changes is replaced in `writes` by a new `[channel, value]`
- * pair: arrays and pairs the caller passed in are never changed, only the ids
- * of message objects.
+ * {@link messagesStateReducer} keeps an empty id, as its reducer does;
+ * {@link messagesDeltaReducer} replaces it. Plain message objects stay plain,
+ * with the id on a copy, except in a DeltaChannel `Overwrite`. Strings and
+ * `[role, content]` pairs become messages. Other DeltaChannels only get ids on
+ * message objects. Anything that can't become a message is left as it is.
+ *
+ * Changed writes are replaced in `writes`: arrays and objects the caller passed
+ * in are never changed, only the ids of message objects.
  */
-export function ensureDeltaMessageIds<W extends [PropertyKey, unknown]>(
+export function ensureMessageIds<W extends [PropertyKey, unknown]>(
   channels: Record<string, BaseChannel>,
   writes: W[]
 ): W[] {
@@ -173,88 +169,77 @@ export function ensureDeltaMessageIds<W extends [PropertyKey, unknown]>(
   for (let i = 0; i < writes.length; i += 1) {
     const [channelName, value] = writes[i];
     const channel = channels[String(channelName)];
-    if (!isDeltaChannel(channel)) continue;
-    if (isMessagesDeltaReducer((channel as DeltaChannel<unknown>).reducer)) {
-      const newValue = withMessageIds(value);
-      if (newValue !== value) writes[i] = [channelName, newValue] as W;
-    } else {
-      stampMessageIds(value);
-    }
-    deltaWrites.push(writes[i]);
+    const newValue =
+      channelName === START
+        ? inputWithMessageIds(channels, value)
+        : channelValueWithMessageIds(channel, value);
+    if (newValue !== value) writes[i] = [channelName, newValue] as W;
+    if (isDeltaChannel(channel)) deltaWrites.push(writes[i]);
   }
   return deltaWrites;
 }
 
-function ensureInputMessageIds<W extends [PropertyKey, unknown]>(
-  channels: Record<string, BaseChannel>,
-  writes: W[],
-  runId: string
-): void {
-  for (let i = 0; i < writes.length; i += 1) {
-    const [channelName, value] = writes[i];
-    let newValue: unknown;
-    if (channelName === START) {
-      // A StateGraph's input is one write to START, keyed by channel.
-      if (typeof value !== "object" || value === null || Array.isArray(value))
-        continue;
-      const entries = Object.entries(value);
-      const mapped = entries.map(([key, item]) => [
-        key,
-        channelInputWithIds(channels, key, item, runId),
-      ]);
-      newValue = mapped.every(([, item], j) => item === entries[j][1])
-        ? value
-        : { ...value, ...Object.fromEntries(mapped) };
-    } else {
-      newValue = channelInputWithIds(
-        channels,
-        String(channelName),
-        value,
-        runId
-      );
+function channelValueWithMessageIds(
+  channel: BaseChannel,
+  value: unknown
+): unknown {
+  if (isDeltaChannel(channel)) {
+    if (isMessagesDeltaReducer((channel as DeltaChannel<unknown>).reducer)) {
+      return withMessageIds(value);
     }
-    if (newValue !== value) writes[i] = [channelName, newValue] as W;
+    stampMessageIds(value);
+    return value;
   }
+  if (
+    channel?.lc_graph_name === "BinaryOperatorAggregate" &&
+    isMessagesStateReducer(
+      (channel as BinaryOperatorAggregate<unknown>).operator
+    )
+  ) {
+    return withStateMessageIds(value);
+  }
+  return value;
 }
 
-function channelInputWithIds(
+function inputWithMessageIds(
   channels: Record<string, BaseChannel>,
-  channelName: string,
-  value: unknown,
-  runId: string
+  value: unknown
 ): unknown {
-  const channel = channels[channelName];
-  const makesMessages =
-    (isDeltaChannel(channel) &&
-      isMessagesDeltaReducer((channel as DeltaChannel<unknown>).reducer)) ||
-    (channel?.lc_graph_name === "BinaryOperatorAggregate" &&
-      (channel as BinaryOperatorAggregate<unknown>).operator ===
-        messagesStateReducer);
-  if (!makesMessages) return value;
-  const idAt = (index: number) => inputMessageId(runId, channelName, index);
-  const [isOverwrite, overwriteValue] = _getOverwriteValue<unknown>(value);
-  if (isOverwrite) {
-    if (!Array.isArray(overwriteValue)) return value;
-    const items = mapItems(overwriteValue, (item, index) =>
-      inputMessageWithId(item, idAt(index), false)
-    );
-    return items === overwriteValue ? value : new Overwrite(items);
+  if (ROOT in channels)
+    return channelValueWithMessageIds(channels[ROOT], value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
   }
-  if (Array.isArray(value)) {
-    return mapItems(value, (item, index) =>
-      inputMessageWithId(item, idAt(index), true)
-    );
+  const changed: Record<string, unknown> = {};
+  let anyChanged = false;
+  for (const [key, item] of Object.entries(value)) {
+    const newItem = channelValueWithMessageIds(channels[key], item);
+    if (newItem !== item) {
+      changed[key] = newItem;
+      anyChanged = true;
+    }
   }
-  return inputMessageWithId(value, idAt(0), true);
+  if (!anyChanged) return value;
+  return Object.assign(
+    Object.create(Object.getPrototypeOf(value)),
+    value,
+    changed
+  );
 }
 
-function inputMessageWithId(
-  item: unknown,
-  id: string,
-  keepPlain: boolean
-): unknown {
+function withStateMessageIds(value: unknown): unknown {
+  const [isOverwrite, overwriteValue] = _getOverwriteValue<unknown>(value);
+  const items = isOverwrite ? overwriteValue : value;
+  const newItems = Array.isArray(items)
+    ? mapItems(items, stateMessageWithId)
+    : stateMessageWithId(items);
+  if (newItems === items) return value;
+  return isOverwrite ? new Overwrite(newItems) : newItems;
+}
+
+function stateMessageWithId(item: unknown): unknown {
   if (BaseMessage.isInstance(item)) {
-    if (item.id == null) setMessageId(item, id);
+    if (item.id == null) setMessageId(item);
     return item;
   }
   let message: BaseMessage;
@@ -263,10 +248,10 @@ function inputMessageWithId(
   } catch {
     return item;
   }
-  if (keepPlain && isPlainObject(item)) {
-    return message.id == null ? { ...item, id } : item;
+  if (isPlainObject(item)) {
+    return message.id == null ? { ...item, id: uuidv4() } : item;
   }
-  if (message.id == null) setMessageId(message, id);
+  if (message.id == null) setMessageId(message);
   return message;
 }
 
@@ -282,10 +267,7 @@ function withMessageIds(value: unknown): unknown {
   return items === overwriteValue ? value : new Overwrite(items);
 }
 
-function mapItems(
-  items: unknown[],
-  fn: (item: unknown, index: number) => unknown
-): unknown[] {
+function mapItems(items: unknown[], fn: (item: unknown) => unknown): unknown[] {
   const mapped = items.map(fn);
   return mapped.every((item, i) => item === items[i]) ? items : mapped;
 }
@@ -336,8 +318,8 @@ function stampMessageIds(value: unknown): void {
   if (isOverwrite) stampMessageIds(overwriteValue);
 }
 
-function setMessageId(message: BaseMessage, id: string = uuidv4()): void {
-  message.id = id;
+function setMessageId(message: BaseMessage): void {
+  message.id = uuidv4();
   if (message.lc_kwargs != null) message.lc_kwargs.id = message.id;
 }
 
@@ -1092,7 +1074,7 @@ export class PregelLoop {
     this._writtenTaskIds.add(taskId);
     // Before the writes are saved, kept in `checkpointPendingWrites` or
     // applied, so all of them hold the same message ids.
-    const deltaWrites = ensureDeltaMessageIds(this.channels, writes);
+    const deltaWrites = ensureMessageIds(this.channels, writes);
 
     // deduplicate writes to special channels, last write wins
     if (writesCopy.every(([key]) => key in WRITES_IDX_MAP)) {
@@ -1843,7 +1825,7 @@ export class PregelLoop {
       for (const [tid, ws] of Object.entries(writes)) {
         if (forks) {
           // These skip `putWrites`, which gives messages their ids.
-          ensureDeltaMessageIds(this.channels, ws);
+          ensureMessageIds(this.channels, ws);
           for (const [c, v] of ws) carried.push([tid, c, v]);
         } else {
           this.putWrites(tid, ws);
@@ -1964,19 +1946,7 @@ export class PregelLoop {
       if (inputWrites.length > 0) {
         // Before the input is applied, so this run reads the message ids that
         // are saved with it.
-        const runId = this.config.metadata?.run_id;
-        if (
-          !this.isNested &&
-          typeof runId === "string" &&
-          UUID_PATTERN.test(runId)
-        ) {
-          ensureInputMessageIds(
-            this.channels,
-            inputWrites as PendingWrite[],
-            runId
-          );
-        }
-        const deltaInput = ensureDeltaMessageIds(
+        const deltaInput = ensureMessageIds(
           this.channels,
           inputWrites as PendingWrite[]
         );

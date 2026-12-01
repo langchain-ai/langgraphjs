@@ -96,7 +96,7 @@ import {
   tasksWithWrites,
 } from "./debug.js";
 import { mapInput, readChannels } from "./io.js";
-import { ensureDeltaMessageIds, PregelLoop } from "./loop.js";
+import { ensureMessageIds, PregelLoop } from "./loop.js";
 import { StreamMessagesHandler } from "./messages.js";
 import { StreamProtocolMessagesHandler } from "./messages-v2.js";
 import { PregelNode } from "./read.js";
@@ -1687,7 +1687,7 @@ export class Pregel<
           );
         }
 
-        ensureDeltaMessageIds(specs, inputWrites as PendingWrite[]);
+        ensureMessageIds(specs, inputWrites as PendingWrite[]);
         // A DeltaChannel reads the writes stored on a checkpoint's ancestors,
         // not its own, so they go on the checkpoint this update builds on, as
         // a node's writes do.
@@ -1962,7 +1962,7 @@ export class Pregel<
         );
       }
 
-      for (const task of tasks) ensureDeltaMessageIds(specs, task.writes);
+      for (const task of tasks) ensureMessageIds(specs, task.writes);
       if (await editsOlderCheckpoint()) {
         for (const task of tasks) sealDeltaWrites(task.writes);
       } else {
