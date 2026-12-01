@@ -3118,18 +3118,22 @@ describe("StreamOrchestrator runs", () => {
       { durableRuns: undefined, streamResumable: true, onDisconnect: "continue" },
       { durableRuns: false, streamResumable: false, onDisconnect: "cancel" },
     ])(
-      "durableRuns $durableRuns: creates a new thread, then its run with onDisconnect $onDisconnect",
+      "durableRuns $durableRuns: a new thread's run creates it, with onDisconnect $onDisconnect",
       async ({ durableRuns, streamResumable, onDisconnect }) => {
         mockRunStream(undefined, { ended: Promise.resolve() });
         const orch = orchestrator({ durableRuns });
 
         await orch.submit({ messages: [] });
 
-        expect(client.threads.create).toHaveBeenCalledOnce();
+        expect(client.threads.create).not.toHaveBeenCalled();
         expect(client.runs.stream).toHaveBeenCalledWith(
-          "new-thread-1",
+          orch.threadId,
           "test-assistant",
-          expect.objectContaining({ streamResumable, onDisconnect })
+          expect.objectContaining({
+            streamResumable,
+            onDisconnect,
+            ifNotExists: "create",
+          })
         );
         orch.dispose();
       }
@@ -3206,18 +3210,20 @@ describe("StreamOrchestrator runs", () => {
     );
 
     it("stop() before the run's request is sent sends none, also after a thread switch", async () => {
-      const thread = deferred();
-      (client.threads.create as Mock).mockReturnValueOnce(
-        thread.promise.then(() => ({ thread_id: "t-new" }))
-      );
+      const info = deferred();
+      const read = vi.fn(() => info.promise.then(() => ({ flags: {} })));
+      const waiting = createMockClient({ info: read } as Partial<Client>);
+      client = waiting;
       mockRunStream(undefined, { created: new Promise(() => {}) });
       const orch = orchestrator();
+      // A tracked `tools` mode waits for /info to pick the run's modes.
+      orch.trackStreamMode("tools");
 
       void orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
       orch.switchThread("t2");
       await orch.stop();
-      thread.resolve();
+      info.resolve();
       await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       const request: AbortSignal = (client.runs.stream as Mock).mock.calls[0][2]
@@ -5381,7 +5387,7 @@ describe("StreamOrchestrator runs", () => {
         expect.anything()
       );
 
-    it("loads empty with no error, and its first submit creates it with its id before the run", async () => {
+    it("loads empty with no error, and its first submit's run creates it with its id", async () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const onError = vi.fn();
       const onThreadId = vi.fn();
@@ -5398,21 +5404,24 @@ describe("StreamOrchestrator runs", () => {
       await orch.submit({ messages: [] }, { metadata: { from: "chat" } });
       await orch.submit({ messages: [] });
 
-      expect(client.threads.create).toHaveBeenCalledExactlyOnceWith({
-        threadId: "t-new",
-        metadata: { from: "chat" },
-        ifExists: "do_nothing",
-      });
-      streamedOn("t-new");
-      expect(
-        (client.threads.create as Mock).mock.invocationCallOrder[0]
-      ).toBeLessThan((client.runs.stream as Mock).mock.invocationCallOrder[0]);
+      expect(client.threads.create).not.toHaveBeenCalled();
+      const [first, second] = (client.runs.stream as Mock).mock.calls;
+      expect(first).toEqual([
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({
+          ifNotExists: "create",
+          metadata: { from: "chat" },
+        }),
+      ]);
+      expect(second[0]).toBe("t-new");
+      expect(second[2].ifNotExists).toBeUndefined();
       expect(onError).not.toHaveBeenCalled();
       expect(onThreadId).not.toHaveBeenCalled();
       orch.dispose();
     });
 
-    it("a submit right after switching to it waits for its load, then creates it", async () => {
+    it("a submit right after switching to it waits for its load, then its run creates it", async () => {
       let load!: (error: unknown) => void;
       (client.threads.getState as Mock)
         .mockResolvedValueOnce(createThreadState({ messages: [message("m1")] }))
@@ -5433,116 +5442,107 @@ describe("StreamOrchestrator runs", () => {
 
       load(notFound());
       await submitted;
-      expect(client.threads.create).toHaveBeenCalledExactlyOnceWith({
-        threadId: "t-new",
-        metadata: undefined,
-        ifExists: "do_nothing",
-      });
-      streamedOn("t-new");
+      expect(client.threads.create).not.toHaveBeenCalled();
+      expect(client.runs.stream).toHaveBeenCalledExactlyOnceWith(
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({ ifNotExists: "create" })
+      );
       orch.dispose();
     });
 
-    it("a submit made while the first one creates it is queued on the server once it exists", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("a submit made while the first one's run creates it is queued on the server once that run exists", async () => {
+      const created = deferred();
       (client.runs.create as Mock).mockResolvedValueOnce({
         run_id: "run-2",
         created_at: new Date().toISOString(),
       });
-      mockRunStream();
+      mockRunStream(undefined, { created: created.promise });
       mockJoinStream([], Promise.resolve());
       const orch = await loadMissing();
 
       void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       const queued = orch.submit({ messages: [] });
       await flushMicrotasks(10);
       expect(client.runs.create).not.toHaveBeenCalled();
 
-      create();
+      created.resolve();
       await queued;
-      expect(client.threads.create).toHaveBeenCalledOnce();
+      expect(client.threads.create).not.toHaveBeenCalled();
       expect(client.runs.create).toHaveBeenCalledWith(
         "t-new",
         "test-assistant",
-        expect.anything()
+        expect.objectContaining({ ifNotExists: undefined })
       );
       orch.dispose();
     });
 
-    it("a create the server refuses shows the error, and the next submit asks again", async () => {
-      const refused = Object.assign(
-        new Error("HTTP 409: Thread already exists"),
-        { status: 409 }
-      );
-      (client.threads.create as Mock).mockRejectedValueOnce(refused);
-      mockRunStream(undefined, { ended: Promise.resolve() });
+    it("a run the server refuses shows the error, and the next submit's run creates it", async () => {
+      const refused = Object.assign(new Error("HTTP 403: Forbidden"), {
+        status: 403,
+      });
+      (client.runs.stream as Mock).mockReturnValueOnce({
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(refused) }),
+      });
       const onError = vi.fn();
       const orch = await loadMissing({ onError });
+      (client.threads.getState as Mock).mockRejectedValueOnce(notFound());
 
       await orch.submit({ messages: [] });
       expect(orch.error).toBe(refused);
       expect(onError).toHaveBeenCalledWith(refused, undefined);
-      expect(client.runs.stream).not.toHaveBeenCalled();
 
+      mockRunStream(undefined, { ended: Promise.resolve() });
       await orch.submit({ messages: [] });
-      expect(client.threads.create).toHaveBeenCalledTimes(2);
-      streamedOn("t-new");
+      expect(client.threads.create).not.toHaveBeenCalled();
+      expect((client.runs.stream as Mock).mock.calls[1]).toEqual([
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({ ifNotExists: "create" }),
+      ]);
       orch.dispose();
     });
 
-    it("shows its first submit's input before creating it", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
-      mockRunStream(undefined, { ended: Promise.resolve() });
+    it("shows its first submit's input before its run creates it", async () => {
+      const created = deferred();
+      mockRunStream(undefined, {
+        created: created.promise,
+        ended: Promise.resolve(),
+      });
       const orch = await loadMissing();
 
       const submitted = orch.submit({ messages: [message("hi")] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       expect(orch.messages.map(({ id }) => id)).toEqual(["hi"]);
-      create();
+      created.resolve();
       await submitted;
       orch.dispose();
     });
 
-    it("a switch away while it is created shows nothing of the submit that creates it", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("a switch away while its run creates it shows nothing of that submit", async () => {
+      const created = deferred();
+      mockRunStream(undefined, { created: created.promise });
       const orch = await loadMissing();
       const submitted = orch.submit({ messages: [message("hi")] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       await orch.hydrate("t1");
-      create();
+      created.resolve();
       await submitted;
 
+      expect(orch.threadId).toBe("t1");
       expect(orch.messages).toEqual([]);
-      expect(client.runs.stream).not.toHaveBeenCalled();
       orch.dispose();
     });
 
-    it("switching back while it is created loads it again", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("switching back while its run creates it loads it again", async () => {
+      const created = deferred();
+      mockRunStream(undefined, { created: created.promise });
       const orch = await loadMissing();
       const submitted = orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       (client.threads.getState as Mock)
         .mockResolvedValueOnce(createThreadState({ messages: [message("m1")] }))
         .mockReturnValueOnce(new Promise(() => {}));
@@ -5553,20 +5553,22 @@ describe("StreamOrchestrator runs", () => {
       expect(orch.messages).toEqual([]);
       expect(orch.isThreadLoading).toBe(true);
       expect(client.threads.getState).toHaveBeenLastCalledWith("t-new");
-      create();
+      created.resolve();
       await submitted;
       orch.dispose();
     });
 
-    it("isn't created once a read finds it, as after another client created it", async () => {
+    it("isn't created by its run once a read finds it, as after another client created it", async () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = await loadMissing();
 
       await orch.hydrate();
       await orch.submit({ messages: [] });
 
-      expect(client.threads.create).not.toHaveBeenCalled();
       streamedOn("t-new");
+      expect(
+        (client.runs.stream as Mock).mock.calls[0][2].ifNotExists
+      ).toBeUndefined();
       orch.dispose();
     });
 
@@ -6473,27 +6475,51 @@ describe("StreamOrchestrator runs", () => {
     orch.dispose();
   });
 
-  it("shows a new thread's first input before the thread is created", async () => {
-    let create!: () => void;
-    (client.threads.create as Mock).mockReturnValueOnce(
-      new Promise((resolve) => {
-        create = () => resolve({ thread_id: "new-thread-1" });
-      })
+  it("sends a new thread's run first, on the id onThreadId got, and the run creates the thread", async () => {
+    const created = deferred();
+    mockRunStream(undefined, {
+      created: created.promise,
+      ended: Promise.resolve(),
+    });
+    const onThreadId = vi.fn();
+    const orch = orchestrator({ onThreadId });
+
+    const first = orch.submit(
+      { messages: [message("a")] },
+      { metadata: { from: "chat" } }
     );
-    mockRunStream(undefined, { ended: Promise.resolve() });
-    const orch = orchestrator();
+    await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
-    const submitted = orch.submit({ messages: [message("hi")] });
-    await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+    expect(client.threads.create).not.toHaveBeenCalled();
+    const [threadId, , payload] = (client.runs.stream as Mock).mock.calls[0];
+    expect(onThreadId).toHaveBeenCalledExactlyOnceWith(threadId);
+    expect(orch.threadId).toBe(threadId);
+    expect(payload).toMatchObject({
+      ifNotExists: "create",
+      metadata: { from: "chat" },
+    });
+    expect(orch.messages.map(({ id }) => id)).toEqual(["a"]);
 
-    expect(orch.messages.map(({ id }) => id)).toEqual(["hi"]);
-    create();
-    await submitted;
+    created.resolve();
+    await first;
+    await orch.submit({ messages: [message("b")] });
+    const [nextThreadId, , nextPayload] = (client.runs.stream as Mock).mock
+      .calls[1];
+    expect(nextThreadId).toBe(threadId);
+    expect(nextPayload.ifNotExists).toBeUndefined();
+    expect(client.threads.create).not.toHaveBeenCalled();
     orch.dispose();
   });
 
-  it("keeps a new thread's first input, marked failed, when its create fails", async () => {
-    (client.threads.create as Mock).mockRejectedValueOnce(new Error("HTTP 500"));
+  it("keeps a new thread's first input, marked failed, when its run fails before creating the thread, and the next run creates it", async () => {
+    (client.runs.stream as Mock).mockReturnValueOnce({
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error("HTTP 500")),
+      }),
+    });
+    (client.threads.getState as Mock).mockRejectedValueOnce(
+      Object.assign(new Error("HTTP 404"), { status: 404 })
+    );
     const orch = orchestrator();
 
     await orch.submit({ messages: [message("hi")] });
@@ -6503,6 +6529,12 @@ describe("StreamOrchestrator runs", () => {
       orch.messageMetadataStore.getSnapshot().get("hi")?.optimisticStatus
     ).toBe("failed");
     expect(orch.error).toBeInstanceOf(Error);
+
+    mockRunStream(undefined, { ended: Promise.resolve() });
+    await orch.submit({ messages: [message("again")] });
+    const [failed, next] = (client.runs.stream as Mock).mock.calls;
+    expect(next[0]).toBe(failed[0]);
+    expect(next[2].ifNotExists).toBe("create");
     orch.dispose();
   });
 
@@ -6536,25 +6568,33 @@ describe("StreamOrchestrator runs", () => {
     }
   );
 
-  it("a submit made while a new thread's create fails creates a thread itself", async () => {
-    let fail!: () => void;
-    (client.threads.create as Mock).mockReturnValueOnce(
-      new Promise((_, reject) => {
-        fail = () => reject(new Error("HTTP 500"));
-      })
-    );
-    mockRunStream(undefined, { ended: Promise.resolve() });
+  it("a submit made while a new thread's first run fails before creating it creates the thread with its own run", async () => {
+    const fail = deferred();
+    (client.runs.stream as Mock).mockReturnValueOnce({
+      [Symbol.asyncIterator]: () => ({
+        next: () =>
+          fail.promise.then(() => Promise.reject(new Error("HTTP 500"))),
+      }),
+    });
+    mockJoinStream([], Promise.resolve());
     const orch = orchestrator();
     const first = orch.submit({ messages: [message("a")] });
-    await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+    await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+    const threadId = orch.threadId;
 
     const second = orch.submit({ messages: [message("b")] });
-    fail();
+    await flushMicrotasks(10);
+    expect(client.runs.create).not.toHaveBeenCalled();
+    fail.resolve();
     await first;
     await second;
 
-    expect(client.threads.create).toHaveBeenCalledTimes(2);
-    expect(client.runs.stream).toHaveBeenCalledOnce();
+    expect(client.threads.create).not.toHaveBeenCalled();
+    expect(client.runs.create).toHaveBeenCalledExactlyOnceWith(
+      threadId,
+      "test-assistant",
+      expect.objectContaining({ ifNotExists: "create" })
+    );
     orch.dispose();
   });
 
@@ -9309,24 +9349,38 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
-    it("keeps watching the thread switched to while a missing one was created", async () => {
+    it("opens on a new thread the server created though its run's connection dropped before any answer", async () => {
+      (client.runs.stream as Mock).mockReturnValueOnce({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new TypeError("network error")),
+        }),
+      });
+      const orch = orchestrator();
+      orch.activate();
+
+      await orch.submit({ messages: [message("a")] });
+
+      await vi.waitFor(() => expect(open()?.threadId).toBe(orch.threadId));
+      orch.dispose();
+    });
+
+    it("keeps watching the thread switched to while a missing one's run created it", async () => {
       (client.threads.getState as Mock).mockRejectedValueOnce(httpError(404));
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+      const created = deferred();
+      mockRunStream(undefined, {
+        created: created.promise,
+        ended: Promise.resolve(),
+      });
       const orch = orchestrator();
       orch.initThreadId("t-new");
       orch.activate();
       await orch.hydrationPromise;
       const submitted = orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       await orch.hydrate("t1");
       await vi.waitFor(() => expect(open()?.threadId).toBe("t1"));
 
-      create();
+      created.resolve();
       await submitted;
       await flushMicrotasks(10);
 

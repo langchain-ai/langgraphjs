@@ -7,7 +7,6 @@ import type {
   ThreadTask,
   Interrupt,
   Config,
-  Metadata,
   Run,
   RunSelectField,
   RunStatus,
@@ -550,8 +549,6 @@ export class StreamOrchestrator<
 
   #threadId: string | undefined;
 
-  #threadIdPromise: Promise<string | undefined> | null = null;
-
   #threadIdStreaming: string | null = null;
 
   #history: UseStreamThread<StateType>;
@@ -603,7 +600,10 @@ export class StreamOrchestrator<
 
   #pendingDispose: object | undefined;
 
-  /** Threads a read found missing, which the next submit creates first. */
+  /**
+   * Threads the server doesn't have yet: one a read found missing, or one a
+   * submit made the id of. The next run on one creates it.
+   */
   #missingThreads = new Set<string>();
 
   /** Subagent namespace lookups in flight on the current thread, by tool call id. */
@@ -899,14 +899,13 @@ export class StreamOrchestrator<
   /**
    * Update the thread ID from within a submit flow. Sets both the
    * streaming and canonical thread IDs, fires the `onThreadId` callback,
-   * and notifies listeners.
+   * and notifies listeners. The thread exists once the submit's run does.
    *
-   * @param newId - The newly created or resolved thread ID.
+   * @param newId - The id the submit made for its new thread.
    */
   #setThreadIdFromSubmit(newId: string): void {
     this.#threadIdStreaming = newId;
     this.#threadId = newId;
-    this.#threadExists = newId;
     this.#handledHeadlessToolInterruptIds.clear();
     this.#options.onThreadId?.(newId);
     this.#notify();
@@ -2651,6 +2650,12 @@ export class StreamOrchestrator<
     let usableThreadId: string | undefined;
     let runId: string | undefined;
     let responded = false;
+    let createsThread = false;
+    const runExists = () => {
+      if (!createsThread || usableThreadId == null) return;
+      createsThread = false;
+      this.#threadFound(usableThreadId);
+    };
 
     const client = this.#accessors.getClient();
     const assistantId = this.#accessors.getAssistantId();
@@ -2718,34 +2723,16 @@ export class StreamOrchestrator<
           );
         });
 
+        // The run creates a thread the server doesn't have yet, so it is the
+        // submit's first request, as in 1.x.
         if (usableThreadId) {
-          if (this.#missingThreads.has(usableThreadId)) {
-            await this.#createMissingThread(
-              usableThreadId,
-              submitOptions?.metadata
-            );
-            if (signal.aborted) return (async function* () {})();
-          }
           this.#threadIdStreaming = usableThreadId;
-        }
-        if (!usableThreadId) {
-          const threadPromise = client.threads.create({
-            threadId: submitOptions?.threadId,
-            metadata: submitOptions?.metadata,
-          });
-
-          // A failed create leaves no thread, so a submit made meanwhile
-          // creates one itself.
-          this.#threadIdPromise = threadPromise.then(
-            (t) => t.thread_id,
-            () => undefined
-          );
-
-          const thread = await threadPromise;
-
-          usableThreadId = thread.thread_id;
+        } else {
+          usableThreadId = submitOptions?.threadId ?? uuidv7();
+          this.#missingThreads.add(usableThreadId);
           this.#setThreadIdFromSubmit(usableThreadId);
         }
+        createsThread = this.#missingThreads.has(usableThreadId);
 
         const modes = this.#getRunStreamModes(submitOptions);
         const streamMode = Array.isArray(modes) ? modes : await modes;
@@ -2806,8 +2793,10 @@ export class StreamOrchestrator<
           streamSubgraphs,
           streamResumable,
           durability: submitOptions?.durability,
+          ifNotExists: createsThread ? "create" : undefined,
           ...this.#reconnectOptions(),
           onRunCreated: (params) => {
+            runExists();
             if (stopRun.signal.aborted) {
               void client.runs
                 .cancel(usableThreadId!, params.run_id)
@@ -2916,6 +2905,16 @@ export class StreamOrchestrator<
             void this.#readInBackground(usableThreadId);
           }
           if (this.#stopOwnRun === stopRun) this.#stopOwnRun = undefined;
+          // The server may have created the thread though no answer came, as
+          // after a dropped connection or a stop that outwaited the response.
+          if (
+            createsThread &&
+            usableThreadId != null &&
+            this.#missingThreads.has(usableThreadId) &&
+            !this.#disposed
+          ) {
+            void this.#mutate(usableThreadId, { quiet: true, afterRun: true });
+          }
           if (runId == null) {
             if (outcome === "aborted" && !this.#disposed) {
               this.#options.onRunEnd?.({ reason: "stopped" });
@@ -2936,6 +2935,7 @@ export class StreamOrchestrator<
           // The run exists once it streams, even when no response header
           // named it.
           responded = true;
+          runExists();
           settleOwnRun();
           if (isStaleAnswer(event, data)) staleAnswer = true;
           this.#watchEvent(watch, event, data);
@@ -2981,23 +2981,7 @@ export class StreamOrchestrator<
     return prepareSubmitInput(values, this.#accessors.getMessagesKey());
   }
 
-  /**
-   * Creates a thread a read found missing, with its id, before the first run
-   * on it, so the app's `threads.create` auth handler runs. If it exists by
-   * now, such as when another tab created it, the server returns it when
-   * this user's auth can read it, and refuses it otherwise.
-   */
-  async #createMissingThread(
-    threadId: string,
-    metadata: Metadata | undefined
-  ): Promise<void> {
-    await this.#accessors
-      .getClient()
-      .threads.create({ threadId, metadata, ifExists: "do_nothing" });
-    this.#threadFound(threadId);
-  }
-
-  /** A create can land after a switch, so only the current thread is marked. */
+  /** A run can create its thread after a switch, so only the current one is marked. */
   #threadFound(threadId: string): void {
     this.#missingThreads.delete(threadId);
     if (threadId === this.#threadId) this.#threadExists = threadId;
@@ -3129,10 +3113,7 @@ export class StreamOrchestrator<
         return;
       }
 
-      let usableThreadId: string | undefined = this.#threadId;
-      if (!usableThreadId && this.#threadIdPromise) {
-        usableThreadId = await this.#threadIdPromise;
-      }
+      const usableThreadId = this.#threadId;
       if (usableThreadId) {
         const client = this.#accessors.getClient();
         const assistantId = this.#accessors.getAssistantId();
@@ -3174,6 +3155,11 @@ export class StreamOrchestrator<
               streamResumable: true,
               streamSubgraphs: this.#streamSubgraphs(submitOptions),
               durability: submitOptions?.durability,
+              // Only when the run it waited for failed before creating the
+              // thread.
+              ifNotExists: this.#missingThreads.has(usableThreadId)
+                ? "create"
+                : undefined,
             });
           const fallback = withoutRunEventModes(streamMode);
           const run = await create(streamMode).catch((error: unknown) => {
