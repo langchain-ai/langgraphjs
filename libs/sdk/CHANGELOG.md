@@ -1,5 +1,15 @@
 # @langchain/langgraph-sdk
 
+## 1.18.0-rc.8
+
+### Patch Changes
+
+- [#3492](https://github.com/langchain-ai/langgraphjs/pull/3492) [`7090e06`](https://github.com/langchain-ai/langgraphjs/commit/7090e06a881592961199d11239eb661d3b1706e7) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator` places the fork points of a run that streamed no `values` once the read of the thread's head after it lands, not as the run ends. Until that read lands, what the run streamed shows, and a reply streamed under its chunk id has an id the server never saved, so no step's writes held it and placing it read the messages of the newest checkpoints: about 1.9 MB on a 192-message thread and 5.3 MB on a 1,047-message one, after every run of a chat that reads `parentCheckpointId`. The fork points now come from what the head read shows, through the steps that wrote it.
+
+- [#3491](https://github.com/langchain-ai/langgraphjs/pull/3491) [`1af65b4`](https://github.com/langchain-ai/langgraphjs/commit/1af65b4550e3e32f7c6a2d74d244f5195380f315) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator`'s `trackMessageMetadata(messageId)` takes the id of the message whose fork point is wanted, as `useMessageMetadata` in `@langchain/react` passes it. While every tracker names a message, the engine reads only those messages' fork points, and the thread's history back only as far as they need, instead of every shown message's back to the oldest. A tracker without an id reads every shown message's, as before.
+
+- [#3490](https://github.com/langchain-ai/langgraphjs/pull/3490) [`565f571`](https://github.com/langchain-ai/langgraphjs/commit/565f571d5284a0531085da625caa01824c376131) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator` now shows the input of a run it joins and did not start, as soon as it joins. Such a run, started by another tab, a schedule or a server, showed its input only once its `values` arrived. A run that streams no `values`, as every run another tab starts does when `stateKeys` leaves only the messages, showed it only once the read after it landed, so its reply streamed under the turn before. The input now shows after the messages shown, from the input the run was created with, until the run's `values` or the read after it replace it. It does not show again when the head shown is one the run wrote or a message shown has the id of one of its messages. When the run fails, the head is read after it, and a run joined before that read lands waits for it, so the input of a run that was rolled back or saved nothing doesn't stay on screen, alone or under the next run's input. A joined run that ends with a rollback error puts back what showed before it at once, values included. A run this engine queued shows its input as its turn begins, so a stop or a thread switch while it waits for the run before it clears the input with the rest. A run `@langchain/react` 1.x started still shows only once it ends.
+
 ## 1.18.0-rc.7
 
 ### Patch Changes
