@@ -73,6 +73,7 @@ import {
   runStartValues,
   snapshotKeys,
   type OptimisticKeySnapshot,
+  type PreparedOptimisticInput,
 } from "./optimistic-input.js";
 import {
   MessageMetadataTracker,
@@ -581,6 +582,12 @@ export class StreamOrchestrator<
 
   /** Settles once the last run streamed here has called `onRunEnd`. */
   #runEnd: Promise<void> = Promise.resolve();
+
+  /**
+   * The read after a joined run that showed its input. Only it tells whether
+   * the run kept that input, and a run that begins before it lands drops it.
+   */
+  #inputRead: Promise<unknown> | undefined;
 
   #hydration: Promise<void> = Promise.resolve();
 
@@ -1373,6 +1380,52 @@ export class StreamOrchestrator<
   }
 
   /**
+   * The messages of a joined run's input when nothing shown holds them yet:
+   * the head shown is not one the run wrote, and no message shown has the id
+   * of one of them. A run that streams no `values` shows its input only from
+   * the read after it otherwise.
+   */
+  #unshownInput(
+    runId: string,
+    input: unknown
+  ): PreparedOptimisticInput | undefined {
+    const prepared = prepareSubmitInput(
+      input,
+      this.#accessors.getMessagesKey()
+    );
+    if (prepared == null || prepared.optimisticMessages.length === 0) {
+      return undefined;
+    }
+    const head = this.#history.data?.at(0)?.metadata as
+      | { run_id?: unknown }
+      | null
+      | undefined;
+    if (head?.run_id === runId) return undefined;
+    const ids = inputMessageIds(input, this.#accessors.getMessagesKey());
+    const shown = this.#getMessages(this.values);
+    if (shown.some(({ id }) => id != null && ids.has(id))) return undefined;
+    return prepared;
+  }
+
+  /**
+   * Shows a joined run's input after the messages shown, until the run's
+   * `values` or the read after it replace it.
+   */
+  #showJoinedInput(input: PreparedOptimisticInput): void {
+    this.stream.setStreamValues(() =>
+      runStartValues(
+        { ...this.historyValues, ...this.stream.values },
+        { ...input, extraValues: {} },
+        undefined,
+        {
+          get: (values) => this.#getMessages(values),
+          set: (values, messages) => this.#setMessages(values, messages),
+        }
+      )
+    );
+  }
+
+  /**
    * Calls an `onFinish` that takes no state. What it throws comes back, to
    * throw once the read after the run is done: the run still ends as an
    * error, and the read still shows the head.
@@ -1436,9 +1489,9 @@ export class StreamOrchestrator<
    * it in place of what the run streamed, unless a stop has changed that
    * since. A run begun or a thread switched to meanwhile keeps what shows.
    */
-  #readInBackground(threadId: string): void {
+  #readInBackground(threadId: string): Promise<unknown> {
     const shown = this.stream.values;
-    void this.#mutate(threadId, {
+    return this.#mutate(threadId, {
       quiet: true,
       afterRun: true,
       onRead: (states) => {
@@ -2343,6 +2396,8 @@ export class StreamOrchestrator<
     let endRead: RunEndRead = "none";
     let staleAnswer = false;
     let staleRead: Promise<void> | undefined;
+    let showedInput = false;
+    let shownBefore: StateType | null = null;
 
     let releaseStream: (() => void) | undefined;
     let countedStarting = true;
@@ -2356,9 +2411,23 @@ export class StreamOrchestrator<
     this.#dropHeld();
     run.promise = this.stream.start(
       async (signal: AbortSignal) => {
+        const inputRead = this.#inputRead;
+        this.#inputRead = undefined;
+        if (inputRead != null) await readOrTimeout(inputRead);
         clearStarting();
         this.#runStarted(tid);
-        this.#startTurn(input, true);
+        shownBefore = this.stream.values;
+        // A run 1.x started keeps what is shown until it ends, and a stop or
+        // a thread switch during the read above leaves nothing to show.
+        const unshownInput =
+          v3 || signal.aborted ? undefined : this.#unshownInput(runId, input);
+        this.#startTurn(input, unshownInput == null);
+        // In the same tick as the check: a stop or a thread switch during the
+        // wait below then clears the input with the rest of what shows.
+        if (unshownInput != null) {
+          this.#showJoinedInput(unshownInput);
+          showedInput = true;
+        }
         run.signal = signal;
         releaseStream = holdStream();
         if (own) this.#streamingRunId = runId;
@@ -2427,9 +2496,26 @@ export class StreamOrchestrator<
         onFinish: () => {
           this.#threadIdStreaming = null;
           releaseStream?.();
+          const rolledBack =
+            typeof outcome === "object" &&
+            (outcome.error as { name?: unknown } | null)?.name ===
+              "UserRollback";
+          // A rolled back run saved nothing, and a run joined before the read
+          // lands drops the read and shows after what shows. The history can
+          // be older than what showed before it, as after a run whose values
+          // needed no read.
+          if (rolledBack) this.stream.setStreamValues(shownBefore);
           // Before onRunEnd, whose changes to what shows the head it reads
-          // must not replace.
-          if (endRead === "background") this.#readInBackground(tid);
+          // must not replace. A run that failed has no values and no read
+          // after it to replace the input it showed.
+          if (
+            endRead === "background" ||
+            rolledBack ||
+            (showedInput && typeof outcome === "object" && !staleAnswer)
+          ) {
+            const read = this.#readInBackground(tid);
+            if (showedInput) this.#inputRead = read;
+          }
           this.scopes.endRun(runId);
           if (this.#streamingRunId === runId) this.#streamingRunId = undefined;
           if (staleAnswer) staleRead = this.#reload(tid, { quiet: true });
@@ -2774,7 +2860,7 @@ export class StreamOrchestrator<
           // After the keys go back, so the head it reads replaces them, and
           // before onRunEnd, whose changes to what shows it must not replace.
           if (endRead === "background" && usableThreadId != null) {
-            this.#readInBackground(usableThreadId);
+            void this.#readInBackground(usableThreadId);
           }
           if (this.#stopOwnRun === stopRun) this.#stopOwnRun = undefined;
           if (runId == null) {
