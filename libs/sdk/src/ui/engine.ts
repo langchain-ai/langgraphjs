@@ -73,7 +73,8 @@ export interface StreamEngine<
   /** Show a thread, read when there are routes to read it from. */
   hydrate(threadId?: string | null): Promise<void>;
   trackStreamMode(...modes: StreamMode[]): void;
-  trackMessageMetadata(): () => void;
+  /** Read fork points for `messageId`, or else every shown message, until released. */
+  trackMessageMetadata(messageId?: string): () => void;
   onChannelEvent(listener: (event: ChannelEvent) => void): () => void;
   /** Start a run with `values` as its input, or `null` to send only a command. */
   submit(

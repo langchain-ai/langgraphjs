@@ -714,7 +714,13 @@ export class StreamOrchestrator<
 
   readonly #metadata = new MessageMetadataTracker();
 
-  #metadataUsers = 0;
+  /** How many trackers want the fork points of all shown messages. */
+  #forkWantsAll = 0;
+
+  /** How many trackers want each message's fork point. */
+  readonly #forkWanted = new Map<string, number>();
+
+  #forkPlacingQueued = false;
 
   /** Messages a read-back placed or gave up on, so none is read for twice. */
   #forkDecided = new Set<string>();
@@ -1874,25 +1880,45 @@ export class StreamOrchestrator<
 
   /**
    * Places fork points in {@link messageMetadataStore} until the returned
-   * release is called, as a `useMessageMetadata` hook does while mounted.
-   * Whenever the engine is idle with messages not placed yet, it reads the
-   * thread's history from the newest checkpoint down to one it read before.
+   * release is called, as a `useMessageMetadata` hook does while mounted:
+   * `messageId`'s, or else every shown message's. Whenever the engine is idle
+   * with such messages not placed yet, it reads the thread's history from the
+   * newest checkpoint down to one it read before, or, while every tracker
+   * names a message, only as far as those messages need.
    */
-  trackMessageMetadata(): () => void {
-    this.#metadataUsers += 1;
-    this.#placeForkPoints();
+  trackMessageMetadata(messageId?: string): () => void {
+    this.#countForkWant(messageId, 1);
+    // A hook per message tracks one id each in the same tick: one walk for
+    // all of them, not one for the first and another for the rest.
+    if (!this.#forkPlacingQueued) {
+      this.#forkPlacingQueued = true;
+      queueMicrotask(() => {
+        this.#forkPlacingQueued = false;
+        this.#placeForkPoints();
+      });
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      this.#metadataUsers -= 1;
+      this.#countForkWant(messageId, -1);
     };
+  }
+
+  #countForkWant(messageId: string | undefined, by: 1 | -1): void {
+    if (messageId == null) {
+      this.#forkWantsAll += by;
+      return;
+    }
+    const count = (this.#forkWanted.get(messageId) ?? 0) + by;
+    if (count === 0) this.#forkWanted.delete(messageId);
+    else this.#forkWanted.set(messageId, count);
   }
 
   #placeForkPoints(): void {
     const threadId = this.#threadId;
     if (
-      this.#metadataUsers === 0 ||
+      (this.#forkWantsAll === 0 && this.#forkWanted.size === 0) ||
       this.#disposed ||
       this.#forkRead != null ||
       threadId == null ||
@@ -1901,9 +1927,12 @@ export class StreamOrchestrator<
     ) {
       return;
     }
+    const shown = this.messages.flatMap(({ id }) => (id == null ? [] : [id]));
+    const wantsAll = this.#forkWantsAll > 0;
     const targets = new Set(
-      this.messages.flatMap(({ id }) =>
-        id != null && !this.#forkDecided.has(id) ? [id] : []
+      shown.filter(
+        (id) =>
+          !this.#forkDecided.has(id) && (wantsAll || this.#forkWanted.has(id))
       )
     );
     if (targets.size === 0) return;
@@ -1934,6 +1963,7 @@ export class StreamOrchestrator<
             ? (this.branchContext.threadHead?.checkpoint?.checkpoint_id ??
               undefined)
             : undefined,
+        order: wantsAll ? undefined : shown,
       }
     ).then(
       ({ forkPoints, visited }) => {

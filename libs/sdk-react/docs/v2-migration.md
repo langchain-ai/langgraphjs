@@ -200,7 +200,12 @@ Use the [selector hooks](./selectors.md).
 ### Fork points arrive after a run
 
 - **1.x:** `useMessageMetadata(stream, id).parentCheckpointId` came with the stream.
-- **2.0:** it is read from the thread's history when a run ends or a thread loads, one small request, so a message has none while it streams. Messages more than about 500 steps back get none, so hide their edit button.
+- **2.0:** it is read from the thread's history once a mounted hook's `parentCheckpointId` is read, then when a run ends or a thread loads, so a message has none while it streams. Read it while rendering: read first in a click handler, it is `undefined` on that click. Messages more than about 500 steps back get none, so hide their edit button. A hook that reads only `optimisticStatus` makes no request.
+
+### `useMessageMetadata` gives an object for every message id
+
+- **1.x:** `undefined` for a message with no metadata yet.
+- **2.0:** an object whose fields are `undefined` until there is metadata, so that reading `parentCheckpointId` can start the read. `undefined` only without a message id. Check the field you need, as `useMessageMetadata(stream, id)?.parentCheckpointId` does, not the object.
 
 ### Subgraphs after a reload
 
