@@ -9189,12 +9189,7 @@ graph TD;
         )
       ).toEqual({
         messages: [new _AnyIdHumanMessage("input")],
-        updates: await gatherIterator(
-          subgraph.stream(
-            { messages: ["input"] },
-            { streamMode: "updates", configurable: { thread_id: "random" } }
-          )
-        ),
+        updates: [{ c_one: { messages: [new _AnyIdHumanMessage("c_one")] } }],
       });
     });
   });

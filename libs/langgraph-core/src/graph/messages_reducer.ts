@@ -282,3 +282,17 @@ export function isMessagesDeltaReducer(reducer: unknown): boolean {
       true
   );
 }
+
+const MESSAGES_STATE_REDUCER = Symbol.for("langgraph.messages_state_reducer");
+Object.defineProperty(messagesStateReducer, MESSAGES_STATE_REDUCER, {
+  value: true,
+});
+
+/** @internal */
+export function isMessagesStateReducer(reducer: unknown): boolean {
+  return (
+    typeof reducer === "function" &&
+    (reducer as unknown as Record<symbol, unknown>)[MESSAGES_STATE_REDUCER] ===
+      true
+  );
+}
