@@ -2909,6 +2909,48 @@ describe("StreamManager", () => {
       expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual(["sub-1"]);
     });
 
+    it("a Python deep agent's subagent keeps its own tool result", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages",
+          data: [
+            { ...ai("ai-1", ""), tool_calls: [task("call_1", "Research")] },
+            { langgraph_checkpoint_ns: "model:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:a",
+          data: [
+            {
+              ...ai("sub-1", ""),
+              tool_calls: [{ id: "call_s", name: "search", args: {} }],
+            },
+            {
+              langgraph_checkpoint_ns: "tools:a|model:m2",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+        {
+          event: "messages|tools:a",
+          data: [
+            { id: "sub-tool", type: "tool", content: "found", tool_call_id: "call_s" },
+            {
+              langgraph_checkpoint_ns: "tools:a|tools:s",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1"]);
+      expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual([
+        "sub-1",
+        "sub-tool",
+      ]);
+    });
+
     it("a graph a tool runs inside a subagent leaves the subagent's namespace alone", async () => {
       const manager = subagentManager();
       await run(manager, [
