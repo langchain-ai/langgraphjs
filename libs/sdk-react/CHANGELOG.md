@@ -1,5 +1,13 @@
 # @langchain/react
 
+## 2.0.0-rc.10
+
+### Patch Changes
+
+- [`6371f91`](https://github.com/langchain-ai/langgraphjs/commit/6371f91d2a1bf03b5e122d30b1fb52062590e262) Thanks [@hntrl](https://github.com/hntrl)! - `useStream` shows a JS graph's tool results while the run streams, instead of leaving its tool calls running until the thread is read again.
+- Updated dependencies [[`6371f91`](https://github.com/langchain-ai/langgraphjs/commit/6371f91d2a1bf03b5e122d30b1fb52062590e262)]:
+  - @langchain/langgraph-sdk@1.18.0-rc.10
+
 ## 2.0.0-rc.9
 
 ### Patch Changes
