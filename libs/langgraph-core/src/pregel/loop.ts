@@ -194,8 +194,6 @@ export function ensureMessageIds<W extends [PropertyKey, unknown]>(
 /** The id of the input message at an index, for one channel. */
 type InputIds = (index: number) => string;
 
-type NewId = () => string;
-
 function inputIds(
   runId: string | undefined,
   key: string
@@ -205,7 +203,7 @@ function inputIds(
     : (index) => inputMessageId(runId, key, index);
 }
 
-function idAt(ids: InputIds | undefined, index: number): NewId {
+function idAt(ids: InputIds | undefined, index: number): () => string {
   return ids === undefined ? uuidv4 : () => ids(index);
 }
 
@@ -286,7 +284,7 @@ function needsId(id: unknown, keepEmpty: boolean): boolean {
 
 function stateMessageWithId(
   item: unknown,
-  newId: NewId,
+  newId: () => string,
   keepEmpty: boolean
 ): unknown {
   if (BaseMessage.isInstance(item)) {
@@ -321,13 +319,13 @@ function withMessageIds(value: unknown, ids?: InputIds): unknown {
 function mapItems(
   items: unknown[],
   ids: InputIds | undefined,
-  fn: (item: unknown, newId: NewId) => unknown
+  fn: (item: unknown, newId: () => string) => unknown
 ): unknown[] {
   const mapped = items.map((item, i) => fn(item, idAt(ids, i)));
   return mapped.every((item, i) => item === items[i]) ? items : mapped;
 }
 
-function writtenMessageWithId(item: unknown, newId: NewId): unknown {
+function writtenMessageWithId(item: unknown, newId: () => string): unknown {
   if (!isPlainObject(item)) return messageWithId(item, newId);
   // A plain message object stays plain: it's smaller to save and faster to
   // replay, and the reducer makes the same message from it.
@@ -339,7 +337,7 @@ function writtenMessageWithId(item: unknown, newId: NewId): unknown {
   return { ...item, id: newId() };
 }
 
-function messageWithId(item: unknown, newId: NewId): unknown {
+function messageWithId(item: unknown, newId: () => string): unknown {
   if (BaseMessage.isInstance(item)) {
     if (!item.id) setMessageId(item, newId);
     return item;
@@ -370,7 +368,7 @@ function stampMessageIds(value: unknown, ids?: InputIds): void {
   }
 }
 
-function stampMessageId(item: unknown, newId: NewId): void {
+function stampMessageId(item: unknown, newId: () => string): void {
   if (BaseMessage.isInstance(item)) {
     if (!item.id) setMessageId(item, newId);
   } else if (Array.isArray(item) || _isOverwriteValue(item)) {
@@ -378,7 +376,7 @@ function stampMessageId(item: unknown, newId: NewId): void {
   }
 }
 
-function setMessageId(message: BaseMessage, newId: NewId): void {
+function setMessageId(message: BaseMessage, newId: () => string): void {
   message.id = newId();
   if (message.lc_kwargs != null) message.lc_kwargs.id = message.id;
 }
