@@ -50,26 +50,27 @@ export function inNamespaces(
 }
 
 /**
- * The namespace of the graph a `messages` event's message came from.
- * `langgraph_checkpoint_ns` names it best: it ends with the task that wrote
- * the message, so the tools node's own `ToolMessage` (`tools:<task id>`) is
- * the root graph's, also when JS graphs name its event `messages|tools:<task
- * id>`. Without it, the event's namespace, then the `checkpoint_ns` old JS
- * cores send on events with none. deepagents puts the `task` call on a
- * subagent's messages, which keep their last segment, since a subagent can
- * write from the tool itself.
+ * The namespace of the graph a `messages` event's message came from: the
+ * event's own namespace, except where old JS cores name a node's messages
+ * with the node's own task. Their event namespace equals the message's
+ * `langgraph_checkpoint_ns`, which ends with that task, so the graph is the
+ * namespace without it and the tools node's own `ToolMessage`
+ * (`tools:<task id>`) is the root graph's. An event with no namespace is read
+ * the same way from `langgraph_checkpoint_ns`, or from the `checkpoint_ns`
+ * old JS cores send. deepagents puts the `task` call on a subagent's
+ * messages, which keep their last segment, since a subagent can write from
+ * the tool itself.
  */
 export function messageNamespace(
   eventNamespace: string[] | undefined,
   metadata: Record<string, unknown> | undefined
 ): string[] {
   const named = metadata?.langgraph_checkpoint_ns;
+  if (eventNamespace?.length && named !== eventNamespace.join("|")) {
+    return eventNamespace;
+  }
   const namespace =
-    typeof named === "string" && named !== ""
-      ? named
-      : eventNamespace?.length
-        ? undefined
-        : metadata?.checkpoint_ns;
+    typeof named === "string" && named !== "" ? named : metadata?.checkpoint_ns;
   if (typeof namespace !== "string" || namespace === "") {
     return eventNamespace ?? [];
   }
