@@ -156,7 +156,8 @@ const ROOT = "__root__";
  *
  * `inputRunId` marks `writes` as the input of that run. A message in them
  * without an id, or with an empty one, gets {@link inputMessageId}; others get
- * a random id. A run id that is not a UUID gives random ids too.
+ * a random id. A run id that is not a UUID gives random ids too, and so does
+ * an id a message in `channels` already has.
  *
  * Otherwise {@link messagesStateReducer} keeps an empty id, as its reducer
  * does; {@link messagesDeltaReducer} replaces it. Plain message objects stay
@@ -183,7 +184,7 @@ export function ensureMessageIds<W extends [PropertyKey, unknown]>(
         : channelValueWithMessageIds(
             channel,
             value,
-            inputIds(runId, String(channelName))
+            inputIds(runId, String(channelName), channel)
           );
     if (newValue !== value) writes[i] = [channelName, newValue] as W;
     if (isDeltaChannel(channel)) deltaWrites.push(writes[i]);
@@ -196,11 +197,36 @@ type InputIds = (index: number) => string;
 
 function inputIds(
   runId: string | undefined,
-  key: string
+  key: string,
+  saved: BaseChannel | undefined
 ): InputIds | undefined {
-  return runId === undefined
-    ? undefined
-    : (index) => inputMessageId(runId, key, index);
+  if (runId === undefined) return undefined;
+  let taken: Set<string> | undefined;
+  return (index) => {
+    const id = inputMessageId(runId, key, index);
+    taken ??= savedMessageIds(saved);
+    if (!taken.has(id)) return id;
+    console.warn(
+      `Run ${runId} reuses an earlier run's id: the input message at ${key}[${index}] gets a random id so it does not replace that run's message.`
+    );
+    return uuidv4();
+  };
+}
+
+function savedMessageIds(channel: BaseChannel | undefined): Set<string> {
+  if (channel === undefined || !channel.isAvailable()) return new Set();
+  const value = channel.get();
+  if (!Array.isArray(value)) return new Set();
+  const ids = new Set<string>();
+  for (const item of value) {
+    const id = BaseMessage.isInstance(item)
+      ? item.id
+      : typeof item === "object" && item !== null
+        ? (item as { id?: unknown }).id
+        : undefined;
+    if (typeof id === "string") ids.add(id);
+  }
+  return ids;
 }
 
 function idAt(ids: InputIds | undefined, index: number): () => string {
@@ -237,7 +263,7 @@ function inputWithMessageIds(
     return channelValueWithMessageIds(
       channels[ROOT],
       value,
-      inputIds(runId, ROOT)
+      inputIds(runId, ROOT, channels[ROOT])
     );
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -249,7 +275,7 @@ function inputWithMessageIds(
     const newItem = channelValueWithMessageIds(
       channels[key],
       item,
-      inputIds(runId, key)
+      inputIds(runId, key, channels[key])
     );
     if (newItem !== item) {
       changed[key] = newItem;

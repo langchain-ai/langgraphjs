@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AIMessage, BaseMessage, HumanMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { MemorySaver } from "@langchain/langgraph-checkpoint";
@@ -286,6 +286,32 @@ describe.each(channels)("input to a %s channel with a run id", (_, channel) => {
   ])("gives %s an id from the run id", async (_, input) => {
     const out = await replyGraph(channel()).invoke({ messages: input() }, run);
     expect(out.messages[0].id).toBe(inputId("messages", 0));
+  });
+
+  it("keeps the messages of a run whose run id is reused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const graph = replyGraph(channel());
+    const runWith = (runId: string) => ({
+      configurable: { thread_id: "t", run_id: runId },
+    });
+    await graph.invoke({ messages: "first" }, run);
+    await graph.invoke({ messages: "second" }, runWith(crypto.randomUUID()));
+    const out = await graph.invoke({ messages: "third" }, run);
+    const warnings = warn.mock.calls.map(([message]) => String(message));
+    warn.mockRestore();
+
+    expect(out.messages.map((m: BaseMessage) => m.content)).toEqual([
+      "first",
+      "reply",
+      "second",
+      "reply",
+      "third",
+      "reply",
+    ]);
+    expect(out.messages[0].id).toBe(inputId("messages", 0));
+    expect(warnings).toContainEqual(
+      expect.stringContaining("reuses an earlier run's id")
+    );
   });
 });
 

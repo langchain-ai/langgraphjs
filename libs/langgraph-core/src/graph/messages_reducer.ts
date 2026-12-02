@@ -296,8 +296,8 @@ export function isMessagesDeltaReducer(reducer: unknown): boolean {
  * id Python's `input_message_id` gives.
  *
  * Each run on a thread needs its own run id. A run that reuses an earlier
- * run's id gives its input the same ids, so {@link messagesStateReducer}
- * replaces that run's input messages.
+ * run's id would give its input that run's ids; a message whose id is already
+ * on the thread gets a random id instead, with a warning.
  *
  * @param runId - The run's id, a UUID.
  * @param key - The channel the message is written to.
