@@ -9,7 +9,10 @@ export interface FakeRun {
   readonly threadId: string;
   readonly payload: Record<string, unknown>;
   send(event: string, data: unknown): void;
-  /** Saves `values` as the thread's state, sends them, and ends the stream. */
+  /**
+   * Saves `values` as the thread's state, sends them when the run streams
+   * `values`, and ends the stream.
+   */
   finish(values?: Values): void;
 }
 
@@ -79,7 +82,10 @@ export function fakeServer(threads: Record<string, Values> = {}) {
       finish(values) {
         if (values != null) {
           state.set(threadId, values);
-          queued.push({ event: "values", data: values });
+          const modes = payload.streamMode as string[] | undefined;
+          if (modes == null || modes.includes("values")) {
+            queued.push({ event: "values", data: values });
+          }
         }
         done = true;
         wake();

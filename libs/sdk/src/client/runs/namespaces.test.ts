@@ -41,4 +41,17 @@ describe("inNamespaces", () => {
   ])("%j keeps %s (%j): %s", (namespaces, event, data, kept) => {
     expect(inNamespaces(namespaces)?.({ event, data })).toBe(kept);
   });
+
+  // JS graphs name a node's messages with the node's own task, so their
+  // metadata names the graph they came from.
+  test.each([
+    [[""], "messages|tools:a", { langgraph_checkpoint_ns: "tools:a" }, true],
+    [["tools:a"], "messages|tools:a", { langgraph_checkpoint_ns: "tools:a" }, false],
+    [[""], "messages|tools:a", { langgraph_checkpoint_ns: "tools:a|model:m" }, false],
+    [["tools:a"], "messages|tools:a", { langgraph_checkpoint_ns: "tools:a|model:m" }, true],
+    [[""], "messages", { checkpoint_ns: "tools:a|model:m" }, false],
+  ])("%j keeps %s from %j: %s", (namespaces, event, metadata, kept) => {
+    const data = [{ id: "m", type: "tool" }, metadata];
+    expect(inNamespaces(namespaces)?.({ event, data })).toBe(kept);
+  });
 });

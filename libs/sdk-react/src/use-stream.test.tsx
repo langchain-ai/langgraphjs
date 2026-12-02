@@ -1,7 +1,7 @@
 import { StrictMode, Suspense, useState } from "react";
 import type { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hydrateRoot } from "react-dom/client";
 import { renderToReadableStream, renderToString } from "react-dom/server";
 import { cleanup, render, renderHook } from "vitest-browser-react";
@@ -1496,4 +1496,61 @@ it("narrows a custom transport's streamed values to stateKeys", async () => {
     "messages",
     "todos",
   ]);
+});
+
+describe.each([
+  { stateKeys: undefined },
+  { stateKeys: [] as string[] },
+])("a JS graph's top-level tool call, with stateKeys $stateKeys", ({ stateKeys }) => {
+  // JS graphs name a node's messages with the node's own task, as
+  // `messages|tools:<task id>`, also those of the root graph's tools node.
+  const toolCall = {
+    ...ai("a1", ""),
+    tool_calls: [{ id: "call_1", name: "get_weather", args: { city: "SF" } }],
+  };
+  const toolMessage = {
+    id: "t1",
+    type: "tool",
+    tool_call_id: "call_1",
+    status: "success",
+    content: "foggy",
+  };
+
+  it("shows the tools node's ToolMessage while the run streams and after, with no subagent", async () => {
+    const server = fakeServer({ t1: { messages: [] } });
+    const { result } = await renderHook(() =>
+      useStream({
+        assistantId: "agent",
+        client: server.client,
+        threadId: "t1",
+        stateKeys,
+      })
+    );
+    await expect.poll(() => result.current.isThreadLoading).toBe(false);
+
+    void result.current.submit({ messages: [human("h1", "weather?")] });
+    await expect.poll(() => server.runs.length).toBe(1);
+    server.runs[0].send("messages|model_request:m1", [
+      toolCall,
+      { langgraph_checkpoint_ns: "model_request:m1", langgraph_node: "model_request" },
+    ]);
+    server.runs[0].send("messages|tools:x1", [
+      toolMessage,
+      { langgraph_checkpoint_ns: "tools:x1", langgraph_node: "tools" },
+    ]);
+
+    await expect
+      .poll(() => result.current.messages.map((message) => message.id))
+      .toEqual(["h1", "a1", "t1"]);
+    expect(result.current.toolCalls[0]).toMatchObject({ status: "finished", output: "foggy" });
+    expect(result.current.subagents.size).toBe(0);
+
+    server.runs[0].finish({
+      messages: [human("h1", "weather?"), toolCall, toolMessage, ai("a2", "Foggy.")],
+    });
+    await expect
+      .poll(() => result.current.messages.map((message) => message.id))
+      .toEqual(["h1", "a1", "t1", "a2"]);
+    expect(result.current.subagents.size).toBe(0);
+  });
 });

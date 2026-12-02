@@ -33,7 +33,13 @@ export function inNamespaces(
         : event;
     const bar = name.indexOf("|");
     const base = bar === -1 ? name : name.slice(0, bar);
-    const namespace = bar === -1 ? "" : name.slice(bar + 1);
+    const named = bar === -1 ? "" : name.slice(bar + 1);
+    const namespace =
+      base === "messages" && Array.isArray(data)
+        ? messageNamespace(named ? named.split("|") : undefined, data[1]).join(
+            "|"
+          )
+        : named;
     if (!isGraphOutput(base)) return true;
     return namespaces.some((conversation) => {
       const rest = below(namespace, conversation);
@@ -41,6 +47,36 @@ export function inNamespaces(
       return base === "lifecycle" ? rest !== "" : !entersSubagent(rest);
     });
   };
+}
+
+/**
+ * The namespace of the graph a `messages` event's message came from.
+ * `langgraph_checkpoint_ns` names it best: it ends with the task that wrote
+ * the message, so the tools node's own `ToolMessage` (`tools:<task id>`) is
+ * the root graph's, also when JS graphs name its event `messages|tools:<task
+ * id>`. Without it, the event's namespace, then the `checkpoint_ns` old JS
+ * cores send on events with none. deepagents puts the `task` call on a
+ * subagent's messages, which keep their last segment, since a subagent can
+ * write from the tool itself.
+ */
+export function messageNamespace(
+  eventNamespace: string[] | undefined,
+  metadata: Record<string, unknown> | undefined
+): string[] {
+  const named = metadata?.langgraph_checkpoint_ns;
+  const namespace =
+    typeof named === "string" && named !== ""
+      ? named
+      : eventNamespace?.length
+        ? undefined
+        : metadata?.checkpoint_ns;
+  if (typeof namespace !== "string" || namespace === "") {
+    return eventNamespace ?? [];
+  }
+  const segments = namespace.split("|");
+  return typeof metadata?.lc_subagent_tool_call_id === "string"
+    ? segments
+    : segments.slice(0, -1);
 }
 
 function isGraphOutput(base: string): boolean {
