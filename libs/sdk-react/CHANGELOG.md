@@ -1,5 +1,13 @@
 # @langchain/react
 
+## 2.0.0-rc.11
+
+### Patch Changes
+
+- [`d37ed97`](https://github.com/langchain-ai/langgraphjs/commit/d37ed97e95136f4e042bdd4f7bad002368b59b83) Thanks [@eliornl](https://github.com/eliornl)! - `useStream`'s subagent views show a Python deep agent subagent's tool results while the run streams, instead of leaving its tool calls running.
+- Updated dependencies [[`d37ed97`](https://github.com/langchain-ai/langgraphjs/commit/d37ed97e95136f4e042bdd4f7bad002368b59b83)]:
+  - @langchain/langgraph-sdk@1.18.0-rc.11
+
 ## 2.0.0-rc.10
 
 ### Patch Changes
