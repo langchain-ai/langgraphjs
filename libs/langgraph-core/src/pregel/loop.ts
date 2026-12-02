@@ -41,6 +41,10 @@ import {
 import type { DeltaChannel } from "../channels/delta.js";
 import { isBinaryOperatorAggregate } from "../channels/binop.js";
 import {
+  STATE_GRAPH_INPUT_KEYS,
+  type StateGraphInputChannel,
+} from "../channels/state_graph_input.js";
+import {
   inputMessageId,
   isMessagesDeltaReducer,
   isMessagesStateReducer,
@@ -151,8 +155,8 @@ const ROOT = "__root__";
  * the saved write and state disagree, and a replay, fork or resume mints a new
  * one; a DeltaChannel replays its saved writes on every read.
  *
- * A StateGraph's input is one write to START, so its values get ids by the
- * channel they go to (the whole input in a root-channel graph).
+ * A StateGraph's input is one write to START, so only the values accepted by
+ * the input writer get ids (the whole input in a root-channel graph).
  *
  * `inputRunId` marks `writes` as the input of that run. A message in them
  * without an id, or with an empty one, gets {@link inputMessageId}; others get
@@ -259,7 +263,9 @@ function inputWithMessageIds(
   value: unknown,
   runId: string | undefined
 ): unknown {
-  if (ROOT in channels) {
+  const inputChannel = channels[START] as StateGraphInputChannel | undefined;
+  const inputKeys = inputChannel?.[STATE_GRAPH_INPUT_KEYS];
+  if (inputKeys === ROOT || (inputKeys === undefined && ROOT in channels)) {
     return channelValueWithMessageIds(
       channels[ROOT],
       value,
@@ -272,6 +278,7 @@ function inputWithMessageIds(
   const changed: Record<string, unknown> = {};
   let anyChanged = false;
   for (const [key, item] of Object.entries(value)) {
+    if (inputKeys !== undefined && !inputKeys.has(key)) continue;
     const newItem = channelValueWithMessageIds(
       channels[key],
       item,
