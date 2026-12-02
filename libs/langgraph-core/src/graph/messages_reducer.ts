@@ -287,11 +287,17 @@ export function isMessagesDeltaReducer(reducer: unknown): boolean {
 /**
  * The id a run's input message gets when it has none.
  *
+ * `runId` is the run's `configurable.run_id`, a UUID; any other string throws.
  * `key` is the channel the message is written to (`__root__` in a graph with
  * one root channel) and `index` its position in the list written there, 0
  * when it is written alone. The id can be found from the run alone, without
- * reading its checkpoints, and a run that applies its input again gives it the
- * same ids. It is the same id Python's `input_message_id` gives.
+ * reading its checkpoints, so servers store and look it up: the
+ * `uuid5("input:{key}:{index}", runId)` form will not change. It is the same
+ * id Python's `input_message_id` gives.
+ *
+ * Each run on a thread needs its own run id. A run that reuses an earlier
+ * run's id gives its input the same ids, so {@link messagesStateReducer}
+ * replaces that run's input messages.
  *
  * @param runId - The run's id, a UUID.
  * @param key - The channel the message is written to.

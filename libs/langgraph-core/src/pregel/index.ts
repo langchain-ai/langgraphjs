@@ -2692,7 +2692,6 @@ export class Pregel<
           debug: this.debug,
           triggerToNodes: this.triggerToNodes,
           durability,
-          runId,
         });
         // Only known now: initialize() numbers the namespace of every subgraph
         // a task runs after its first.

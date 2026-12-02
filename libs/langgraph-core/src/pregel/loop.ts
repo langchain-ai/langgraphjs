@@ -156,7 +156,7 @@ const ROOT = "__root__";
  *
  * `inputRunId` marks `writes` as the input of that run. A message in them
  * without an id, or with an empty one, gets {@link inputMessageId}; others get
- * a random id.
+ * a random id. A run id that is not a UUID gives random ids too.
  *
  * Otherwise {@link messagesStateReducer} keeps an empty id, as its reducer
  * does; {@link messagesDeltaReducer} replaces it. Plain message objects stay
@@ -402,8 +402,6 @@ export type PregelLoopInitializeParams = {
   hasGraphCallbacks?: boolean;
   debug: boolean;
   triggerToNodes: Record<string, string[]>;
-  /** The run id the caller passed as `runId`. */
-  runId?: string;
 };
 
 type PregelLoopParams = {
@@ -1082,10 +1080,10 @@ export class PregelLoop {
       channels,
       isNested,
       // Not `metadata.run_id`: a graph a node invokes on its own thread
-      // inherits it, and its input would get the caller's ids.
-      inputRunId: isNested
-        ? undefined
-        : (config.configurable?.run_id ?? params.runId),
+      // inherits it, and its input would get the caller's ids. Not `runId`: it
+      // names a trace, and a caller that reuses it on a thread would replace
+      // earlier turns' messages.
+      inputRunId: isNested ? undefined : config.configurable?.run_id,
       resumeAtHead,
       addressedCheckpointSuperseded,
       manager: params.manager,

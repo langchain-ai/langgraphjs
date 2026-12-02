@@ -250,6 +250,8 @@ const RUN_ID = "0190c5d2-7f3a-7c11-8a5e-2b9d4e6f1a03";
 const inputId = (key: string, index: number) =>
   inputMessageId(RUN_ID, key, index);
 
+const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4/;
+
 function replyGraph(channel: unknown) {
   return new StateGraph(stateFor(channel))
     .addNode("agent", () => ({ messages: [new AIMessage("reply")] }))
@@ -258,6 +260,7 @@ function replyGraph(channel: unknown) {
 }
 
 const thread = { configurable: { thread_id: "t" } };
+const run = { configurable: { thread_id: "t", run_id: RUN_ID } };
 
 describe("inputMessageId", () => {
   it("gives the id Python's uuid5 gives", () => {
@@ -281,10 +284,7 @@ describe.each(channels)("input to a %s channel with a run id", (_, channel) => {
     ["a [role, content] pair", () => [["user", "hello"]]],
     ["a message", () => new HumanMessage("hello")],
   ])("gives %s an id from the run id", async (_, input) => {
-    const out = await replyGraph(channel()).invoke(
-      { messages: input() },
-      { ...thread, runId: RUN_ID }
-    );
+    const out = await replyGraph(channel()).invoke({ messages: input() }, run);
     expect(out.messages[0].id).toBe(inputId("messages", 0));
   });
 });
@@ -301,7 +301,7 @@ describe("input with a run id", () => {
           ["user", "e"],
         ],
       },
-      { ...thread, runId: RUN_ID }
+      run
     );
     expect(out.messages.slice(0, 5).map((m: BaseMessage) => m.id)).toEqual([
       inputId("messages", 0),
@@ -312,52 +312,56 @@ describe("input with a run id", () => {
     ]);
   });
 
-  it("can take the run id from the configurable", async () => {
-    const out = await replyGraph(stateChannel()).invoke(
-      { messages: "hello" },
-      { configurable: { thread_id: "t", run_id: RUN_ID } }
-    );
-    expect(out.messages[0].id).toBe(inputId("messages", 0));
-  });
-
   it("gives a root channel's input ids from the run id", async () => {
     const graph = new MessageGraph()
       .addNode("agent", () => [new AIMessage("reply")])
       .addEdge(START, "agent")
       .compile({ checkpointer: new MemorySaver() });
     // @ts-expect-error MessageGraph's input type doesn't accept message-likes
-    const out = await graph.invoke(["hello", "world"], {
-      ...thread,
-      runId: RUN_ID,
-    });
+    const out = await graph.invoke(["hello", "world"], run);
     expect(
       (out as unknown as BaseMessage[]).slice(0, 2).map((m) => m.id)
     ).toEqual([inputId("__root__", 0), inputId("__root__", 1)]);
   });
 
-  it("replaces its messages when the run applies its input again", async () => {
+  it("gives a Command update random ids", async () => {
     const graph = replyGraph(stateChannel());
-    const config = { ...thread, runId: RUN_ID };
-    await graph.invoke({ messages: "hello" }, config);
-    const out = await graph.invoke({ messages: "hello" }, config);
-    expect(out.messages.map((m: BaseMessage) => m.content)).toEqual([
-      "hello",
-      "reply",
-      "reply",
-    ]);
+    await graph.invoke({ messages: [] }, thread);
+    const out = await graph.invoke(
+      new Command({ update: { messages: "hello" } }),
+      run
+    );
+    const hello = out.messages.find((m: BaseMessage) => m.content === "hello");
+    expect(hello?.id).toMatch(V4);
   });
 });
 
-describe("input without a run id", () => {
-  it("gets random ids", async () => {
+describe("input without a usable run id", () => {
+  it.each([
+    ["no run id", thread],
+    ["a run id that is not a UUID", { configurable: { thread_id: "t", run_id: "run-1" } }],
+  ])("gets random ids with %s", async (_, config) => {
     const out = await replyGraph(stateChannel()).invoke(
       { messages: ["hello", "world"] },
-      thread
+      config
     );
     const [first, second] = out.messages.map((m: BaseMessage) => m.id);
-    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4/);
-    expect(second).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4/);
+    expect(first).toMatch(V4);
+    expect(second).toMatch(V4);
     expect(first).not.toBe(second);
+  });
+
+  it("keeps the messages of turns that reuse a trace runId", async () => {
+    const graph = replyGraph(stateChannel());
+    const config = { ...thread, runId: RUN_ID };
+    await graph.invoke({ messages: "first" }, config);
+    const out = await graph.invoke({ messages: "second" }, config);
+    expect(out.messages.map((m: BaseMessage) => m.content)).toEqual([
+      "first",
+      "reply",
+      "second",
+      "reply",
+    ]);
   });
 });
 
@@ -377,10 +381,7 @@ describe.each([
       .addEdge(START, "callChild")
       .compile({ checkpointer: new MemorySaver() });
 
-    const out = await parent.invoke(
-      { messages: "hello" },
-      { configurable: { thread_id: "t", run_id: RUN_ID }, runId: RUN_ID }
-    );
+    const out = await parent.invoke({ messages: "hello" }, run);
 
     expect(out.messages[0].id).toBe(inputId("messages", 0));
     expect(childIds).toHaveLength(1);
