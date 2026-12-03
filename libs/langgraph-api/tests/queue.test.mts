@@ -886,7 +886,10 @@ it.each<[string, (ids: string[]) => string | undefined, unknown[]]>([
   }
 );
 
-it("drops a quiet thread's events once they are older than the TTL", async () => {
+const readable = ({ event, data }: ThreadEvent) =>
+  event === "gap" ? { gap: (data as { reason: string }).reason } : data;
+
+it("drops a quiet thread's log a TTL after its events expire", async () => {
   vi.useFakeTimers();
   const { threadId, publish } = await openThreadLog();
   await publish("a");
@@ -898,6 +901,115 @@ it("drops a quiet thread's events once they are older than the TTL", async () =>
     ThreadStreamManager.logs.get(threadId)?.events,
     "the thread's events after the TTL"
   ).toEqual([]);
+  vi.advanceTimersByTime(RESUMABLE_STREAM_TTL_MS - 1);
+  expect(
+    ThreadStreamManager.logs.has(threadId),
+    "the log just before a second TTL"
+  ).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(
+    ThreadStreamManager.logs.has(threadId),
+    "the log after a second TTL"
+  ).toBe(false);
+});
+
+it("keeps an emptied thread log while a reader is on it", async () => {
+  vi.useFakeTimers();
+  const { threadId, publish, read } = await openThreadLog();
+  const reader = await read("-");
+  await publish("a");
+  await take(reader, 1);
+  const log = ThreadStreamManager.logs.get(threadId);
+  vi.advanceTimersByTime(2 * RESUMABLE_STREAM_TTL_MS);
+
+  expect(ThreadStreamManager.logs.get(threadId)).toBe(log);
+  await publish("b");
+  expect((await take(reader, 1)).map(readable)).toEqual(["b"]);
+});
+
+it("keeps a thread log for a reader that hasn't pulled from it yet", async () => {
+  vi.useFakeTimers();
+  const { threadId, publish, read } = await openThreadLog();
+  await publish("a");
+  const reader = await read("-");
+  const log = ThreadStreamManager.logs.get(threadId);
+  vi.advanceTimersByTime(2 * RESUMABLE_STREAM_TTL_MS);
+
+  expect(ThreadStreamManager.logs.get(threadId)).toBe(log);
+  await publish("b");
+  expect((await take(reader, 2)).map(readable)).toEqual([
+    { gap: "expired" },
+    "b",
+  ]);
+});
+
+it("drops a thread's empty log a TTL after its last reader leaves", async () => {
+  vi.useFakeTimers();
+  const { ops, threadId } = await openThreadLog();
+  const join = (signal: AbortSignal) =>
+    ops.threads.stream.join(
+      threadId,
+      { lastEventId: undefined, signal },
+      undefined
+    );
+  const first = new AbortController();
+  const second = new AbortController();
+  const firstEvents = gatherIterator(await join(first.signal));
+  const secondEvents = gatherIterator(await join(second.signal));
+  const log = ThreadStreamManager.logs.get(threadId);
+
+  first.abort();
+  expect(await firstEvents).toEqual([]);
+  vi.advanceTimersByTime(RESUMABLE_STREAM_TTL_MS);
+  expect(
+    ThreadStreamManager.logs.get(threadId),
+    "the log a TTL after one of its two readers left"
+  ).toBe(log);
+  second.abort();
+  expect(await secondEvents).toEqual([]);
+  vi.advanceTimersByTime(RESUMABLE_STREAM_TTL_MS - 1);
+  expect(
+    ThreadStreamManager.logs.get(threadId),
+    "the log just before a TTL after its last reader left"
+  ).toBe(log);
+  vi.advanceTimersByTime(1);
+  expect(
+    ThreadStreamManager.logs.has(threadId),
+    "the log a TTL after its last reader left"
+  ).toBe(false);
+});
+
+it("a reader back within a TTL of leaving an emptied thread log resumes without a gap", async () => {
+  vi.useFakeTimers();
+  const { publish, read } = await openThreadLog();
+  const reader = await read("-");
+  await publish("a");
+  const [{ id }] = await take(reader, 1);
+  vi.advanceTimersByTime(RESUMABLE_STREAM_TTL_MS);
+  await reader.return(undefined);
+  vi.advanceTimersByTime(RESUMABLE_STREAM_TTL_MS - 1);
+
+  const resumed = await read(id);
+  await publish("b");
+  expect((await take(resumed, 1)).map(readable)).toEqual(["b"]);
+});
+
+it("a reader resuming from an event of a thread log that went gets an expired gap", async () => {
+  vi.useFakeTimers();
+  const { threadId, publish, read } = await openThreadLog();
+  const reader = await read("-");
+  await publish("a");
+  const [{ id }] = await take(reader, 1);
+  await reader.return(undefined);
+  vi.advanceTimersByTime(2 * RESUMABLE_STREAM_TTL_MS);
+  expect(ThreadStreamManager.logs.has(threadId)).toBe(false);
+
+  await publish("b");
+  const resumed = await read(id);
+  expect((await take(resumed, 1)).map(readable), "the first event").toEqual([
+    { gap: "expired" },
+  ]);
+  expect((await take(resumed, 1)).map(readable)).toEqual(["b"]);
 });
 
 it.each<[string, (ops: FileSystemOps, threadId: string) => Promise<unknown>]>([

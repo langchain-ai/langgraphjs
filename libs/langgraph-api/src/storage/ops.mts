@@ -226,8 +226,7 @@ export const RESUMABLE_STREAM_TTL_MS = Math.min(
 // microseconds, so a cursor from an earlier process, which can't have
 // published an event per microsecond, is either below them or above the
 // thread's last id.
-const FIRST_THREAD_EVENT_ID = Date.now() * 1000;
-let nextThreadEventId = FIRST_THREAD_EVENT_ID;
+let nextThreadEventId = Date.now() * 1000;
 
 type ThreadEvent = { id?: string; event: string; data: unknown };
 
@@ -239,10 +238,20 @@ class ThreadLog {
   droppedId: number | undefined;
   lastId: number | undefined;
   closed = false;
+  // Counted from `read`, not from a reader's first pull, so the log can't go
+  // in between.
+  private readers = 0;
+  // An id below this is from an earlier process or an earlier log of the
+  // thread, so events after it may be gone.
+  private readonly firstId = nextThreadEventId;
   private waiters = new Set<() => void>();
   private expiry: NodeJS.Timeout | undefined;
+  private idle: NodeJS.Timeout | undefined;
+
+  constructor(private readonly onIdle: () => void) {}
 
   push(event: string, data: unknown) {
+    clearTimeout(this.idle);
     const id = nextThreadEventId++;
     const expiresAt = Date.now() + RESUMABLE_STREAM_TTL_MS;
     this.events.push({ id, event, data, expiresAt });
@@ -266,6 +275,29 @@ class ThreadLog {
     this.expiry = this.events.length
       ? setTimeout(() => this.expire(), this.events[0].expiresAt - now).unref()
       : undefined;
+    this.goIfIdle();
+  }
+
+  acquire() {
+    this.readers += 1;
+    clearTimeout(this.idle);
+  }
+
+  release() {
+    this.readers -= 1;
+    this.goIfIdle();
+  }
+
+  // An empty log nobody reads goes after a TTL, so a reader that left it can
+  // still resume from it without a gap until then, and a thread nobody
+  // streams any more doesn't keep one for good.
+  private goIfIdle() {
+    if (this.closed || this.events.length > 0 || this.readers > 0) return;
+    clearTimeout(this.idle);
+    this.idle = setTimeout(
+      () => this.onIdle(),
+      RESUMABLE_STREAM_TTL_MS
+    ).unref();
   }
 
   start(lastEventId: string | undefined): {
@@ -277,10 +309,7 @@ class ThreadLog {
 
     const id = lastEventId === "-" ? 0 : Number(lastEventId);
     if (id <= 0) return { position: this.dropped };
-    if (
-      id < FIRST_THREAD_EVENT_ID ||
-      (this.droppedId != null && id < this.droppedId)
-    ) {
+    if (id < this.firstId || (this.droppedId != null && id < this.droppedId)) {
       return { position: this.dropped, gap: "expired" };
     }
     if (this.lastId == null || id > this.lastId) {
@@ -309,6 +338,7 @@ class ThreadLog {
   close() {
     this.closed = true;
     clearTimeout(this.expiry);
+    clearTimeout(this.idle);
     this.wake();
   }
 }
@@ -321,20 +351,24 @@ async function* followThreadLog(
   start: ReturnType<ThreadLog["start"]>,
   signal: AbortSignal | undefined
 ): AsyncGenerator<ThreadEvent> {
-  let { position } = start;
-  if (start.gap != null) yield { event: "gap", data: { reason: start.gap } };
+  try {
+    let { position } = start;
+    if (start.gap != null) yield { event: "gap", data: { reason: start.gap } };
 
-  while (!log.closed && !signal?.aborted) {
-    if (position < log.dropped) {
-      position = log.dropped;
-      yield { event: "gap", data: { reason: "expired" } };
-    } else if (position < log.dropped + log.events.length) {
-      const { id, event, data } = log.events[position - log.dropped];
-      position += 1;
-      yield { id: String(id), event, data };
-    } else {
-      await log.wait(signal);
+    while (!log.closed && !signal?.aborted) {
+      if (position < log.dropped) {
+        position = log.dropped;
+        yield { event: "gap", data: { reason: "expired" } };
+      } else if (position < log.dropped + log.events.length) {
+        const { id, event, data } = log.events[position - log.dropped];
+        position += 1;
+        yield { id: String(id), event, data };
+      } else {
+        await log.wait(signal);
+      }
     }
+  } finally {
+    log.release();
   }
 }
 
@@ -344,7 +378,10 @@ class ThreadStreamManagerImpl {
   private get(threadId: string) {
     let log = this.logs.get(threadId);
     if (log == null) {
-      log = new ThreadLog();
+      const created = new ThreadLog(() => {
+        if (this.logs.get(threadId) === created) this.logs.delete(threadId);
+      });
+      log = created;
       this.logs.set(threadId, log);
     }
     return log;
@@ -360,7 +397,9 @@ class ThreadStreamManagerImpl {
     signal: AbortSignal | undefined
   ) {
     const log = this.get(threadId);
-    return followThreadLog(log, log.start(lastEventId), signal);
+    const start = log.start(lastEventId);
+    log.acquire();
+    return followThreadLog(log, start, signal);
   }
 
   delete(threadId: string) {
