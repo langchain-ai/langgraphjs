@@ -4431,3 +4431,216 @@ describe("subagent lifecycle", () => {
     }
   );
 });
+
+describe("namespace filter", () => {
+  type StreamEvent = { id?: string; event: string; data: any };
+
+  const SUBAGENTS_RUN = {
+    assistant_id: "subagents",
+    input: { results: [] },
+    stream_mode: ["values", "lifecycle"],
+    stream_subgraphs: true,
+  };
+
+  const withNamespaces = (path: string, namespaces: string[] = []) => {
+    const url = new URL(path, API_URL);
+    for (const namespace of namespaces) {
+      url.searchParams.append("namespace", namespace);
+    }
+    return url;
+  };
+
+  const postStream = (
+    path: string,
+    namespaces?: string[],
+    body: Record<string, unknown> = SUBAGENTS_RUN
+  ) =>
+    fetch(withNamespaces(path, namespaces), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const joinStream = (path: string, namespaces?: string[]) =>
+    fetch(withNamespaces(path, namespaces), {
+      headers: { "Last-Event-ID": "-1" },
+    });
+
+  const eventsOf = async (response: Response): Promise<StreamEvent[]> => {
+    expect(response.status).toBe(200);
+    return (await response.text())
+      .split("\n\n")
+      .filter((block) => block.trim() !== "")
+      .map((block) => {
+        const field = (name: string) =>
+          block
+            .split("\n")
+            .filter((line) => line.startsWith(`${name}: `))
+            .map((line) => line.slice(name.length + 2));
+        return {
+          id: field("id")[0],
+          event: field("event")[0],
+          data: JSON.parse(field("data").join("\n")),
+        };
+      });
+  };
+
+  const kindsOf = (events: StreamEvent[]) =>
+    new Set(events.map(({ event }) => event.replace(/:[^|]+/g, "")));
+
+  const EVERY_KIND = new Set([
+    "metadata",
+    "checkpoints",
+    "values",
+    "checkpoints|tools",
+    "values|tools",
+    "lifecycle|tools",
+    "end",
+  ]);
+
+  const lifecycleByCall = (events: StreamEvent[]) => {
+    const byCall: Record<string, string[]> = {};
+    for (const { event, data } of events) {
+      if (!event.startsWith("lifecycle|")) continue;
+      (byCall[data.tool_call_id] ??= []).push(data.event);
+    }
+    return byCall;
+  };
+
+  it("is reported in /info", async () => {
+    const res = await fetch(new URL("/info", API_URL));
+    expect((await res.json()).flags.stream_namespaces).toBe(true);
+  });
+
+  it.concurrent.each([true, false])(
+    "a run stream with namespace= sends the root graph and its subagents' lifecycle, and without namespace every event (on a thread: %s)",
+    async (onThread) => {
+      const path = onThread
+        ? `/threads/${(await client.threads.create()).thread_id}/runs/stream`
+        : "/runs/stream";
+
+      const [all, root] = await Promise.all([
+        postStream(path).then(eventsOf),
+        postStream(path, [""]).then(eventsOf),
+      ]);
+
+      expect(kindsOf(all)).toEqual(EVERY_KIND);
+      expect(kindsOf(root)).toEqual(
+        new Set(["metadata", "checkpoints", "values", "lifecycle|tools", "end"])
+      );
+      expect(lifecycleByCall(root)).toEqual({
+        call_weather: ["started", "completed"],
+        call_news: ["started", "completed"],
+      });
+    }
+  );
+
+  it.concurrent.each([true, false])(
+    "a join with namespace= sends the root graph and its subagents' lifecycle, and with namespace=tools:<id> that subagent alone (on a thread: %s)",
+    async (onThread) => {
+      const thread = onThread ? await client.threads.create() : undefined;
+      const run = await client.runs.create(
+        thread?.thread_id ?? null,
+        "subagents",
+        {
+          input: { results: [] },
+          streamMode: ["values", "lifecycle"],
+          streamSubgraphs: true,
+          onCompletion: "keep",
+        }
+      );
+      const path = thread
+        ? `/threads/${thread.thread_id}/runs/${run.run_id}/stream`
+        : `/runs/${run.run_id}/stream`;
+
+      const all = await eventsOf(await joinStream(path));
+      expect(kindsOf(all)).toEqual(EVERY_KIND);
+      const weather = all
+        .find(
+          ({ event, data }) =>
+            event.startsWith("lifecycle|") &&
+            data.tool_call_id === "call_weather"
+        )!
+        .data.namespace.join("|");
+
+      const [root, subagent] = await Promise.all([
+        joinStream(path, [""]).then(eventsOf),
+        joinStream(path, [weather]).then(eventsOf),
+      ]);
+
+      expect(root).toEqual(
+        all.filter(
+          ({ event }) => !event.includes("|") || event.startsWith("lifecycle|")
+        )
+      );
+      expect(subagent).toEqual(
+        all.filter(({ event }) =>
+          [
+            "metadata",
+            `checkpoints|${weather}`,
+            `values|${weather}`,
+            "end",
+          ].includes(event)
+        )
+      );
+      expect(subagent.some(({ event }) => event === `values|${weather}`)).toBe(
+        true
+      );
+    }
+  );
+
+  it.concurrent.for([
+    { name: "a||b", namespaces: ["a||b"] },
+    { name: "tools:a|", namespaces: ["tools:a|"] },
+    { name: "|a", namespaces: ["|a"] },
+    {
+      name: "33 distinct values",
+      namespaces: Array.from({ length: 33 }, (_, i) => `tools:${i}`),
+    },
+  ])(
+    "refuses namespace $name with a 400 on every run stream route, before a run is created",
+    async ({ namespaces }) => {
+      const thread = await client.threads.create();
+      const marker = randomUUID();
+      const body = {
+        ...SUBAGENTS_RUN,
+        metadata: { marker },
+        on_completion: "keep",
+      };
+
+      const statuses = await Promise.all(
+        [
+          postStream(
+            `/threads/${thread.thread_id}/runs/stream`,
+            namespaces,
+            body
+          ),
+          postStream("/runs/stream", namespaces, body),
+          joinStream(
+            `/threads/${thread.thread_id}/runs/${randomUUID()}/stream`,
+            namespaces
+          ),
+          joinStream(`/runs/${randomUUID()}/stream`, namespaces),
+        ].map(async (request) => {
+          const response = await request;
+          await response.body?.cancel();
+          return response.status;
+        })
+      );
+
+      expect(statuses).toEqual([400, 400, 400, 400]);
+      expect(await client.runs.list(thread.thread_id)).toEqual([]);
+      expect(await client.threads.search({ metadata: { marker } })).toEqual([]);
+    }
+  );
+
+  it.concurrent("accepts 32 distinct namespaces however often each repeats", async () => {
+    const namespaces = Array.from({ length: 32 }, (_, i) => `tools:${i}`);
+    const response = await joinStream(`/runs/${randomUUID()}/stream`, [
+      ...namespaces,
+      ...namespaces,
+    ]);
+    await response.body?.cancel();
+    expect(response.status).toBe(200);
+  });
+});

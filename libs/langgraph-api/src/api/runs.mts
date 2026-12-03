@@ -7,6 +7,7 @@ import { z } from "zod/v3";
 import type { AuthContext } from "../auth/index.mjs";
 import { getAssistantId } from "../graph/load.mjs";
 import { logError, logger } from "../logging.mjs";
+import { inNamespaces } from "../namespaces.mjs";
 import * as schemas from "../schemas.mjs";
 import { runs, threads } from "../storage/context.mjs";
 import type { Run, RunKwargs, RunsStreamRepo } from "../storage/types.mjs";
@@ -202,41 +203,48 @@ api.post(
   }
 );
 
-api.post("/runs/stream", zValidator("json", schemas.RunCreate), async (c) => {
-  // Stream Stateless Run
-  const payload = c.req.valid("json");
+api.post(
+  "/runs/stream",
+  zValidator("query", schemas.RunStreamQuery),
+  zValidator("json", schemas.RunCreate),
+  async (c) => {
+    // Stream Stateless Run
+    const payload = c.req.valid("json");
+    const keep = inNamespaces(c.req.valid("query").namespace);
 
-  const run = await createValidRun(undefined, payload, {
-    auth: c.var.auth,
-    headers: c.req.raw.headers,
-  });
+    const run = await createValidRun(undefined, payload, {
+      auth: c.var.auth,
+      headers: c.req.raw.headers,
+    });
 
-  c.header("Content-Location", `/runs/${run.run_id}`);
-  return streamSSE(c, async (stream) => {
-    const cancelOnDisconnect =
-      payload.on_disconnect === "cancel"
-        ? getDisconnectAbortSignal(c, stream)
-        : undefined;
+    c.header("Content-Location", `/runs/${run.run_id}`);
+    return streamSSE(c, async (stream) => {
+      const cancelOnDisconnect =
+        payload.on_disconnect === "cancel"
+          ? getDisconnectAbortSignal(c, stream)
+          : undefined;
 
-    try {
-      for await (const { event, data } of joinWithEnd(
-        run.run_id,
-        undefined,
-        {
-          signal: cancelOnDisconnect,
-          cancelOnDisconnect: cancelOnDisconnect != null,
-          lastEventId: "-1",
-          ignore404: true,
-        },
-        c.var.auth
-      )) {
-        await stream.writeSSE({ data: serialiseAsDict(data), event });
+      try {
+        for await (const { event, data } of joinWithEnd(
+          run.run_id,
+          undefined,
+          {
+            signal: cancelOnDisconnect,
+            cancelOnDisconnect: cancelOnDisconnect != null,
+            lastEventId: "-1",
+            ignore404: true,
+          },
+          c.var.auth
+        )) {
+          if (keep && !keep({ event, data })) continue;
+          await stream.writeSSE({ data: serialiseAsDict(data), event });
+        }
+      } catch (error) {
+        logError(error, { prefix: "Error streaming run" });
       }
-    } catch (error) {
-      logError(error, { prefix: "Error streaming run" });
-    }
-  });
-});
+    });
+  }
+);
 
 // TODO: port to Python API
 api.get(
@@ -246,6 +254,7 @@ api.get(
   async (c) => {
     const { run_id } = c.req.valid("param");
     const query = c.req.valid("query");
+    const keep = inNamespaces(query.namespace);
 
     const lastEventId = c.req.header("Last-Event-ID") || undefined;
     c.header("Content-Location", `/runs/${run_id}`);
@@ -269,6 +278,7 @@ api.get(
           c.var.auth
         )) {
           if (!matchesStreamMode(event, query.stream_mode)) continue;
+          if (keep && !keep({ event, data })) continue;
           await stream.writeSSE({ id, data: serialiseAsDict(data), event });
         }
       } catch (error) {
@@ -365,11 +375,13 @@ api.post(
 api.post(
   "/threads/:thread_id/runs/stream",
   zValidator("param", z.object({ thread_id: z.string().uuid() })),
+  zValidator("query", schemas.RunStreamQuery),
   zValidator("json", schemas.RunCreate),
   async (c) => {
     // Stream Run
     const { thread_id } = c.req.valid("param");
     const payload = c.req.valid("json");
+    const keep = inNamespaces(c.req.valid("query").namespace);
 
     const run = await createValidRun(thread_id, payload, {
       auth: c.var.auth,
@@ -394,6 +406,7 @@ api.post(
           },
           c.var.auth
         )) {
+          if (keep && !keep({ event, data })) continue;
           await stream.writeSSE({ id, data: serialiseAsDict(data), event });
         }
       } catch (error) {
@@ -477,8 +490,9 @@ api.get(
   async (c) => {
     // Stream Run Http
     const { thread_id, run_id } = c.req.valid("param");
-    const { cancel_on_disconnect, checkpoint_id, stream_mode } =
+    const { cancel_on_disconnect, checkpoint_id, stream_mode, namespace } =
       c.req.valid("query");
+    const keep = inNamespaces(namespace);
     const lastEventId = c.req.header("Last-Event-ID") || undefined;
 
     const run = await runs().get(run_id, thread_id, c.var.auth);
@@ -501,6 +515,7 @@ api.get(
         c.var.auth
       )) {
         if (!matchesStreamMode(event, stream_mode)) continue;
+        if (keep && !keep({ event, data })) continue;
         await stream.writeSSE({ id, data: serialiseAsDict(data), event });
       }
     });
