@@ -62,6 +62,7 @@ const worker = async (
   let status: RunStatus | "rollback" | undefined = undefined;
 
   const temporary = run.kwargs.temporary;
+  const threadId = temporary ? undefined : run.thread_id;
   const resumable = run.kwargs?.resumable ?? false;
   const webhook = run.kwargs.webhook as string | undefined;
   const strict = run.kwargs.strict_resume === true && attempt === 1;
@@ -95,6 +96,10 @@ const worker = async (
       ...checkpoint.tasks[index],
       ...result,
     };
+  };
+
+  const onRootCheckpoint = async (checkpointId: string) => {
+    await ops.runs.stream.mark?.({ runId: run.run_id, checkpointId, attempt });
   };
 
   const isCancelled = () =>
@@ -136,12 +141,15 @@ const worker = async (
         getGraph,
         attempt,
         signal,
-        ...(!temporary ? { onCheckpoint, onTaskResult } : undefined),
+        ...(!temporary
+          ? { onCheckpoint, onRootCheckpoint, onTaskResult }
+          : undefined),
       });
 
       for await (const { event, data, normalized } of stream) {
         await ops.runs.stream.publish({
           runId,
+          threadId,
           resumable,
           event,
           data,
@@ -152,6 +160,7 @@ const worker = async (
       if (!isCancelled()) {
         await ops.runs.stream.publish({
           runId,
+          threadId,
           resumable,
           event: "error",
           data: serializeError(error),
@@ -207,38 +216,51 @@ const worker = async (
       await unlessGone(ops.runs.setStatus(run.run_id, status), runGone);
     }
   } finally {
-    if (temporary) {
-      if (status != null && status !== "rollback") await publishEnd(status);
-      await unlessGone(
-        ops.threads.delete(run.thread_id, undefined),
-        threadGone
-      );
-    } else if (strict && isUnknownInterruptError(exception)) {
-      // A refused resume ran nothing, so the thread is set from the state it
-      // already had. A task that failed in an earlier run leaves the thread
-      // `error`, as that run did.
-      await unlessGone(
-        ops.threads.state
-          .get(
-            { configurable: { thread_id: run.thread_id } },
-            { subgraphs: false },
-            undefined
-          )
-          .then((state) =>
-            ops.threads.setStatus(run.thread_id, {
-              checkpoint: state as unknown as CheckpointPayload,
-              exception: state.tasks.some((task) => task.error != null)
-                ? exception
-                : undefined,
-            })
-          ),
-        threadGone
-      );
-    } else {
-      await unlessGone(
-        ops.threads.setStatus(run.thread_id, { checkpoint, exception }),
-        threadGone
-      );
+    try {
+      if (temporary) {
+        if (status != null && status !== "rollback") await publishEnd(status);
+        await unlessGone(
+          ops.threads.delete(run.thread_id, undefined),
+          threadGone
+        );
+      } else if (strict && isUnknownInterruptError(exception)) {
+        // A refused resume ran nothing, so the thread is set from the state it
+        // already had. A task that failed in an earlier run leaves the thread
+        // `error`, as that run did.
+        await unlessGone(
+          ops.threads.state
+            .get(
+              { configurable: { thread_id: run.thread_id } },
+              { subgraphs: false },
+              undefined
+            )
+            .then((state) =>
+              ops.threads.setStatus(run.thread_id, {
+                checkpoint: state as unknown as CheckpointPayload,
+                exception: state.tasks.some((task) => task.error != null)
+                  ? exception
+                  : undefined,
+              })
+            ),
+          threadGone
+        );
+      } else {
+        await unlessGone(
+          ops.threads.setStatus(run.thread_id, { checkpoint, exception }),
+          threadGone
+        );
+      }
+    } finally {
+      // After both status writes, so a client that reads the run or the thread
+      // on `run_done` sees the run ended. Sent when a write fails too, or the
+      // thread's readers would wait for this run forever.
+      if (threadId != null) {
+        await ops.threads.stream?.publish({
+          threadId,
+          event: "metadata",
+          data: { run_id: run.run_id, status: "run_done" },
+        });
+      }
     }
 
     if (webhook) {

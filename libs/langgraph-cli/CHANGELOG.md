@@ -1,5 +1,32 @@
 # @langchain/langgraph-cli
 
+## 1.9.0
+
+### Patch Changes
+
+- Updated dependencies [[`4c130eb`](https://github.com/langchain-ai/langgraphjs/commit/4c130eb7dccc8b2e7674a0bdbadd063f580011e4)]:
+  - @langchain/langgraph-api@1.9.0
+
+## 1.8.2
+
+### Patch Changes
+
+- [#3414](https://github.com/langchain-ai/langgraphjs/pull/3414) [`62a57df`](https://github.com/langchain-ai/langgraphjs/commit/62a57df594f11865babe151f686205eddc1cffcb) Thanks [@raghavverma-langchain](https://github.com/raghavverma-langchain)! - `langgraphjs deploy` no longer sends an empty `secrets` list when it updates a deployment and finds no variables to send. The control plane already kept the existing variables in that case; the request now says so explicitly. Creating a deployment still sends `secrets`.
+- Updated dependencies []:
+  - @langchain/langgraph-api@1.8.2
+
+## 1.8.1
+
+### Patch Changes
+
+- [#2744](https://github.com/langchain-ai/langgraphjs/pull/2744) [`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7) Thanks [@wario2k](https://github.com/wario2k)! - fix(langgraph-api): preserve additional_kwargs in protocol state normalizer
+  
+  Forward non-empty `additional_kwargs` on values snapshot messages so
+  server-authored message metadata (e.g. committed attachment paths) reaches
+  live subscribers.
+- Updated dependencies [[`63ad546`](https://github.com/langchain-ai/langgraphjs/commit/63ad546c18de8a26037c2170374cdab91e845347), [`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7)]:
+  - @langchain/langgraph-api@1.8.1
+
 ## 1.8.0
 
 ### Minor Changes
