@@ -690,6 +690,7 @@ export class CustomStreamOrchestrator<
             callSafely(() => this.#options.onRunEnd?.({ runId, reason }));
           }
         },
+        isReplaying: true,
         onEvent: (event, data) => {
           watchRunEvent(watch, event, data);
           if (event === "values") sentValues = true;
