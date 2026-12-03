@@ -7,9 +7,7 @@ import {
   client,
   expectSameSummary,
   hydrateOn,
-  itOnAgentServer,
   onBothSides,
-  onJsServer,
   onSide,
   resumeTtl,
   runsOf,
@@ -250,24 +248,24 @@ it("hydrate() shows another client's run, and joins a run it finds running", asy
   });
 
   expectSameSummary(v1.afterOtherRun, v2.afterOtherRun, {
-    fields: ["threadLoading", ...(onJsServer ? [] : ["loading", "callbacks"])],
+    fields: ["threadLoading", "loading", "callbacks"],
     because: ["quietSameThreadHydrate", "runsStartedElsewhere"],
   });
   expect(v1.afterOtherRun.loading).toEqual([false]);
-  expect(v2.afterOtherRun.loading, is("runsStartedElsewhere")).toEqual(onJsServer ? [false] : [false, true, false]);
+  expect(v2.afterOtherRun.loading, is("runsStartedElsewhere")).toEqual([false, true, false]);
   expect(v1.afterOtherRun.threadLoading, is("quietSameThreadHydrate")).toEqual([true, false, true, false]);
   expect(v2.afterOtherRun.threadLoading, is("quietSameThreadHydrate")).toEqual([true, false]);
   expect(v2.wasLoading).toBe(true);
   expect(texts(v2.joined)).toEqual(["Hello", "Plan accepted.", "From elsewhere", "Done.", "wait 1500", "Done."]);
   if (texts(v1.joined).length === 6) {
     expectSameSummary(v1.joined, v2.joined, {
-      fields: ["callbacks", "threadLoading", ...(onJsServer ? [] : ["loading"])],
+      fields: ["callbacks", "threadLoading", "loading"],
       because: ["joinedRunCompletedWithId", "quietSameThreadHydrate", "runsStartedElsewhere"],
     });
   }
 });
 
-itOnAgentServer("a run another hook on the thread starts shows live and final on 2.0", async () => {
+it("a run another hook on the thread starts shows live and final on 2.0", async () => {
   const { v1, v2 } = await onBothSides(async (side) => {
     const threadId = await threadWith("Hello");
     const watching = await side.mount({ assistantId: "stategraph_text", threadId });
@@ -308,7 +306,7 @@ const HIDDEN_PAGE_ROWS = [
 ];
 
 for (const { seenLive, name } of HIDDEN_PAGE_ROWS) {
-  itOnAgentServer(name, async () => {
+  it(name, async () => {
     const shown = await onSide("2.0", async (side) => {
       const watching = () => [...side.open].some((key) => /^GET \/threads\/[^/]+\/stream#/.test(key));
       const reads = () => side.requests.filter((r) => r.method === "GET" && /\/(state|history)/.test(r.path)).length;

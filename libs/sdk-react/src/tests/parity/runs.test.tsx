@@ -82,7 +82,7 @@ it("a message the graph removes disappears on both sides", async () => {
   ]);
 });
 
-itOnAgentServer("with stateKeys: [], 2.0's runs, answers and queued runs ask for no values and end on the server's messages, and a values-only run another client starts shows live and final", async () => {
+it("with stateKeys: [], 2.0's runs, answers and queued runs ask for no values and end on the server's messages, and a values-only run another client starts shows live and final", async () => {
   const serverTexts = async (threadId: string) =>
     ((await client.threads.getState(threadId)).values as { messages: { content: unknown }[] }).messages.map((m) => m.content);
 
