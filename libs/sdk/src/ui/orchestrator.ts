@@ -941,10 +941,10 @@ export class StreamOrchestrator<
     return this.#history;
   }
 
-  async #mutate(
+  #mutate = async (
     mutateId?: string,
     readOptions: HistoryReadOptions<StateType> = {}
-  ): Promise<ThreadState<StateType>[] | undefined> {
+  ): Promise<ThreadState<StateType>[] | undefined> => {
     const tid = mutateId ?? this.#threadId;
     if (!tid) return undefined;
     const idle = !this.stream.isLoading;
@@ -997,7 +997,7 @@ export class StreamOrchestrator<
       this.#options.onError?.(err, undefined);
       return undefined;
     }
-  }
+  };
 
   /**
    * Called when a run succeeds. Returns null when the head was read, which
