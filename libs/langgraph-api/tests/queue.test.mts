@@ -8,6 +8,7 @@ import { type AuthContext, registerAuth } from "../src/auth/index.mjs";
 import meta from "../src/api/meta.mjs";
 import { getAssistantId, registerFromEnv } from "../src/graph/load.mjs";
 import { logger } from "../src/logging.mjs";
+import { PROTOCOL_STREAM_RUN_KEY } from "../src/protocol/constants.mjs";
 import { queue } from "../src/queue.mjs";
 import { checkpointer } from "../src/storage/checkpoint.mjs";
 import {
@@ -354,6 +355,87 @@ it("keeps a re-queued run's log until a grace period after its last attempt", as
     StreamManager.readers.get(run.run_id),
     "the log after the grace period"
   ).toBeUndefined();
+});
+
+it("a checkpoint join of a retried run starts after its last attempt's mark of that checkpoint", async () => {
+  vi.useFakeTimers();
+  const { ops, createRun } = await openOps();
+  const run = await createRun({ input: { delay: 0 } });
+  const checkpointId = uuid7();
+  const runAttempt = async (attempt: number) => {
+    vi.advanceTimersByTime(1);
+    const worker = ops.runs.next();
+    expect((await worker.next()).value?.attempt, "the claimed attempt").toBe(
+      attempt
+    );
+    const publish = (event: string, data: unknown) =>
+      ops.runs.stream.publish({
+        runId: run.run_id,
+        resumable: false,
+        event,
+        data,
+      });
+    await publish("metadata", { run_id: run.run_id, attempt });
+    await ops.runs.stream.mark?.({ runId: run.run_id, checkpointId, attempt });
+    await publish("values", { attempt });
+    await ops.runs.setStatus(run.run_id, "success");
+    await worker.next();
+  };
+  await runAttempt(1);
+  await ops.runs.setStatus(run.run_id, "pending");
+  await runAttempt(2);
+
+  const join = async (lastEventId: string | undefined, checkpoint?: string) => {
+    const events = gatherIterator(
+      ops.runs.stream.join(
+        run.run_id,
+        run.thread_id,
+        { lastEventId, checkpointId: checkpoint },
+        undefined
+      )
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    return await events;
+  };
+  const afterLastMark = [
+    { id: "4", event: "metadata", data: { run_id: run.run_id, attempt: 2 } },
+    { id: "5", event: "values", data: { attempt: 2 } },
+  ];
+
+  expect(await join("-1", checkpointId)).toEqual(afterLastMark);
+  expect(
+    await join(undefined, checkpointId),
+    "without a Last-Event-ID"
+  ).toEqual(afterLastMark);
+  expect(
+    (await join("-1")).map(({ id }) => id),
+    "a replay without a checkpoint"
+  ).toEqual(["0", "2", "3", "5"]);
+});
+
+it.each<[string, number, RunKwargs]>([
+  ["a run", 3, {}],
+  ["a stateless run", 0, { temporary: true }],
+  ["a protocol run", 0, { [PROTOCOL_STREAM_RUN_KEY]: true }],
+  ["a run streaming events", 0, { stream_mode: ["events"] }],
+  ["a run streaming messages", 0, { stream_mode: ["messages"] }],
+  ["a run streaming lifecycle", 0, { stream_mode: ["lifecycle"] }],
+  [
+    "a run streaming lifecycle with subgraphs",
+    3,
+    { stream_mode: ["lifecycle"], subgraphs: true },
+  ],
+])("%s marks %i root checkpoints in its log", async (_, marks, kwargs) => {
+  const { ops, createRun } = await startQueue();
+  const mark = vi.spyOn(ops.runs.stream, "mark");
+  const run = await createRun({ input: { delay: 0 }, ...kwargs });
+
+  await ops.runs.wait(
+    run.run_id,
+    kwargs.temporary ? undefined : run.thread_id,
+    undefined
+  );
+  expect(mark).toHaveBeenCalledTimes(marks);
 });
 
 const alice: AuthContext = {

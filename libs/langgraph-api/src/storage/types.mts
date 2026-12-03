@@ -157,7 +157,10 @@ export interface Store {
 }
 
 export interface Message {
-  topic: `run:${string}:stream:${string}` | `run:${string}:control`;
+  topic:
+    | `run:${string}:stream:${string}`
+    | `run:${string}:control`
+    | `run:${string}:checkpoint`;
   data: unknown;
   /**
    * Marks payloads that have already been converted to their protocol
@@ -305,6 +308,12 @@ export interface RunsStreamRepo {
       signal?: AbortSignal;
       cancelOnDisconnect?: boolean;
       lastEventId: string | undefined;
+      /**
+       * Without a Last-Event-ID, or with `-1`, the join starts right after the
+       * run's last mark of this checkpoint, behind a `metadata` event for the
+       * mark's attempt. A checkpoint the run never marked changes nothing.
+       */
+      checkpointId?: string;
       checkRunAccess?: boolean;
     },
     auth: AuthContext | undefined
@@ -317,6 +326,17 @@ export interface RunsStreamRepo {
     resumable: boolean;
     event: string;
     data: unknown | Error;
+  }): Promise<void>;
+
+  /**
+   * Marks the point of the run's log where it reached a root checkpoint, for
+   * joins from that checkpoint. Joins never send a mark. A store without it
+   * ignores the checkpoint a join names.
+   */
+  mark?(payload: {
+    runId: string;
+    checkpointId: string;
+    attempt: number;
   }): Promise<void>;
 }
 

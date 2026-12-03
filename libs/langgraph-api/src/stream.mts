@@ -173,6 +173,7 @@ export async function* streamState(
       }
     ) => Promise<Pregel<any, any, any, any, any>>;
     onCheckpoint?: (checkpoint: StreamCheckpoint) => void;
+    onRootCheckpoint?: (checkpointId: string) => Promise<void>;
     onTaskResult?: (taskResult: StreamTaskResult) => void;
     signal?: AbortSignal;
   }
@@ -272,6 +273,25 @@ export async function* streamState(
     ...(lifecycleListener ? [lifecycleListener] : []),
   ];
 
+  // Events from callbacks can come out ahead of the checkpoint before them,
+  // which a join from that checkpoint would then skip.
+  const marksCheckpoints =
+    options.onRootCheckpoint != null &&
+    lifecycleListener == null &&
+    !userStreamMode.includes("events") &&
+    !userStreamMode.includes("messages");
+  // A run that hasn't saved a checkpoint of its own, as a resume or a run with
+  // `durability: "exit"`, reports the one it started from after events of its
+  // own, so that one is never marked.
+  const startedFrom =
+    marksCheckpoints && typeof graph.checkpointer === "object"
+      ? (
+          await graph.checkpointer.getTuple({
+            configurable: kwargs.config?.configurable,
+          })
+        )?.config.configurable?.checkpoint_id
+      : undefined;
+
   const events = graph.streamEvents(
     kwargs.command != null
       ? getLangGraphCommand(kwargs.command)
@@ -322,6 +342,7 @@ export async function* streamState(
       const [ns, mode, chunk] = rawTuple;
 
       let data: unknown = chunk;
+      let rootCheckpointId: string | undefined;
       if (mode === "debug") {
         const debugChunk = chunk as LangGraphDebugChunk;
         if (lifecycleTasks && debugChunk.type === "task") {
@@ -334,6 +355,16 @@ export async function* streamState(
           const debugCheckpoint = preprocessDebugCheckpoint(debugChunk.payload);
           options?.onCheckpoint?.(debugCheckpoint);
           data = { ...debugChunk, payload: debugCheckpoint };
+          const checkpointId =
+            debugChunk.payload.config.configurable?.checkpoint_id;
+          if (
+            marksCheckpoints &&
+            !ns?.length &&
+            typeof checkpointId === "string" &&
+            checkpointId !== startedFrom
+          ) {
+            rootCheckpointId = checkpointId;
+          }
         } else if (debugChunk.type === "task_result") {
           const debugResult = preprocessDebugCheckpointTask(debugChunk.payload);
           options?.onTaskResult?.(debugResult);
@@ -381,6 +412,11 @@ export async function* streamState(
         const sseEvent =
           kwargs.subgraphs && ns?.length ? `${mode}|${ns.join("|")}` : mode;
         yield { event: sseEvent, data };
+      }
+
+      // After the checkpoint's own events, so a join from it skips them too.
+      if (rootCheckpointId != null) {
+        await options.onRootCheckpoint?.(rootCheckpointId);
       }
     } else if (
       userStreamMode.includes("events") &&

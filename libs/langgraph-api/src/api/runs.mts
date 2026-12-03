@@ -262,6 +262,7 @@ api.get(
             signal: cancelOnDisconnect,
             cancelOnDisconnect: cancelOnDisconnect != null,
             lastEventId,
+            checkpointId: query.checkpoint_id,
             ignore404: true,
             checkRunAccess: true,
           },
@@ -476,7 +477,8 @@ api.get(
   async (c) => {
     // Stream Run Http
     const { thread_id, run_id } = c.req.valid("param");
-    const { cancel_on_disconnect, stream_mode } = c.req.valid("query");
+    const { cancel_on_disconnect, checkpoint_id, stream_mode } =
+      c.req.valid("query");
     const lastEventId = c.req.header("Last-Event-ID") || undefined;
 
     const run = await runs().get(run_id, thread_id, c.var.auth);
@@ -494,6 +496,7 @@ api.get(
           signal,
           cancelOnDisconnect: signal != null,
           lastEventId,
+          checkpointId: checkpoint_id,
         },
         c.var.auth
       )) {

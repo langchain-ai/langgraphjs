@@ -577,6 +577,7 @@ export const parseStreamMode = (value: string): string[] => {
 
 export const JoinStreamQuery = z.object({
   cancel_on_disconnect: coercedBoolean.optional(),
+  checkpoint_id: z.string().uuid().optional(),
   stream_mode: z
     .union([z.string(), z.array(z.string())])
     .optional()

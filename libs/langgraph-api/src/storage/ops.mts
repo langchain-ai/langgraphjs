@@ -79,6 +79,8 @@ export class FileSystemOps implements Ops {
   }
 }
 
+type CheckpointMark = { checkpoint_id: string; attempt: number };
+
 class TimeoutError extends Error {}
 class AbortError extends Error {}
 
@@ -90,6 +92,15 @@ class Queue {
   push(item: Message) {
     this.log.push(item);
     for (const listener of this.listeners) listener(this.log.length - 1);
+  }
+
+  findLast(
+    predicate: (message: Message) => boolean
+  ): [id: string, message: Message] | undefined {
+    for (let idx = this.log.length - 1; idx >= 0; idx -= 1) {
+      if (predicate(this.log[idx])) return [String(idx), this.log[idx]];
+    }
+    return undefined;
   }
 
   async get(options: {
@@ -2055,6 +2066,7 @@ export class FileSystemRuns implements RunsRepo {
         signal?: AbortSignal;
         cancelOnDisconnect?: boolean;
         lastEventId: string | undefined;
+        checkpointId?: string;
         checkRunAccess?: boolean;
       },
       auth: AuthContext | undefined
@@ -2118,6 +2130,23 @@ export class FileSystemRuns implements RunsRepo {
         const queue = StreamManager.getQueue(runId);
 
         let lastEventId = options?.lastEventId;
+        if (
+          options.checkpointId != null &&
+          (lastEventId == null || lastEventId === "-1")
+        ) {
+          const found = queue.findLast(
+            ({ topic, data }) =>
+              topic === `run:${runId}:checkpoint` &&
+              (data as CheckpointMark).checkpoint_id === options.checkpointId
+          );
+          if (found != null) {
+            const [id, { data }] = found;
+            const { attempt } = data as CheckpointMark;
+            yield { id, event: "metadata", data: { run_id: runId, attempt } };
+            lastEventId = id;
+          }
+        }
+
         while (!signal?.aborted) {
           try {
             const [id, message] = await queue.get({
@@ -2130,7 +2159,7 @@ export class FileSystemRuns implements RunsRepo {
 
             if (message.topic === `run:${runId}:control`) {
               if (message.data === "done") break;
-            } else {
+            } else if (message.topic.startsWith(`run:${runId}:stream:`)) {
               const streamTopic = message.topic.substring(
                 `run:${runId}:stream:`.length
               );
@@ -2192,6 +2221,20 @@ export class FileSystemRuns implements RunsRepo {
           payload.data
         );
       }
+    }
+
+    async mark(payload: {
+      runId: string;
+      checkpointId: string;
+      attempt: number;
+    }) {
+      StreamManager.getQueue(payload.runId).push({
+        topic: `run:${payload.runId}:checkpoint`,
+        data: {
+          checkpoint_id: payload.checkpointId,
+          attempt: payload.attempt,
+        } satisfies CheckpointMark,
+      });
     }
   };
 }

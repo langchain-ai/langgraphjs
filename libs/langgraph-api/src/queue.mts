@@ -98,6 +98,10 @@ const worker = async (
     };
   };
 
+  const onRootCheckpoint = async (checkpointId: string) => {
+    await ops.runs.stream.mark?.({ runId: run.run_id, checkpointId, attempt });
+  };
+
   const isCancelled = () =>
     signal.aborted &&
     (signal.reason === "interrupt" || signal.reason === "rollback");
@@ -137,7 +141,9 @@ const worker = async (
         getGraph,
         attempt,
         signal,
-        ...(!temporary ? { onCheckpoint, onTaskResult } : undefined),
+        ...(!temporary
+          ? { onCheckpoint, onRootCheckpoint, onTaskResult }
+          : undefined),
       });
 
       for await (const { event, data, normalized } of stream) {

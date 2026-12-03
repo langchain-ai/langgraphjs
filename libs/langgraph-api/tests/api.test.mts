@@ -2103,6 +2103,272 @@ describe("runs", () => {
   });
 });
 
+describe("checkpoint joins", () => {
+  type StreamPart = { id?: string; event: string; data: any };
+  type RunRef = { thread_id: string; run_id: string };
+
+  const STEP_MODES: StreamMode[] = [
+    "values",
+    "updates",
+    "custom",
+    "messages-tuple",
+  ];
+  const STEPS_RUN = [
+    "metadata",
+    "values 0",
+    "custom 1",
+    "messages 1",
+    "updates 1",
+    "values 1",
+    "custom 2",
+    "messages 2",
+    "updates 2",
+    "values 2",
+    "custom 3",
+    "messages 3",
+    "updates 3",
+    "values 3",
+    "end",
+  ];
+
+  const stepOf = ({ event, data }: StreamPart): number => {
+    if (event === "messages") return data[1].langgraph_step;
+    if (event === "custom") return data.step;
+    const { messages } =
+      event === "updates" ? Object.values<any>(data)[0] : data;
+    return Number(messages?.at(-1)?.content ?? 0);
+  };
+  const summarize = (parts: StreamPart[]) =>
+    parts.map((part) =>
+      part.event === "metadata" || part.event === "end"
+        ? part.event
+        : `${part.event} ${stepOf(part)}`
+    );
+
+  const startSteps = (threadId: string, delay?: number) =>
+    client.runs.create(threadId, "steps", {
+      input: { messages: [], delay },
+      streamMode: STEP_MODES,
+    });
+  const runSteps = async (threadId: string) => {
+    const run = await startSteps(threadId);
+    await client.runs.join(threadId, run.run_id);
+    return run;
+  };
+  const checkpointOfStep = async (threadId: string, step: number) =>
+    (await client.threads.getHistory(threadId)).find(
+      (state) => state.metadata?.step === step
+    )?.checkpoint.checkpoint_id ?? undefined;
+  const joinRun = (
+    run: RunRef,
+    options: {
+      lastEventId?: string;
+      checkpointId?: string;
+      streamMode?: StreamMode;
+    }
+  ) =>
+    gatherIterator(client.runs.joinStream(run.thread_id, run.run_id, options));
+
+  it.concurrent("a run's stream and its joins carry none of its checkpoint marks", async () => {
+    const thread = await client.threads.create();
+    const streamed = await gatherIterator(
+      client.runs.stream(thread.thread_id, "steps", {
+        input: { messages: [] },
+        streamMode: STEP_MODES,
+      })
+    );
+    const run = {
+      thread_id: thread.thread_id,
+      run_id: streamed[0].data.run_id,
+    };
+
+    expect(summarize(streamed)).toEqual(STEPS_RUN);
+    expect(await joinRun(run, { lastEventId: "-1" })).toEqual(streamed);
+  });
+
+  it.concurrent("the thread's stream carries none of its runs' checkpoint marks", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+
+    const fromThread: StreamPart[] = [];
+    for await (const part of client.threads.joinStream(thread.thread_id, {
+      lastEventId: "-",
+    })) {
+      if (part.data.status === "run_done") break;
+      fromThread.push(part);
+    }
+    const fromRun = await joinRun(run, { lastEventId: "-1" });
+
+    const withoutIds = (parts: StreamPart[]) =>
+      parts.map(({ event, data }) => ({ event, data }));
+    expect(summarize(fromThread)).toEqual(STEPS_RUN.slice(0, -1));
+    expect(withoutIds(fromThread)).toEqual(withoutIds(fromRun.slice(0, -1)));
+  });
+
+  it.concurrent("a join from a checkpoint mid-run gets metadata, then only the events after that checkpoint", async () => {
+    const thread = await client.threads.create();
+    const run = await startSteps(thread.thread_id, 300);
+    for await (const part of client.runs.joinStream(
+      thread.thread_id,
+      run.run_id,
+      { lastEventId: "-1" }
+    )) {
+      if (part.event === "values" && stepOf(part) === 1) break;
+    }
+
+    const fromStepOne = await joinRun(run, {
+      lastEventId: "-1",
+      checkpointId: await checkpointOfStep(thread.thread_id, 1),
+    });
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(summarize(whole)).toEqual(STEPS_RUN);
+    expect(fromStepOne).toEqual([
+      {
+        id: expect.any(String),
+        event: "metadata",
+        data: { run_id: run.run_id, attempt: 1 },
+      },
+      ...whole.slice(summarize(whole).indexOf("values 1") + 1),
+    ]);
+  });
+
+  it.concurrent("a join from another run's checkpoint or an unknown one gets the whole run", async () => {
+    const thread = await client.threads.create();
+    await runSteps(thread.thread_id);
+    const previousHead = await checkpointOfStep(thread.thread_id, 3);
+    const run = await runSteps(thread.thread_id);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: previousHead }),
+      "from the head before the run"
+    ).toEqual(whole);
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: randomUUID() }),
+      "from an unknown checkpoint"
+    ).toEqual(whole);
+  });
+
+  it.concurrent("a join of a run that saves no checkpoint until it ends, from the head it started from, gets the whole run", async () => {
+    const thread = await client.threads.create();
+    await runSteps(thread.thread_id);
+    const head = await checkpointOfStep(thread.thread_id, 3);
+    const run = await client.runs.create(thread.thread_id, "steps", {
+      input: { messages: [] },
+      streamMode: STEP_MODES,
+      config: { configurable: { __pregel_durability: "exit" } },
+    });
+    await client.runs.join(thread.thread_id, run.run_id);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: head })
+    ).toEqual(whole);
+  });
+
+  it.concurrent("a Last-Event-ID other than -1 wins over checkpoint_id", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      summarize(await joinRun(run, { lastEventId: whole[1].id, checkpointId }))
+    ).toEqual(STEPS_RUN.slice(2));
+  });
+
+  it.concurrent("a rejoin after a checkpoint join continues with the event after the last one it saw", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+    const fromStepOne = await joinRun(run, { lastEventId: "-1", checkpointId });
+
+    expect(summarize(fromStepOne)).toEqual(["metadata", ...STEPS_RUN.slice(6)]);
+    expect(
+      await joinRun(run, { lastEventId: fromStepOne[0].id, checkpointId }),
+      "after the metadata"
+    ).toEqual(fromStepOne.slice(1));
+    expect(
+      await joinRun(run, { lastEventId: fromStepOne[1].id, checkpointId }),
+      "after the first event"
+    ).toEqual(fromStepOne.slice(2));
+  });
+
+  it.concurrent("a checkpoint join's metadata goes through stream_mode like any other event", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+
+    expect(
+      summarize(
+        await joinRun(run, {
+          lastEventId: "-1",
+          checkpointId,
+          streamMode: "values",
+        })
+      )
+    ).toEqual(["values 2", "values 3", "end"]);
+  });
+
+  it.concurrent("a join of a run by its id alone starts from a checkpoint like a join by its thread", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+
+    expect(
+      await gatherIterator(
+        client.runs.joinStream(null, run.run_id, {
+          lastEventId: "-1",
+          checkpointId,
+        })
+      )
+    ).toEqual(await joinRun(run, { lastEventId: "-1", checkpointId }));
+  });
+
+  it.concurrent("a join of a Command resume from the checkpoint it resumed gets the whole run", async () => {
+    const thread = await client.threads.create();
+    const asked = await client.runs.create(thread.thread_id, "agent", {
+      input: { messages: [{ type: "human", content: "foo" }], interrupt: true },
+      config: globalConfig,
+    });
+    await client.runs.join(thread.thread_id, asked.run_id);
+    const [resumed] = await client.threads.getHistory(thread.thread_id, {
+      limit: 1,
+    });
+    const resume = await client.runs.create(thread.thread_id, "agent", {
+      command: { resume: "yes", update: { keyOne: "from the resume" } },
+      config: globalConfig,
+    });
+    await client.runs.join(thread.thread_id, resume.run_id);
+    const whole = await joinRun(resume, { lastEventId: "-1" });
+
+    expect(
+      whole[1],
+      "the update the resume streams before its first checkpoint"
+    ).toMatchObject({ event: "values", data: { keyOne: "from the resume" } });
+    expect(
+      await joinRun(resume, {
+        lastEventId: "-1",
+        checkpointId: resumed.checkpoint.checkpoint_id ?? undefined,
+      })
+    ).toEqual(whole);
+  });
+
+  it.concurrent("rejects a checkpoint_id that isn't a UUID on both join routes", async () => {
+    for (const threadId of [randomUUID(), null]) {
+      await expect(
+        gatherIterator(
+          client.runs.joinStream(threadId, randomUUID(), {
+            checkpointId: "not-a-uuid",
+          })
+        ),
+        threadId == null ? "the run route" : "the thread's run route"
+      ).rejects.toThrow("HTTP 400");
+    }
+  });
+});
+
 describe("shared state", () => {
   beforeEach(() => truncate(API_URL, { store: true }));
 
@@ -2375,7 +2641,7 @@ describe("subgraphs", () => {
             },
           ],
         },
-        id: "1",
+        id: "2",
       },
       {
         event: "values",
@@ -2391,14 +2657,14 @@ describe("subgraphs", () => {
           ],
           route: "weather",
         },
-        id: "2",
+        id: "4",
       },
       {
         data: {
           __interrupt__: [],
         },
         event: "values",
-        id: "3",
+        id: "6",
       },
     ]);
 
