@@ -1,5 +1,35 @@
 # @langchain/langgraph-cli
 
+## 1.8.1
+
+### Patch Changes
+
+- [#2744](https://github.com/langchain-ai/langgraphjs/pull/2744) [`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7) Thanks [@wario2k](https://github.com/wario2k)! - fix(langgraph-api): preserve additional_kwargs in protocol state normalizer
+  
+  Forward non-empty `additional_kwargs` on values snapshot messages so
+  server-authored message metadata (e.g. committed attachment paths) reaches
+  live subscribers.
+- Updated dependencies [[`63ad546`](https://github.com/langchain-ai/langgraphjs/commit/63ad546c18de8a26037c2170374cdab91e845347), [`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7)]:
+  - @langchain/langgraph-api@1.8.1
+
+## 1.8.0
+
+### Minor Changes
+
+- [#3366](https://github.com/langchain-ai/langgraphjs/pull/3366) [`fa426b2`](https://github.com/langchain-ai/langgraphjs/commit/fa426b293b6ecccbf62b4f262475777b4bf86673) Thanks [@syachamaneni-lc](https://github.com/syachamaneni-lc)! - `langgraphjs deploy` and its `list`, `revisions list`, `logs` and `delete` subcommands work on LangSmith BYOC data planes with only an API key. The CLI finds the key's workspace through the LangSmith API, sends requests to that workspace's data plane, and links status pages to the LangSmith UI. On a data plane, it checks before creating anything that CLI builds (and, for `prod`, dedicated deployments) are supported. `--host-url` now defaults to the discovered host and still overrides it. The CLI only sends the API key to an `https` data plane, and sends the workspace an org-scoped key is asked for to that workspace's data plane.
+
+### Patch Changes
+
+- Updated dependencies [[`9586aca`](https://github.com/langchain-ai/langgraphjs/commit/9586aca0b579a232ade5b36ac6861de1aaf81a26)]:
+  - @langchain/langgraph-api@1.8.0
+
+## 1.7.2
+
+### Patch Changes
+
+- Updated dependencies [[`6dd190c`](https://github.com/langchain-ai/langgraphjs/commit/6dd190c558f9dc4012cdf6aaf142788ae7dbc444)]:
+  - @langchain/langgraph-api@1.7.2
+
 ## 1.7.1
 
 ### Patch Changes

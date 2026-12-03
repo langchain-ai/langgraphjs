@@ -37,6 +37,13 @@ import type { SubagentStreamInterface } from "./types.js";
  */
 export const REMOVE_ALL_MESSAGES = "__remove_all__";
 
+const TOOL_EVENT_KINDS = new Set<string>([
+  "on_tool_start",
+  "on_tool_event",
+  "on_tool_end",
+  "on_tool_error",
+]);
+
 type GetUpdateType<
   Bag extends BagTemplate,
   StateType extends Record<string, unknown>,
@@ -494,6 +501,21 @@ export class StreamManager<
     return this.subagentManager.hasSubagents();
   }
 
+  /** See `SubagentManager.hasOpenSubagents`. */
+  hasOpenSubagents(): boolean {
+    return this.subagentManager.hasOpenSubagents();
+  }
+
+  /** See `SubagentManager.bindNamespace`. */
+  bindSubagentNamespace(toolCallId: string, namespace: string[]): void {
+    this.subagentManager.bindNamespace(toolCallId, namespace);
+  }
+
+  /** See `SubagentManager.closeOpenSubagents`. */
+  closeOpenSubagents(error: string): void {
+    this.subagentManager.closeOpenSubagents(error);
+  }
+
   private setState = (newState: Partial<typeof this.state>) => {
     this.state = { ...this.state, ...newState };
     this.notifyListeners();
@@ -649,14 +671,17 @@ export class StreamManager<
 
       /** The stream replays the run from its first event. */
       isReplaying?: boolean;
-    }
+
+      /** Called with each event, before it is applied. */
+      onEvent?: (event: string, data: unknown) => void;
+    },
+    abort = new AbortController()
   ) => {
     try {
       this.queueSize = Math.max(0, this.queueSize - 1);
       this.#epoch += 1;
       this.setState({ isLoading: true, error: undefined });
       // clear() and stop() replace abortRef, so the run keeps its own.
-      const abort = new AbortController();
       this.abortRef = abort;
       if (options.isReplaying) {
         this.messages.startReplay();
@@ -665,6 +690,11 @@ export class StreamManager<
 
       const run = await action(abort.signal);
       let clearedPreviousInterrupts = false;
+      // A run sends `metadata` once per attempt, so one after other events
+      // starts a new attempt: what the cut one streamed since its last root
+      // `values` goes, and messages it sends again start over.
+      let attemptValues = this.values;
+      let sawEvent = false;
 
       // Subagent messages kept in the main stream (`filterSubagentMessages` off)
       const subagentMessageIds = new Set<string>();
@@ -744,11 +774,38 @@ export class StreamManager<
         ids.forEach((id) => applyMessage(id, { updateOnly: true }));
 
       let streamError: StreamError | undefined;
-      for await (const { event, data } of run) {
+      // A stop ends the wait for the first event at once, also when the
+      // request stays open to learn the run's id.
+      const events = run[Symbol.asyncIterator]();
+      const stopped = new Promise<undefined>((resolve) => {
+        if (abort.signal.aborted) resolve(undefined);
+        else abort.signal.addEventListener("abort", () => resolve(undefined));
+      });
+      for (
+        let result = await Promise.race([events.next(), stopped]);
+        result !== undefined && !result.done;
+        result = await events.next()
+      ) {
+        const { event, data } = result.value;
+        options.onEvent?.(event, data);
         if (event === "error") {
           streamError = new StreamError(data);
           break;
         }
+
+        if (event === "metadata" && sawEvent) {
+          this.messages.startReplay();
+          this.subagentManager.startReplay();
+          this.setStreamValues(attemptValues);
+          this.subagentManager.dropPendingOutside(
+            new Set(
+              options
+                .getMessages(attemptValues ?? options.initialValues)
+                .flatMap((message) => message.id ?? [])
+            )
+          );
+        }
+        sawEvent = true;
 
         const namespace = event.includes("|")
           ? event.split("|").slice(1)
@@ -758,6 +815,9 @@ export class StreamManager<
 
         if (event === "metadata") options.callbacks.onMetadataEvent?.(data);
         if (event === "events") options.callbacks.onLangChainEvent?.(data);
+        if (event.startsWith("lifecycle|")) {
+          this.subagentManager.applyLifecycle(data);
+        }
 
         if (this.matchEventType("updates", event, data)) {
           options.callbacks.onUpdateEvent?.(data, { namespace, mutate });
@@ -852,7 +912,11 @@ export class StreamManager<
           options.callbacks.onDebugEvent?.(data, { namespace });
         }
 
-        if (this.matchEventType("tools", event, data)) {
+        // Older queue workers forward langgraph's own `tool-*` payloads.
+        if (
+          this.matchEventType("tools", event, data) &&
+          TOOL_EVENT_KINDS.has(data?.event)
+        ) {
           options.callbacks.onToolEvent?.(data, { namespace, mutate });
         }
 
@@ -966,6 +1030,7 @@ export class StreamManager<
                 return data as StateType;
               });
             }
+            attemptValues = this.values;
           }
         }
 
@@ -991,6 +1056,23 @@ export class StreamManager<
           // If filtering is enabled and this is a subagent message,
           // add it to the subagent's messages instead of the main stream
           if (this.filterSubagentMessages && isFromSubagent && toolCallId) {
+            // deepagents names the subagent's `task` call on its tokens, and
+            // on those of every graph that runs inside it, so it names a
+            // top-level subagent, whose namespace ends at the first `tools:`.
+            const taskCallId = metadata?.lc_subagent_tool_call_id;
+            if (
+              typeof taskCallId === "string" &&
+              checkpointNs != null &&
+              this.subagentManager.hasSubagent(taskCallId)
+            ) {
+              this.subagentManager.bindNamespace(
+                taskCallId,
+                checkpointNs.slice(
+                  0,
+                  checkpointNs.findIndex((s) => s.startsWith("tools:")) + 1
+                )
+              );
+            }
             // Add to subagent's message list
             this.subagentManager.addMessageToSubagent(
               toolCallId,
@@ -1012,6 +1094,7 @@ export class StreamManager<
           applyMessage(messageId);
         }
       }
+      void events.return?.(undefined)?.catch(() => undefined);
 
       this.messages.flush();
       if (streamError != null) throw streamError;
@@ -1087,6 +1170,9 @@ export class StreamManager<
 
       /** The stream replays the run from its first event. */
       isReplaying?: boolean;
+
+      /** Called with each event, before it is applied. */
+      onEvent?: (event: string, data: unknown) => void;
     },
     startOptions?: {
       /**
@@ -1100,8 +1186,13 @@ export class StreamManager<
     if (startOptions?.abortPrevious) {
       this.abortRef.abort();
     }
+    // With no stream before it, it is the current one at once: a stop() or
+    // clear() before it begins stops it.
+    const abort =
+      this.isLoading || this.queueSize > 0 ? undefined : new AbortController();
+    if (abort != null) this.abortRef = abort;
     this.queueSize += 1;
-    const queued = this.queue.then(() => this.enqueue(action, options));
+    const queued = this.queue.then(() => this.enqueue(action, options, abort));
     this.queue = queued;
     await queued;
   };
