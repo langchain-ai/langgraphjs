@@ -491,6 +491,84 @@ describe("StreamOrchestrator", () => {
       orch.dispose();
     });
 
+    it("does not run a pending headless tool from a load that lands after dispose()", async () => {
+      const toolImpl = weatherTool();
+      let serveHead!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          serveHead = resolve;
+        })
+      );
+      const orch = new StreamOrchestrator<TestState>(
+        createOptions({ tools: [toolImpl] }),
+        accessors
+      );
+      orch.activate();
+      orch.initThreadId("t1");
+      await vi.waitFor(() =>
+        expect(client.threads.getState).toHaveBeenCalledWith("t1")
+      );
+
+      orch.dispose();
+      serveHead(pendingToolState());
+      await orch.hydrationPromise;
+      await flushMicrotasks(20);
+
+      expect(toolImpl.execute).not.toHaveBeenCalled();
+      expect(client.runs.stream).not.toHaveBeenCalled();
+    });
+
+    it("does not start a headless tool scheduled just before dispose()", async () => {
+      const toolImpl = weatherTool();
+      (client.threads.getState as Mock).mockResolvedValue(pendingToolState());
+      const orch = new StreamOrchestrator<TestState>(
+        createOptions({ tools: [toolImpl] }),
+        accessors
+      );
+      let disposed = false;
+      orch.subscribe(() => {
+        if (orch.runsHeadlessTools && !disposed) {
+          disposed = true;
+          orch.dispose();
+        }
+      });
+      orch.activate();
+      orch.initThreadId("t1");
+      await vi.waitFor(() => expect(disposed).toBe(true));
+      await flushMicrotasks(20);
+
+      expect(toolImpl.execute).not.toHaveBeenCalled();
+      expect(orch.runsHeadlessTools).toBe(false);
+      expect(client.runs.stream).not.toHaveBeenCalled();
+    });
+
+    it("does not resume a headless tool that answers after dispose()", async () => {
+      let answer!: (result: string) => void;
+      const toolImpl: HeadlessToolImplementation<{ city: string }, string> = {
+        tool: { name: "get_weather" },
+        execute: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              answer = resolve;
+            })
+        ),
+      };
+      (client.threads.getState as Mock).mockResolvedValue(pendingToolState());
+      const orch = new StreamOrchestrator<TestState>(
+        createOptions({ tools: [toolImpl] }),
+        accessors
+      );
+      orch.activate();
+      orch.initThreadId("t1");
+      await vi.waitFor(() => expect(toolImpl.execute).toHaveBeenCalled());
+
+      orch.dispose();
+      answer("sunny");
+      await flushMicrotasks(20);
+
+      expect(client.runs.stream).not.toHaveBeenCalled();
+    });
+
     it("waits for a rejoined run to end before running a pending headless tool", async () => {
       const toolImpl = weatherTool();
       let serveHead!: (state: unknown) => void;
