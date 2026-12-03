@@ -157,7 +157,10 @@ export interface Store {
 }
 
 export interface Message {
-  topic: `run:${string}:stream:${string}` | `run:${string}:control`;
+  topic:
+    | `run:${string}:stream:${string}`
+    | `run:${string}:control`
+    | `run:${string}:checkpoint`;
   data: unknown;
   /**
    * Marks payloads that have already been converted to their protocol
@@ -305,6 +308,12 @@ export interface RunsStreamRepo {
       signal?: AbortSignal;
       cancelOnDisconnect?: boolean;
       lastEventId: string | undefined;
+      /**
+       * Without a Last-Event-ID, or with `-1`, the join starts right after the
+       * run's last mark of this checkpoint, behind a `metadata` event for the
+       * mark's attempt. A checkpoint the run never marked changes nothing.
+       */
+      checkpointId?: string;
       checkRunAccess?: boolean;
     },
     auth: AuthContext | undefined
@@ -312,9 +321,41 @@ export interface RunsStreamRepo {
 
   publish(payload: {
     runId: string;
+    /** Also publishes the event on this thread's stream. */
+    threadId?: string;
     resumable: boolean;
     event: string;
     data: unknown | Error;
+  }): Promise<void>;
+
+  /**
+   * Marks the point of the run's log where it reached a root checkpoint, for
+   * joins from that checkpoint. Joins never send a mark. A store without it
+   * ignores the checkpoint a join names.
+   */
+  mark?(payload: {
+    runId: string;
+    checkpointId: string;
+    attempt: number;
+  }): Promise<void>;
+}
+
+export interface ThreadsStreamRepo {
+  /**
+   * Checks that the caller can read the thread before the stream starts, so
+   * a thread it can't read is a 404 rather than an error event.
+   */
+  join(
+    threadId: string,
+    options: { lastEventId: string | undefined; signal?: AbortSignal },
+    auth: AuthContext | undefined
+  ): Promise<AsyncGenerator<{ id?: string; event: string; data: unknown }>>;
+
+  /** Publishes an event on the thread's stream only. */
+  publish(payload: {
+    threadId: string;
+    event: string;
+    data: unknown;
   }): Promise<void>;
 }
 
@@ -373,6 +414,9 @@ export interface ThreadsRepo {
   ): Promise<number>;
 
   readonly state: ThreadsStateRepo;
+
+  /** Without it, the server has no `GET /threads/:thread_id/stream`. */
+  readonly stream?: ThreadsStreamRepo;
 }
 
 export interface ThreadsStateRepo {
