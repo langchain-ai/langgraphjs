@@ -19,6 +19,7 @@ import { builder } from "./utils/builder.mjs";
 import { withAnalytics } from "./utils/analytics.mjs";
 import { getProjectPath } from "./utils/project.mjs";
 import { getConfig, type Config } from "../utils/config.mjs";
+import { resolveApiVersion } from "../utils/api-version.mjs";
 import {
   assembleLocalDeps,
   configToDocker,
@@ -1483,6 +1484,11 @@ async function runDeploy(
     if (!opts.json) process.stdout.write("\n");
   }
 
+  const localApiVersion =
+    useRemoteBuild || opts.baseImage
+      ? undefined
+      : await resolveApiVersion(opts.apiVersion ?? config.api_version);
+
   // -- 2. Resolve / create deployment --
   const client = await createHostBackendClient(
     opts.hostUrl,
@@ -1541,7 +1547,7 @@ async function runDeploy(
         config,
         verbose: opts.verbose,
         pull: opts.pull,
-        apiVersion: opts.apiVersion,
+        apiVersion: localApiVersion,
         baseImage: opts.baseImage,
         imageName: opts.imageName,
         name,
@@ -1888,7 +1894,10 @@ const deploy = builder
   .option("--base-image <image>", "Override the base image.")
   .option("--install-command <cmd>", "Custom install command (remote build).")
   .option("--build-command <cmd>", "Custom build command (remote build).")
-  .option("--api-version <version>", "Pin the langgraph-api version.")
+  .option(
+    "--api-version <version>",
+    "Pin the langgraph-api version or select a ~= / >~= range for local builds."
+  )
   .option("--remote", "Force a remote build.")
   .option("--no-remote", "Force a local build.")
   .option(

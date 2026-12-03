@@ -5,6 +5,7 @@ import {
 } from "../docker/docker.mjs";
 import { createCompose, getDockerCapabilities } from "../docker/compose.mjs";
 import { getConfig } from "../utils/config.mjs";
+import { resolveConfigApiVersion } from "../utils/api-version.mjs";
 import { getProjectPath } from "./utils/project.mjs";
 import { builder } from "./utils/builder.mjs";
 import * as fs from "node:fs/promises";
@@ -44,7 +45,9 @@ builder
   )
   .action(async (savePath, options) => {
     const configPath = await getProjectPath(options.config);
-    const config = getConfig(await fs.readFile(configPath, "utf-8"));
+    const config = await resolveConfigApiVersion(
+      getConfig(await fs.readFile(configPath, "utf-8"))
+    );
 
     const localDeps = await assembleLocalDeps(configPath, config);
     const dockerfile = await configToDocker(configPath, config, localDeps);
