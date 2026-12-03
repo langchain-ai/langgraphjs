@@ -1,0 +1,101 @@
+libs/checkpoint-postgres/CHANGELOG.md
+  s_f91e4eaec06732::t_0498fbe26975e7 3-8
+libs/checkpoint-postgres/package.json
+  s_f91e4eaec06732::t_6dc55b0f3f909a 3
+libs/checkpoint-postgres/src/index.ts
+  s_f91e4eaec06732::t_f63e8e6aaf1d22 29-30,33,123-160,207-208,221,904-1075
+libs/checkpoint-postgres/src/sql.ts
+  s_f91e4eaec06732::t_cbd11669247b7c 170-305
+libs/checkpoint-postgres/src/tests/prune.int.test.ts
+  s_f91e4eaec06732::t_1d8b44beecc471 1-621
+libs/langgraph-api/CHANGELOG.md
+  s_f91e4eaec06732::t_07ec46514f0542 3-20
+libs/langgraph-api/package.json
+  s_f91e4eaec06732::t_e212cd77787e6e 3
+libs/langgraph-api/src/api/meta.mts
+  s_f91e4eaec06732::t_25ae8d5f36916b 74
+libs/langgraph-api/src/api/runs.mts
+  s_f91e4eaec06732::t_f4bd78efc9cbac 10,206-213,215-218,220-225,227-243,245-247,257,274,281,378,384,409,493-495,513,518
+libs/langgraph-api/src/api/threads.mts
+  s_f91e4eaec06732::t_26d247cb97845b 4-5,14,18-26,314-363
+libs/langgraph-api/src/http/middleware.mts
+  s_f91e4eaec06732::t_51231792e4ae54 20,45-50
+libs/langgraph-api/src/namespaces.mts
+  s_f91e4eaec06732::t_9254bf54849cc2 1-107
+libs/langgraph-api/src/schemas.mts
+  s_f91e4eaec06732::t_265c1b38ebce07 569,578-596,599,604
+libs/langgraph-api/src/storage/ops.mts
+  s_f91e4eaec06732::t_86d97e54c25e21 37,63-66,83-84,98-106,222-421,750,886,891,1156,1503-1545,2112,2176-2192,2205,2247,2260-2280
+libs/langgraph-api/src/storage/types.mts
+  s_f91e4eaec06732::t_aff3e428a00773 160-163,311-316,324-325,330-359,417-419
+libs/langgraph-api/src/stream.mts
+  s_f91e4eaec06732::t_4bc2512386b816 176,276-294,345,358-367,416-420
+libs/langgraph-api/tests/api.test.mts
+  s_f91e4eaec06732::t_4d265bc1ec05c0 951-1213,2106-2371,2644,2660,2667,4434-4646
+libs/langgraph-api/tests/auth.test.mts
+  s_f91e4eaec06732::t_0b4fd5d69fbaff 186-215
+libs/langgraph-api/tests/cors.test.mts
+  s_f91e4eaec06732::t_fafdba5a4a42ff 1-21
+libs/langgraph-api/tests/embed.test.mts
+  s_f91e4eaec06732::t_5846d2cb64a1ea 108,663-681
+libs/langgraph-api/tests/graphs/langgraph.json
+  s_f91e4eaec06732::t_422e8f81526911 17-18
+libs/langgraph-api/tests/graphs/steps.mts
+  s_f91e4eaec06732::t_0305b68bf00f46 1-34
+libs/langgraph-api/tests/namespaces.test.mts
+  s_f91e4eaec06732::t_f0cbb1b8d6c9d9 1-107
+libs/langgraph-api/tests/queue.test.mts
+  s_f91e4eaec06732::t_9a7f968df02b66 11,16,19,360-440,784-1173
+libs/langgraph-cli/CHANGELOG.md
+  s_f91e4eaec06732::t_bcdef099bcb541 2-16
+libs/langgraph-cli/package.json
+  s_f91e4eaec06732::t_2a56a7168ca000 3
+libs/langgraph-core/CHANGELOG.md
+  s_f91e4eaec06732::t_67637798737cbd 3-16
+libs/langgraph-core/package.json
+  s_f91e4eaec06732::t_63087c946fe401 3
+libs/langgraph-core/src/channels/binop.ts
+  s_f91e4eaec06732::t_8cc9df5f9e41a1 19
+libs/langgraph-core/src/graph/index.ts
+  s_f91e4eaec06732::t_3979a22776c356 33
+libs/langgraph-core/src/graph/messages_reducer.ts
+  s_f91e4eaec06732::t_e3d19e4247b7aa 15,286-336
+libs/langgraph-core/src/pregel/index.ts
+  s_f91e4eaec06732::t_2b5c4e2c2a0420 99,1690,1965
+libs/langgraph-core/src/pregel/loop.ts
+  s_f91e4eaec06732::t_5c91a168cbbd5d 42-48,144,147-152,154-155,157-160,162-169,171,173-174,176,181-241,243,245-246,248-254,257-333,337-338,341,345-350,354-355,363,366,368,377,387-393,395-401,405-406,450,728-730,889,1106-1110,1171,1922,2043,2045-2046
+libs/langgraph-core/src/tests/message_ids_before_save.test.ts
+  s_f91e4eaec06732::t_c40cc92276081f 1-417
+libs/langgraph-core/src/tests/pregel.test.ts
+  s_f91e4eaec06732::t_c66d07b2434ed3 9192
+libs/langgraph-core/src/tests/prune.postgres.int.test.ts
+  s_f91e4eaec06732::t_32ff26e720395c 1-315
+libs/langgraph-core/src/web.ts
+  s_f91e4eaec06732::t_6a6a4ceccdc68d 10
+libs/langgraph-ui/CHANGELOG.md
+  s_f91e4eaec06732::t_db7914ca330427 3-10
+libs/langgraph-ui/package.json
+  s_f91e4eaec06732::t_a40f9686d27eda 3
+package.json
+  s_f91e4eaec06732::t_635f244b77ff59 101
+pnpm-lock.yaml
+  s_f91e4eaec06732::t_429dd027b78d21 56,7803-7804,18310,19869
+libs/langgraph-api/src/queue.mts
+  s_f91e4eaec06732::t_665c6b1ebab69f 66,102-105,143-145,151,162,218-262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd539fd9617673056ed266cba4367333decb65b6",
+  "prompts": {},
+  "sessions": {
+    "s_f91e4eaec06732": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4a834b05-af9e-40a6-ab46-8d3c718cb59c",
+        "model": "unknown"
+      },
+      "human_author": "Kiewan Villatel <kiewan@langchain.dev>"
+    }
+  }
+}
