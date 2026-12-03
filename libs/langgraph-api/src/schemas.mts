@@ -566,7 +566,7 @@ export const coercedBoolean = z.string().transform((val) => {
 });
 
 // JS SDKs before 1.12 send several stream modes as one JSON array.
-const parseStreamMode = (value: string): string[] => {
+export const parseStreamMode = (value: string): string[] => {
   if (!value.startsWith("[")) return value ? [value] : [];
   try {
     return JSON.parse(value);
@@ -575,10 +575,31 @@ const parseStreamMode = (value: string): string[] => {
   }
 };
 
+const StreamNamespaces = z
+  .union([z.string(), z.array(z.string())])
+  .optional()
+  .transform((value) =>
+    value == null ? undefined : [...new Set([value].flat())]
+  )
+  .refine((namespaces) => (namespaces?.length ?? 0) <= 32, {
+    message: "At most 32 distinct namespaces",
+  })
+  .refine(
+    (namespaces) =>
+      namespaces?.every(
+        (namespace) => namespace === "" || !namespace.split("|").includes("")
+      ) ?? true,
+    { message: "A namespace other than the root graph's has an empty segment" }
+  );
+
+export const RunStreamQuery = z.object({ namespace: StreamNamespaces });
+
 export const JoinStreamQuery = z.object({
   cancel_on_disconnect: coercedBoolean.optional(),
+  checkpoint_id: z.string().uuid().optional(),
   stream_mode: z
     .union([z.string(), z.array(z.string())])
     .optional()
     .transform((value) => [value ?? []].flat().flatMap(parseStreamMode)),
+  namespace: StreamNamespaces,
 });

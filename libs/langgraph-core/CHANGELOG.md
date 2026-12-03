@@ -1,5 +1,19 @@
 # @langchain/langgraph
 
+## 1.7.7
+
+### Patch Changes
+
+- [#3505](https://github.com/langchain-ai/langgraphjs/pull/3505) [`25af35e`](https://github.com/langchain-ai/langgraphjs/commit/25af35e0f81d48609d33d4fede39811140839f9f) Thanks [@sera-wi](https://github.com/sera-wi)! - A root graph's input messages without an id, or with an empty one, get an id derived from the run's `configurable.run_id`, `uuid5("input:{key}:{index}", runId)`, when it is a UUID. The id matches Python's, and a server can find a run's input messages from the run alone. `inputMessageId(runId, key, index)` is exported. Graphs a node invokes, `Command` input, and runs without a `configurable.run_id` keep random ids; the trace `runId` is not used. A derived id already on the thread (a reused run id) logs a warning and gets a random id.
+
+## 1.7.6
+
+### Patch Changes
+
+- [#3443](https://github.com/langchain-ai/langgraphjs/pull/3443) [`61aad39`](https://github.com/langchain-ai/langgraphjs/commit/61aad39ef67051aa04cacd57b75a60538c5fd72d) Thanks [@sera-wi](https://github.com/sera-wi)! - A message object written to a messages `DeltaChannel` with `id: ""` now gets an id, as plain objects and strings already did. Before, two such messages in one write collapsed into one.
+
+- [#3412](https://github.com/langchain-ai/langgraphjs/pull/3412) [`a35bd0a`](https://github.com/langchain-ai/langgraphjs/commit/a35bd0aaa69e8891224f5b1fa03a99c747dc2954) Thanks [@sera-wi](https://github.com/sera-wi)! - Messages written to a `messagesStateReducer` channel, by a node or as `StateGraph` input, get an id before they are saved, so `updates` events, saved writes and state hold the same id, and a replay, fork or resume keeps it. `StateGraph` input messages in a `DeltaChannel(messagesDeltaReducer)` channel get their ids before the input checkpoint is saved too.
+
 ## 1.7.5
 
 ### Patch Changes
