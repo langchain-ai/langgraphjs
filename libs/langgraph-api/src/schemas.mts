@@ -566,7 +566,7 @@ export const coercedBoolean = z.string().transform((val) => {
 });
 
 // JS SDKs before 1.12 send several stream modes as one JSON array.
-const parseStreamMode = (value: string): string[] => {
+export const parseStreamMode = (value: string): string[] => {
   if (!value.startsWith("[")) return value ? [value] : [];
   try {
     return JSON.parse(value);

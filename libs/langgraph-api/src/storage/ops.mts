@@ -33,6 +33,7 @@ import type {
   RunsStreamRepo,
   ThreadsRepo,
   ThreadsStateRepo,
+  ThreadsStreamRepo,
 } from "./types.mjs";
 
 export class FileSystemOps implements Ops {
@@ -58,7 +59,10 @@ export class FileSystemOps implements Ops {
   }): Promise<void> {
     return this.conn.with((STORE) => {
       if (flags.runs) STORE.runs = {};
-      if (flags.threads) STORE.threads = {};
+      if (flags.threads) {
+        STORE.threads = {};
+        ThreadStreamManager.clear();
+      }
       if (flags.assistants) {
         STORE.assistants = Object.fromEntries(
           Object.entries(STORE.assistants).filter(
@@ -199,6 +203,167 @@ class StreamManagerImpl {
 }
 
 export const StreamManager = new StreamManagerImpl();
+
+const ttlSeconds = Number(process.env.RESUMABLE_STREAM_TTL_SECONDS);
+export const RESUMABLE_STREAM_TTL_MS = Math.min(
+  (Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 120) * 1000,
+  // setTimeout fires at once past this.
+  2 ** 31 - 1
+);
+
+// Thread event ids count up from the time this process started, in
+// microseconds, so a cursor from an earlier process, which can't have
+// published an event per microsecond, is either below them or above the
+// thread's last id.
+const FIRST_THREAD_EVENT_ID = Date.now() * 1000;
+let nextThreadEventId = FIRST_THREAD_EVENT_ID;
+
+type ThreadEvent = { id?: string; event: string; data: unknown };
+
+class ThreadLog {
+  events: { id: number; event: string; data: unknown; expiresAt: number }[] =
+    [];
+  // How many events were dropped, which is the position of `events[0]`.
+  dropped = 0;
+  droppedId: number | undefined;
+  lastId: number | undefined;
+  closed = false;
+  private waiters = new Set<() => void>();
+  private expiry: NodeJS.Timeout | undefined;
+
+  push(event: string, data: unknown) {
+    const id = nextThreadEventId++;
+    const expiresAt = Date.now() + RESUMABLE_STREAM_TTL_MS;
+    this.events.push({ id, event, data, expiresAt });
+    this.lastId = id;
+    this.expiry ??= setTimeout(
+      () => this.expire(),
+      RESUMABLE_STREAM_TTL_MS
+    ).unref();
+    this.wake();
+  }
+
+  private expire() {
+    const now = Date.now();
+    const kept = this.events.findIndex((event) => event.expiresAt > now);
+    const expired = this.events.splice(
+      0,
+      kept === -1 ? this.events.length : kept
+    );
+    this.dropped += expired.length;
+    this.droppedId = expired.at(-1)?.id ?? this.droppedId;
+    this.expiry = this.events.length
+      ? setTimeout(() => this.expire(), this.events[0].expiresAt - now).unref()
+      : undefined;
+  }
+
+  start(lastEventId: string | undefined): {
+    position: number;
+    gap?: "expired" | "unknown_id";
+  } {
+    const end = this.dropped + this.events.length;
+    if (lastEventId == null) return { position: end };
+
+    const id = lastEventId === "-" ? 0 : Number(lastEventId);
+    if (id <= 0) return { position: this.dropped };
+    if (
+      id < FIRST_THREAD_EVENT_ID ||
+      (this.droppedId != null && id < this.droppedId)
+    ) {
+      return { position: this.dropped, gap: "expired" };
+    }
+    if (this.lastId == null || id > this.lastId) {
+      return { position: this.dropped, gap: "unknown_id" };
+    }
+    const after = this.events.findIndex((event) => event.id > id);
+    return { position: after === -1 ? end : this.dropped + after };
+  }
+
+  wait(signal: AbortSignal | undefined) {
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        this.waiters.delete(done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      this.waiters.add(done);
+      signal?.addEventListener("abort", done);
+    });
+  }
+
+  private wake() {
+    for (const waiter of this.waiters) waiter();
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.expiry);
+    this.wake();
+  }
+}
+
+// A reader is a position in its thread's log, so it gets each event once and
+// in order however publishing interleaves with it, and an event dropped
+// before it got there becomes a gap.
+async function* followThreadLog(
+  log: ThreadLog,
+  start: ReturnType<ThreadLog["start"]>,
+  signal: AbortSignal | undefined
+): AsyncGenerator<ThreadEvent> {
+  let { position } = start;
+  if (start.gap != null) yield { event: "gap", data: { reason: start.gap } };
+
+  while (!log.closed && !signal?.aborted) {
+    if (position < log.dropped) {
+      position = log.dropped;
+      yield { event: "gap", data: { reason: "expired" } };
+    } else if (position < log.dropped + log.events.length) {
+      const { id, event, data } = log.events[position - log.dropped];
+      position += 1;
+      yield { id: String(id), event, data };
+    } else {
+      await log.wait(signal);
+    }
+  }
+}
+
+class ThreadStreamManagerImpl {
+  logs = new Map<string, ThreadLog>();
+
+  private get(threadId: string) {
+    let log = this.logs.get(threadId);
+    if (log == null) {
+      log = new ThreadLog();
+      this.logs.set(threadId, log);
+    }
+    return log;
+  }
+
+  publish(threadId: string, event: string, data: unknown) {
+    this.get(threadId).push(event, data);
+  }
+
+  read(
+    threadId: string,
+    lastEventId: string | undefined,
+    signal: AbortSignal | undefined
+  ) {
+    const log = this.get(threadId);
+    return followThreadLog(log, log.start(lastEventId), signal);
+  }
+
+  delete(threadId: string) {
+    this.logs.get(threadId)?.close();
+    this.logs.delete(threadId);
+  }
+
+  clear() {
+    for (const log of this.logs.values()) log.close();
+    this.logs.clear();
+  }
+}
+
+export const ThreadStreamManager = new ThreadStreamManagerImpl();
 
 const isObject = (value: unknown): value is Record<string, unknown> => {
   return typeof value === "object" && value !== null;
@@ -528,6 +693,7 @@ export class FileSystemAssistants implements AssistantsRepo {
         for (const thread of Object.values(STORE.threads)) {
           if (thread["metadata"]?.["assistant_id"] === assistant_id) {
             delete STORE.threads[thread["thread_id"]];
+            ThreadStreamManager.delete(thread["thread_id"]);
           }
         }
       }
@@ -663,10 +829,12 @@ export class FileSystemAssistants implements AssistantsRepo {
 export class FileSystemThreads implements ThreadsRepo {
   private readonly conn: FileSystemPersistence<Store>;
   public readonly state: ThreadsStateRepo;
+  public readonly stream: ThreadsStreamRepo;
 
   constructor(conn: FileSystemPersistence<Store>) {
     this.conn = conn;
     this.state = new FileSystemThreads.State(conn, this);
+    this.stream = new FileSystemThreads.Stream(conn);
   }
 
   async *search(
@@ -931,6 +1099,7 @@ export class FileSystemThreads implements ThreadsRepo {
           StreamManager.free(run["run_id"]);
         }
       }
+      ThreadStreamManager.delete(thread_id);
       checkpointer.delete(thread_id, null);
 
       return [thread.thread_id];
@@ -1275,6 +1444,49 @@ export class FileSystemThreads implements ThreadsRepo {
       }
 
       return states;
+    }
+  };
+
+  private static Stream = class implements ThreadsStreamRepo {
+    private readonly conn: FileSystemPersistence<Store>;
+
+    constructor(conn: FileSystemPersistence<Store>) {
+      this.conn = conn;
+    }
+
+    async join(
+      threadId: string,
+      options: { lastEventId: string | undefined; signal?: AbortSignal },
+      auth: AuthContext | undefined
+    ) {
+      const [filters] = await handleAuthEvent(auth, "threads:read", {
+        thread_id: threadId,
+      });
+
+      if (filters != null) {
+        await this.conn.with((STORE) => {
+          const thread = STORE.threads[threadId];
+          if (thread == null || !isAuthMatching(thread["metadata"], filters)) {
+            throw new HTTPException(404, {
+              message: `Thread with ID ${threadId} not found`,
+            });
+          }
+        });
+      }
+
+      return ThreadStreamManager.read(
+        threadId,
+        options.lastEventId,
+        options.signal
+      );
+    }
+
+    async publish(payload: { threadId: string; event: string; data: unknown }) {
+      ThreadStreamManager.publish(
+        payload.threadId,
+        payload.event,
+        payload.data
+      );
     }
   };
 }
@@ -1960,6 +2172,7 @@ export class FileSystemRuns implements RunsRepo {
 
     async publish(payload: {
       runId: string;
+      threadId?: string;
       event: string;
       data: unknown;
       normalized?: boolean;
@@ -1972,6 +2185,13 @@ export class FileSystemRuns implements RunsRepo {
           ? { normalized: payload.normalized }
           : {}),
       });
+      if (payload.threadId != null) {
+        ThreadStreamManager.publish(
+          payload.threadId,
+          payload.event,
+          payload.data
+        );
+      }
     }
   };
 }

@@ -312,9 +312,30 @@ export interface RunsStreamRepo {
 
   publish(payload: {
     runId: string;
+    /** Also publishes the event on this thread's stream. */
+    threadId?: string;
     resumable: boolean;
     event: string;
     data: unknown | Error;
+  }): Promise<void>;
+}
+
+export interface ThreadsStreamRepo {
+  /**
+   * Checks that the caller can read the thread before the stream starts, so
+   * a thread it can't read is a 404 rather than an error event.
+   */
+  join(
+    threadId: string,
+    options: { lastEventId: string | undefined; signal?: AbortSignal },
+    auth: AuthContext | undefined
+  ): Promise<AsyncGenerator<{ id?: string; event: string; data: unknown }>>;
+
+  /** Publishes an event on the thread's stream only. */
+  publish(payload: {
+    threadId: string;
+    event: string;
+    data: unknown;
   }): Promise<void>;
 }
 
@@ -373,6 +394,9 @@ export interface ThreadsRepo {
   ): Promise<number>;
 
   readonly state: ThreadsStateRepo;
+
+  /** Without it, the server has no `GET /threads/:thread_id/stream`. */
+  readonly stream?: ThreadsStreamRepo;
 }
 
 export interface ThreadsStateRepo {

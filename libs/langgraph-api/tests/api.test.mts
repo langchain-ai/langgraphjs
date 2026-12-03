@@ -948,6 +948,269 @@ describe("threads copy", () => {
   });
 });
 
+describe("thread stream", () => {
+  type ThreadStreamEvent = {
+    id?: string;
+    event: string;
+    data: { run_id?: string; status?: string } & Record<string, unknown>;
+  };
+
+  const openThreadStream = (
+    threadId: string,
+    options: { query?: string; lastEventId?: string } = {}
+  ) =>
+    fetch(
+      `${API_URL}/threads/${threadId}/stream${options.query ? `?${options.query}` : ""}`,
+      {
+        headers:
+          options.lastEventId != null
+            ? { "Last-Event-ID": options.lastEventId }
+            : {},
+      }
+    );
+
+  async function* readEvents(
+    response: Response
+  ): AsyncGenerator<ThreadStreamEvent> {
+    expect(response.status).toBe(200);
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for await (const chunk of response.body!) {
+      buffer += decoder.decode(chunk, { stream: true });
+      for (let end = buffer.indexOf("\n\n"); end !== -1; ) {
+        const fields = Object.fromEntries(
+          buffer
+            .slice(0, end)
+            .split("\n")
+            .map((line) => [
+              line.slice(0, line.indexOf(":")),
+              line.slice(line.indexOf(":") + 2),
+            ])
+        );
+        buffer = buffer.slice(end + 2);
+        end = buffer.indexOf("\n\n");
+        yield {
+          id: fields.id,
+          event: fields.event,
+          data: JSON.parse(fields.data),
+        };
+      }
+    }
+  }
+
+  const untilRunDone = async (response: Response, runId: string) => {
+    const events: ThreadStreamEvent[] = [];
+    for await (const event of readEvents(response)) {
+      events.push(event);
+      if (event.data.status === "run_done" && event.data.run_id === runId) {
+        return events;
+      }
+    }
+    return events;
+  };
+
+  const withoutIds = (events: ThreadStreamEvent[]) =>
+    events.map(({ event, data }) => ({ event, data }));
+
+  const input = { messages: [{ type: "human", content: "foo" }] };
+
+  it.concurrent.for([
+    "stream_mode=lifecycle",
+    "stream_modes=lifecycle",
+    `stream_mode=${encodeURIComponent('["lifecycle"]')}`,
+  ])(
+    "%s gets a run another client starts, then run_done once the run and the thread show it ended",
+    async (query) => {
+      const thread = await client.threads.create();
+      const stream = await openThreadStream(thread.thread_id, { query });
+      const run = await client.runs.create(thread.thread_id, "agent", {
+        input,
+        config: globalConfig,
+      });
+
+      const events: ThreadStreamEvent[] = [];
+      for await (const event of readEvents(stream)) {
+        events.push(event);
+        if (event.data.status === "run_done") {
+          const [ran, threadNow] = await Promise.all([
+            client.runs.get(thread.thread_id, run.run_id),
+            client.threads.get(thread.thread_id),
+          ]);
+          expect([ran.status, threadNow.status]).toEqual(["success", "idle"]);
+          break;
+        }
+      }
+      expect(withoutIds(events)).toEqual([
+        { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+        { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+      ]);
+    }
+  );
+
+  it.concurrent("lifecycle gets the interrupts a resume by id answers", async () => {
+    const thread = await client.threads.create();
+    const context = { tenant: "t", interrupt: true };
+    const first = await client.runs.wait(thread.thread_id, "factory_context", {
+      input: {},
+      context,
+    });
+    const [{ id }] = first.__interrupt__;
+    const stream = await openThreadStream(thread.thread_id, {
+      query: "stream_mode=lifecycle",
+    });
+
+    const run = await client.runs.create(thread.thread_id, "factory_context", {
+      command: { resume: { [id]: "continue" } },
+      context,
+    });
+
+    expect(withoutIds(await untilRunDone(stream, run.run_id))).toEqual([
+      { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+      { event: "interrupts", data: { run_id: run.run_id, answered: [id] } },
+      { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+    ]);
+  });
+
+  it.concurrent.for(["", "stream_mode=run_modes"])(
+    "with %j streams every event of a thread's runs in order with rising ids",
+    async (query) => {
+      const thread = await client.threads.create();
+      const stream = await openThreadStream(thread.thread_id, { query });
+      const runs = [];
+      for (let i = 0; i < 2; i += 1) {
+        const run = await client.runs.create(thread.thread_id, "agent", {
+          input,
+          config: globalConfig,
+          streamMode: ["values", "updates"],
+        });
+        await client.runs.join(thread.thread_id, run.run_id);
+        runs.push(run);
+      }
+
+      const events = await untilRunDone(stream, runs[1].run_id);
+      const expected = [];
+      for (const run of runs) {
+        const runEvents = await gatherIterator(
+          client.runs.joinStream(thread.thread_id, run.run_id, {
+            lastEventId: "-1",
+          })
+        );
+        expected.push(
+          ...withoutIds(runEvents.filter(({ event }) => event !== "end")),
+          {
+            event: "metadata",
+            data: { run_id: run.run_id, status: "run_done" },
+          }
+        );
+      }
+      expect(withoutIds(events)).toEqual(expected);
+      const ids = events.map(({ id }) => Number(id));
+      expect(ids, "rising ids").toEqual([...ids].sort((a, b) => a - b));
+      expect(new Set(ids).size, "distinct ids").toBe(ids.length);
+
+      const firstRunDone = expected.findIndex(
+        ({ data }) => data.status === "run_done"
+      );
+      const resumed = await openThreadStream(thread.thread_id, {
+        query,
+        lastEventId: events[firstRunDone].id,
+      });
+      expect(
+        await untilRunDone(resumed, runs[1].run_id),
+        "resumed after the first run's run_done"
+      ).toEqual(events.slice(firstRunDone + 1));
+    }
+  );
+
+  it.concurrent("a v3 protocol run's events and its run_done reach the thread stream", async () => {
+    const thread = await client.threads.create();
+    const stream = await openThreadStream(thread.thread_id);
+    const response = await fetch(
+      `${API_URL}/threads/${thread.thread_id}/commands`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: 1,
+          method: "run.start",
+          params: { assistant_id: "agent", input, config: globalConfig },
+        }),
+      }
+    );
+    const { result } = await response.json();
+
+    const events = withoutIds(await untilRunDone(stream, result.run_id));
+    expect(events.at(0)).toEqual({
+      event: "metadata",
+      data: { run_id: result.run_id, attempt: 1 },
+    });
+    expect(events.length, "the run's own events").toBeGreaterThan(2);
+    expect(events.at(-1)).toEqual({
+      event: "metadata",
+      data: { run_id: result.run_id, status: "run_done" },
+    });
+  });
+
+  it.concurrent("waits on a thread with no events yet, even one that doesn't exist", async () => {
+    const threadId = randomUUID();
+    const stream = await openThreadStream(threadId, {
+      query: "stream_mode=lifecycle",
+    });
+    await client.threads.create({ threadId });
+    const run = await client.runs.create(threadId, "agent", {
+      input,
+      config: globalConfig,
+    });
+
+    expect(withoutIds(await untilRunDone(stream, run.run_id))).toEqual([
+      { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+      { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+    ]);
+  });
+
+  it.concurrent("sends a Location that reconnects to the same stream", async () => {
+    const threadId = randomUUID();
+    const query = "stream_mode=lifecycle&stream_modes=lifecycle";
+    const stream = await openThreadStream(threadId, { query });
+    await stream.body?.cancel();
+
+    expect(stream.headers.get("Location")).toBe(
+      `/threads/${threadId}/stream?${query}`
+    );
+  });
+
+  it.concurrent.for<[string, string, string | undefined]>([
+    ["a thread id that isn't a UUID", "/threads/abc/stream", undefined],
+    [
+      "an unknown mode",
+      `/threads/${randomUUID()}/stream?stream_mode=values`,
+      undefined,
+    ],
+    [
+      "state_update",
+      `/threads/${randomUUID()}/stream?stream_mode=state_update`,
+      undefined,
+    ],
+    [
+      "state_update in stream_modes",
+      `/threads/${randomUUID()}/stream?stream_modes=lifecycle,state_update`,
+      undefined,
+    ],
+    [
+      "a Last-Event-ID that isn't an integer",
+      `/threads/${randomUUID()}/stream`,
+      "abc",
+    ],
+    ["a fractional Last-Event-ID", `/threads/${randomUUID()}/stream`, "1.5"],
+  ])("rejects %s with a 400", async ([, path, lastEventId]) => {
+    const response = await fetch(`${API_URL}${path}`, {
+      headers: lastEventId != null ? { "Last-Event-ID": lastEventId } : {},
+    });
+    await response.body?.cancel();
+    expect(response.status).toBe(400);
+  });
+});
+
 describe("runs", () => {
   beforeAll(async () => truncate(API_URL, { store: true, threads: true }));
 
