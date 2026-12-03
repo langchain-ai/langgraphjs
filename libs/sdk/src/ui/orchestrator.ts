@@ -2992,6 +2992,8 @@ export class StreamOrchestrator<
   #flushPendingHeadlessToolInterrupts(
     values: Record<string, unknown> | null | undefined
   ): void {
+    // A read or run that settles after dispose() runs no tools.
+    if (this.#disposed) return;
     const threadId = this.#threadId;
     flushPendingHeadlessToolInterrupts(
       values,
@@ -3000,12 +3002,14 @@ export class StreamOrchestrator<
       {
         onTool: this.#options.onTool,
         defer: (run) => {
-          void Promise.resolve().then(run);
+          void Promise.resolve().then(() => {
+            if (!this.#disposed) run();
+          });
         },
         resumeSubmit: (command) => {
           // submit() resumes the current thread. The call stays pending on its
           // own thread and runs again when that thread is read.
-          if (threadId !== this.#threadId) return;
+          if (this.#disposed || threadId !== this.#threadId) return;
           void this.submit(null as unknown as StateType, {
             multitaskStrategy: "interrupt",
             command,
