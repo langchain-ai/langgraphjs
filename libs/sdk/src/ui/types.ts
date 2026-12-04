@@ -1365,8 +1365,15 @@ export interface SubmitOptions<
    * Whether to keep the run's stream events so a client can rejoin the stream
    * later from a last event ID. Since Agent Server 0.19, the server keeps every
    * run's events for a limited time (2 minutes by default) regardless of this
-   * flag. It only takes effect on the in-memory server used by `langgraph dev`.
-   * @default false
+   * flag. On the server side, it only takes effect on the in-memory server used
+   * by `langgraph dev`.
+   *
+   * The client reads it too. Unless `onDisconnect` is set, `true` makes it
+   * `"continue"` and `false` makes it `"cancel"`, so with `false` a
+   * disconnect cancels the run, even on a deployed server. It also lets
+   * `runs.stream` rejoin a dropped stream whose response had no `Location`
+   * header. When not set, it is `true` if runs outlive the page (for example
+   * with `reconnectOnMount`), and `false` otherwise.
    */
   streamResumable?: boolean;
 

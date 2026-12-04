@@ -215,7 +215,13 @@ export interface RunsStreamPayload<
    * Whether to keep the run's stream events so a client can rejoin the stream
    * later from a last event ID. Since Agent Server 0.19, the server keeps every
    * run's events for a limited time (2 minutes by default) regardless of this
-   * flag. It only takes effect on the in-memory server used by `langgraph dev`.
+   * flag. On the server side, it only takes effect on the in-memory server used
+   * by `langgraph dev`.
+   *
+   * The client reads it too. When a stream drops and its response had no
+   * `Location` header to reconnect to, `runs.stream` rejoins the run's stream
+   * only if this is `true`. Otherwise the stream ends or throws without
+   * reconnecting.
    */
   streamResumable?: boolean;
 
@@ -224,8 +230,9 @@ export interface RunsStreamPayload<
    * indefinitely with no error or close (e.g. a platform revision rollover
    * that hard-kills the serving pod). On idle the read is aborted and
    * re-issued with `Last-Event-ID`, resuming from the persisted buffer
-   * (on the in-memory server used by `langgraph dev`, this requires
-   * `streamResumable: true`).
+   * (without a `Location` header on the response, this requires
+   * `streamResumable: true`, as does the in-memory server used by
+   * `langgraph dev`).
    *
    * - `"auto"` (default): the client watches for the server's SSE keep-alive
    *   heartbeats (LangGraph Platform sends `: heartbeat` every ~5s) and only
