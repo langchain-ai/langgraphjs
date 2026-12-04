@@ -1,0 +1,20 @@
+libs/langgraph-core/src/pregel/runner.ts
+  s_f91e4eaec06732::t_fa3a08a80c1216 313
+  s_f91e4eaec06732::t_deadd38f0bf508 326-331
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "85abb7f38c3f711f1c7b9b9573290d689655c05a",
+  "prompts": {},
+  "sessions": {
+    "s_f91e4eaec06732": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4a834b05-af9e-40a6-ab46-8d3c718cb59c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Kiewan Villatel <kiewan@langchain.dev>"
+    }
+  }
+}
