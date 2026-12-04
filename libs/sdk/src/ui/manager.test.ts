@@ -1321,6 +1321,39 @@ describe("StreamManager", () => {
         expect(manager.isLoading).toBe(false);
       }
     );
+
+    it.each(["onError", "onFinish"] as const)(
+      "still starts when the stream before it had an %s that threw",
+      async (callback) => {
+        const manager = new StreamManager<State>(new MessageTupleManager(), {
+          throttle: false,
+        });
+        const bug = new Error("app bug");
+        const failing = options();
+        failing[callback].mockImplementation(() => {
+          throw bug;
+        });
+        const firstAction =
+          callback === "onError"
+            ? async () => {
+                throw new Error("stream failed");
+              }
+            : async () => createMockStream([]);
+
+        await expect(
+          manager.start(firstAction as never, failing)
+        ).rejects.toBe(bug);
+
+        const next = options();
+        const action = vi.fn(async () => createMockStream([]));
+        await manager.start(action as never, next);
+
+        expect(action).toHaveBeenCalledOnce();
+        expect(next.onSuccess).toHaveBeenCalledOnce();
+        expect(next.onFinish).toHaveBeenCalledOnce();
+        expect(manager.isLoading).toBe(false);
+      }
+    );
   });
 
   describe("abandoned run after clear()/stop()", () => {
