@@ -212,8 +212,16 @@ export interface RunsStreamPayload<
   streamNamespaces?: string[];
 
   /**
-   * Whether the stream is considered resumable.
-   * If true, the stream can be resumed and replayed in its entirety even after disconnection.
+   * Whether to keep the run's stream events so a client can rejoin the stream
+   * later from a last event ID. Since Agent Server 0.19, the server keeps every
+   * run's events for a limited time (2 minutes by default) regardless of this
+   * flag. On the server side, it only takes effect on the in-memory server used
+   * by `langgraph dev`.
+   *
+   * The client reads it too. When a stream drops and its response had no
+   * `Location` header to reconnect to, `runs.stream` rejoins the run's stream
+   * only if this is `true`. Otherwise the stream ends or throws without
+   * reconnecting.
    */
   streamResumable?: boolean;
 
@@ -222,7 +230,9 @@ export interface RunsStreamPayload<
    * indefinitely with no error or close (e.g. a platform revision rollover
    * that hard-kills the serving pod). On idle the read is aborted and
    * re-issued with `Last-Event-ID`, resuming from the persisted buffer
-   * (requires `streamResumable: true`).
+   * (without a `Location` header on the response, this requires
+   * `streamResumable: true`, as does the in-memory server used by
+   * `langgraph dev`).
    *
    * - `"auto"` (default): the client watches for the server's SSE keep-alive
    *   heartbeats (LangGraph Platform sends `: heartbeat` every ~5s) and only
@@ -256,8 +266,10 @@ export interface RunsCreatePayload extends RunsInvokePayload {
   streamSubgraphs?: boolean;
 
   /**
-   * Whether the stream is considered resumable.
-   * If true, the stream can be resumed and replayed in its entirety even after disconnection.
+   * Whether to keep the run's stream events so a client can rejoin the stream
+   * later from a last event ID. Since Agent Server 0.19, the server keeps every
+   * run's events for a limited time (2 minutes by default) regardless of this
+   * flag. It only takes effect on the in-memory server used by `langgraph dev`.
    */
   streamResumable?: boolean;
 
@@ -324,7 +336,10 @@ export interface CronsUpdatePayload extends RunsInvokePayload {
   streamSubgraphs?: boolean;
 
   /**
-   * Whether the stream is considered resumable.
+   * Whether to keep the run's stream events so a client can rejoin the stream
+   * later from a last event ID. Since Agent Server 0.19, the server keeps every
+   * run's events for a limited time (2 minutes by default) regardless of this
+   * flag. It only takes effect on the in-memory server used by `langgraph dev`.
    */
   streamResumable?: boolean;
 
