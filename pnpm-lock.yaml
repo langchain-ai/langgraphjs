@@ -31,7 +31,7 @@ overrides:
   minimatch@<4: '>=3.1.4 <4'
   minimatch@>=5 <6: '>=5.1.8 <6'
   minimatch@>=7: '>=11.0.1 <12'
-  glob@>=9: '>=14.0.2 <15'
+  glob@>=9: '>=14.0.6 <15'
   postcss@<=8.5.22: '>=8.5.23 <9'
   rollup@2: '>=4.59.0'
   handlebars: '>=4.7.10'
@@ -9218,8 +9218,8 @@ packages:
     resolution: {integrity: sha512-XxwI8EOhVQgWp6iDL+3b0r86f4d6AX6zSU55HfB4ydCEuXLXc5FcYeOu+nnGftS4TEju/11rt4KJPTMgbfmv4A==}
     engines: {node: '>=10.13.0'}
 
-  glob@14.0.4:
-    resolution: {integrity: sha512-mMiwNKoJZ4HAIRVJxotO6LsNRReA30gQwP9E2/p94tfLv+jygCNpKDjhhSL6OLY6LE371EZm5EAf7RpYuUqlsw==}
+  glob@14.0.6:
+    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
     engines: {node: 18 || 20 || >=22}
 
   glob@7.2.3:
@@ -14810,7 +14810,7 @@ snapshots:
       '@rollup/wasm-node': 4.59.0
       axios: 1.20.0
       commander: 11.1.0
-      glob: 14.0.4
+      glob: 14.0.6
       lodash: 4.18.1
       readline: 1.3.0
       rimraf: 5.0.10
@@ -17970,7 +17970,7 @@ snapshots:
       '@wdio/types': 9.25.0
       '@wdio/utils': 9.25.0
       deepmerge-ts: 7.1.5
-      glob: 14.0.4
+      glob: 14.0.6
       import-meta-resolve: 4.2.0
       jiti: 2.6.1
     transitivePeerDependencies:
@@ -17985,7 +17985,7 @@ snapshots:
       '@wdio/types': 9.27.1
       '@wdio/utils': 9.27.1
       deepmerge-ts: 7.1.5
-      glob: 14.0.4
+      glob: 14.0.6
       import-meta-resolve: 4.2.0
       jiti: 2.6.1
     transitivePeerDependencies:
@@ -18166,7 +18166,7 @@ snapshots:
 
   archiver-utils@5.0.2:
     dependencies:
-      glob: 14.0.4
+      glob: 14.0.6
       graceful-fs: 4.2.11
       is-stream: 2.0.1
       lazystream: 1.0.1
@@ -19253,7 +19253,7 @@ snapshots:
     dependencies:
       chalk: 4.1.2
       fs-extra: 11.3.4
-      glob: 14.0.4
+      glob: 14.0.6
       ora: 5.4.1
       tslib: 2.8.1
       typescript: 5.9.3
@@ -19879,7 +19879,7 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@14.0.4:
+  glob@14.0.6:
     dependencies:
       minimatch: 11.0.7
       minipass: 7.1.3
@@ -20355,7 +20355,7 @@ snapshots:
     dependencies:
       config-chain: 1.1.13
       editorconfig: 3.0.2
-      glob: 14.0.4
+      glob: 14.0.6
       js-cookie: 3.0.8
       nopt: 10.0.1
 
@@ -22653,7 +22653,7 @@ snapshots:
 
   rimraf@5.0.10:
     dependencies:
-      glob: 14.0.4
+      glob: 14.0.6
 
   ripemd160@2.0.3:
     dependencies:
@@ -23695,7 +23695,7 @@ snapshots:
       debug: 4.4.3
       dedent: 1.7.2
       dotenv: 16.6.1
-      glob: 14.0.4
+      glob: 14.0.6
       reflect-metadata: 0.2.2
       sha.js: 2.4.12
       sql-highlight: 6.1.0
