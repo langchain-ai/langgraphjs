@@ -6,7 +6,7 @@ import type { Message } from "../types.messages.js";
 import type { StreamReconnectOptions } from "../utils/stream.js";
 import { MessageTupleManager, ensureMessageInstances } from "./messages.js";
 import { isSubagentNamespace } from "./subagents.js";
-import { batchCalls } from "./utils.js";
+import { batchCalls, runAfter } from "./utils.js";
 
 /** What a scope's panel shows of its subgraph. */
 export interface ScopeSnapshot {
@@ -467,7 +467,7 @@ export class ScopeRegistry {
     scope.reading = true;
     await this.#seed(scope);
     if (scope.reading) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise<void>((resolve) => runAfter(resolve, 200));
       await this.#seed(scope);
     }
     scope.reading = false;

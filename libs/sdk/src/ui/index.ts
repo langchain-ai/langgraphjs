@@ -39,6 +39,8 @@ export {
   findLast,
   filterStream,
   onFinishRequiresThreadState,
+  queueTask,
+  runAfter,
 } from "./utils.js";
 export {
   SubagentManager,

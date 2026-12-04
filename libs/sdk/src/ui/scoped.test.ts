@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Client } from "../client.js";
 import { ScopeRegistry, holdStream, type ScopeHost } from "./scoped.js";
+import { clearTimersFor } from "../tests/clear-timers.js";
 
 type JoinEvent = { id?: string; event: string; data: unknown };
 
@@ -362,6 +363,23 @@ describe("ScopeRegistry", () => {
 
     await vi.waitFor(() => expect(shown.at(-1)).toEqual(["task", "a1"]));
     expect(shown[0]).toEqual(["task", "a1"]);
+    expect(client.threads.getHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("a panel opened as its subagent starts reads again when other code clears the timer it waits on", async () => {
+    clearTimersFor(200);
+    const { registry, client } = setup(() => [
+      { id: "1", event: "messages|tools:a", data: token("a1", "streamed") },
+    ]);
+    (client.threads.getHistory as Mock)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ values: { messages: [human("task")] } }]);
+    registry.setRun("run-1", { values: false });
+    const a = registry.acquire(["tools:a"]);
+
+    await vi.waitFor(() =>
+      expect(ids(a.getSnapshot().messages)).toEqual(["task", "a1"])
+    );
     expect(client.threads.getHistory).toHaveBeenCalledTimes(2);
   });
 

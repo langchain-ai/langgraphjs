@@ -6,6 +6,7 @@ import {
   THREAD_ID,
   createWebSocketUrlRecorder,
 } from "./test-helpers.js";
+import { clearTimersFor } from "../../../tests/clear-timers.js";
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -277,6 +278,32 @@ describe("ProtocolWebSocketTransportAdapter reconnection", () => {
     const second = await iterator.next();
     expect(second.value).toMatchObject({ type: "event", event_id: "evt_2" });
 
+    await transport.close();
+  });
+
+  it("reconnects when other code clears its backoff timer", async () => {
+    vi.useRealTimers();
+    clearTimersFor(50);
+    let connections = 0;
+
+    const transport = new ProtocolWebSocketTransportAdapter({
+      apiUrl: "http://localhost:8123",
+      threadId: "thread-1",
+      maxReconnectAttempts: 3,
+      reconnectDelayMs: () => 50,
+      webSocketFactory: (url) => {
+        connections += 1;
+        const socket = new FakeWebSocket(url);
+        if (connections === 1) {
+          queueMicrotask(() => socket.simulateUnexpectedClose());
+        }
+        return socket as unknown as WebSocket;
+      },
+    });
+
+    await transport.open();
+
+    await vi.waitFor(() => expect(connections).toBe(2));
     await transport.close();
   });
 

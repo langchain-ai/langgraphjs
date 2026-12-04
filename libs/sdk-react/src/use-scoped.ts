@@ -6,6 +6,7 @@ import type {
   StreamEngine,
   SubgraphDiscoverySnapshot,
 } from "@langchain/langgraph-sdk/ui";
+import { queueTask } from "@langchain/langgraph-sdk/ui";
 import {
   STREAM_CONTROLLER,
   bindingOf,
@@ -125,7 +126,7 @@ export function scopeKeyOf(
  * it over instead of dropping and reading it again.
  */
 export function releaseLater(release: () => void): void {
-  setTimeout(release, 0);
+  queueTask(release);
 }
 
 /** The target's namespace, looked up first for a subagent after a reload. */

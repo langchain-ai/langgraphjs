@@ -3,6 +3,7 @@ import {
   DEFAULT_MAX_RECONNECT_ATTEMPTS,
   reconnectDelayMs,
 } from "../utils/reconnect.js";
+import { runAfter } from "./utils.js";
 
 /** Why {@link followThread} returned. */
 export type ThreadFollowEnd =
@@ -18,11 +19,11 @@ export type ThreadFollowEnd =
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
-      clearTimeout(timer);
+      cancel();
       signal.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(done, ms);
+    const cancel = runAfter(done, ms);
     signal.addEventListener("abort", done);
   });
 }

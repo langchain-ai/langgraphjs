@@ -3,6 +3,7 @@
 "use client";
 
 import type { InferStateType } from "@langchain/langgraph-sdk/ui";
+import { runAfter } from "@langchain/langgraph-sdk/ui";
 import {
   suspendedBindings,
   useStreamBinding,
@@ -86,7 +87,7 @@ export function useSuspenseStream<
       // A render that never retries, its tree unmounted, leaves the binding:
       // stale for a later mount, and an engine that never activates.
       void stream.hydrationPromise.then(() =>
-        setTimeout(() => {
+        runAfter(() => {
           if (suspendedBindings.get(key) === binding) {
             suspendedBindings.delete(key);
             binding.engine.dispose();

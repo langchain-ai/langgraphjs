@@ -6,6 +6,7 @@ import {
   type ConnectedInfo,
   type ReconnectInfo,
 } from "./reconnect.js";
+import { runAfter } from "../ui/utils.js";
 
 // in this case don't quite match.
 type IterableReadableStreamInterface<T> = ReadableStream<T> & AsyncIterable<T>;
@@ -387,10 +388,10 @@ export async function* streamWithRetry<T extends { id?: string }>(
       if (!options.signal?.aborted) {
         await new Promise<void>((resolve) => {
           const { signal } = options;
-          const timer = setTimeout(done, delay);
+          const cancel = runAfter(done, delay);
           signal?.addEventListener("abort", done);
           function done() {
-            clearTimeout(timer);
+            cancel();
             signal?.removeEventListener("abort", done);
             resolve();
           }

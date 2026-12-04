@@ -48,6 +48,33 @@ export function queueTask(callback: () => void): void {
   port2.postMessage(null);
 }
 
+/**
+ * Calls `callback` once, `ms` from now, as `setTimeout(callback, ms)` would,
+ * and returns a function that cancels it. Other code can clear the timer, and
+ * nothing would set it again, so an `AbortSignal.timeout` runs `callback` too.
+ * Chromium and Firefox keep those out of reach of `clearTimeout`. Whichever
+ * fires first runs `callback`.
+ */
+export function runAfter(callback: () => void, ms: number): () => void {
+  let pending = true;
+  const cancel = () => {
+    pending = false;
+    clearTimeout(timer);
+  };
+  const run = () => {
+    if (!pending) return;
+    cancel();
+    callback();
+  };
+  const timer = setTimeout(run, ms);
+  // It takes only whole milliseconds that a timer can wait.
+  const wait = Math.ceil(ms);
+  if (wait >= 0 && wait < 2 ** 31) {
+    AbortSignal.timeout?.(wait).addEventListener("abort", run);
+  }
+  return cancel;
+}
+
 export async function* filterStream<T, TReturn>(
   stream: AsyncGenerator<T, TReturn>,
   filter: (event: T) => boolean

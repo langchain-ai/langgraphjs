@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import type { Client } from "../client.js";
+import { clearTimersFor } from "../tests/clear-timers.js";
 import { followThread } from "./thread-watcher.js";
 
 type Connection = { event: string; data: unknown; id?: string }[] | Error;
@@ -85,6 +93,30 @@ describe("followThread", () => {
 
     await expect(followed).resolves.toBe("failed");
     expect(lastEventIds()).toEqual(Array(6).fill("9-0"));
+  });
+
+  it("reopens a stream the server ended when other code clears its reconnect timer", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    onTestFinished(() => random.mockRestore());
+    clearTimersFor(1_000);
+    const { client, lastEventIds } = clientWith([
+      [{ id: "1-0", event: "metadata", data: { run_id: "r1" } }],
+      httpError(404),
+    ]);
+
+    const followed = followThread(
+      client,
+      "t1",
+      {},
+      () => {},
+      new AbortController().signal
+    );
+
+    await vi.waitFor(
+      () => expect(lastEventIds()).toEqual([undefined, "1-0"]),
+      { timeout: 3_000 }
+    );
+    await expect(followed).resolves.toBe("unsupported");
   });
 
   it("ends at once when the signal aborts during the reconnect wait", async () => {

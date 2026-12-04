@@ -12,6 +12,7 @@ import { useSubmissionQueue, useValues } from "./selectors.js";
 import { StreamProvider, useStreamContext } from "./context.js";
 import { ThreadCacheProvider } from "./thread-cache.js";
 import { fakeServer, type FakeRun } from "./test-client.js";
+import { clearTimersFor } from "./tests/clear-timers.js";
 import type { StreamSubmitOptions } from "./types.js";
 
 afterEach(() => cleanup());
@@ -688,8 +689,8 @@ it("keeps values and messages when a reload changes neither", async () => {
   expect(result.current.messages).toBe(messages);
 });
 
-it("disposes the engine of a suspended render whose tree unmounts", async () => {
-  const dispose = vi.spyOn(StreamOrchestrator.prototype, "dispose");
+/** Suspends a render on its thread's load, then unmounts its tree before the load ends. */
+async function unmountSuspended() {
   const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
   const getState = server.client.threads.getState.bind(server.client.threads);
   let answer!: () => void;
@@ -710,6 +711,20 @@ it("disposes the engine of a suspended render whose tree unmounts", async () => 
 
   screen.unmount();
   answer();
+}
+
+it("disposes the engine of a suspended render whose tree unmounts", async () => {
+  const dispose = vi.spyOn(StreamOrchestrator.prototype, "dispose");
+  await unmountSuspended();
+
+  await expect.poll(() => dispose.mock.calls.length, { timeout: 3_000 }).toBe(1);
+  dispose.mockRestore();
+});
+
+it("disposes the engine of a suspended render whose tree unmounts when other code clears the timer it waits on", async () => {
+  const dispose = vi.spyOn(StreamOrchestrator.prototype, "dispose");
+  clearTimersFor(1_000);
+  await unmountSuspended();
 
   await expect.poll(() => dispose.mock.calls.length, { timeout: 3_000 }).toBe(1);
   dispose.mockRestore();

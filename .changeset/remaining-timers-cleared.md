@@ -1,0 +1,6 @@
+---
+"@langchain/langgraph-sdk": patch
+"@langchain/react": patch
+---
+
+Other code that passes `clearTimeout` an id it doesn't own, for example one from `requestIdleCallback`, which can match a live timer's id, could cancel more one-shot timers that nothing set again. With one cleared, a dropped stream never reconnected: a `client.threads.stream()` thread over SSE or WebSocket, a `client.runs.stream()` or `joinStream()`, and the `StreamOrchestrator` watcher that picks up runs started elsewhere. A subagent's or subgraph's panel opened as it started could show nothing for good, and a run queued on the server that started stayed listed as queued until the next change to the queue. In `@langchain/react`, `useMessages` and the other selector hooks kept a subagent's or subgraph's scope, and its stream, after they unmounted, and `useSuspenseStream` never disposed a render whose tree unmounted before its thread loaded. Each wait now also listens to an `AbortSignal.timeout`, which `clearTimeout` can't cancel in Chromium and Firefox, and runs once, from whichever fires first. The hooks release a scope in a task `clearTimeout` can't cancel. `runAfter` and `queueTask`, which do this, are exported from `@langchain/langgraph-sdk/ui` for the framework packages.

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EMPTY_QUEUE, type ServerQueueCapability, type SubmissionQueueSnapshot } from "./queue-adapter.js";
 import { AgentServerQueueAdapter } from "./queue-adapter-agent-server.js";
 import { StreamStore } from "../ui/store.js";
+import { clearTimersFor } from "../tests/clear-timers.js";
 import type { ThreadStream } from "../client/index.js";
 
 interface State {
@@ -390,6 +391,32 @@ describe("AgentServerQueueAdapter", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("#refreshPending retries when other code clears its retry timer", async () => {
+    clearTimersFor(2000);
+    const { runs, getThread, emitStarted } = makeFakeBackend();
+    (runs.create as ReturnType<typeof vi.fn>).mockResolvedValue({ run_id: "run-1" });
+    const listMock = runs.list as ReturnType<typeof vi.fn>;
+    listMock.mockRejectedValueOnce(new Error("network blip")).mockResolvedValueOnce([]);
+    const store = makeStore();
+    const onError = vi.fn();
+    const adapter = new AgentServerQueueAdapter<State>(
+      runs,
+      "assistant-1",
+      store,
+      onError,
+      getThread
+    );
+    await adapter.enqueue("thread-1", { count: 1 }, undefined);
+
+    emitStarted();
+
+    await vi.waitFor(() => expect(store.getSnapshot()).toHaveLength(0), {
+      timeout: 3_000,
+    });
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("#refreshPending reports an error once its retry also fails", async () => {

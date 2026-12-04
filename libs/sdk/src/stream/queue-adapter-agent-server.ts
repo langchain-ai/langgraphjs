@@ -10,6 +10,7 @@ import {
   type SubmissionQueueSnapshot,
 } from "./queue-adapter.js";
 import { StreamStore } from "../ui/store.js";
+import { runAfter } from "../ui/utils.js";
 import type { StreamSubmitOptions } from "./types.js";
 
 /** `runs.list()`'s `Run` type doesn't declare `kwargs` by default; it's an opt-in `select` field. */
@@ -40,7 +41,7 @@ export class AgentServerQueueAdapter<
   /** Aborts in-flight bookkeeping `list()` calls on detach(); replaced (never reused) afterward. */
   #abortController = new AbortController();
   /** Handle for #refreshPending's pending retry, if any; cleared on detach(). */
-  #refreshRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  #cancelRefreshRetry: (() => void) | undefined;
   /** Lets enqueue() detect a "started" event during its own create(). */
   #startedEventCount = 0;
 
@@ -201,8 +202,8 @@ export class AgentServerQueueAdapter<
     this.#threadId = undefined;
     this.#abortController.abort(); // stop any in-flight hydrate()/#refreshPending() list() call
     this.#abortController = new AbortController(); // an aborted controller can't be reused
-    clearTimeout(this.#refreshRetryTimer); // a scheduled retry outliving detach() would target a stale thread
-    this.#refreshRetryTimer = undefined;
+    this.#cancelRefreshRetry?.(); // a scheduled retry outliving detach() would target a stale thread
+    this.#cancelRefreshRetry = undefined;
   }
 
   async #cancelEntry(entry: SubmissionQueueEntry<StateType>): Promise<void> {
@@ -255,8 +256,8 @@ export class AgentServerQueueAdapter<
     } catch (error) {
       if (generation !== this.#hydrateGeneration) return; // detach() aborted this on purpose
       if (attempt < 1) {
-        this.#refreshRetryTimer = setTimeout(() => {
-          this.#refreshRetryTimer = undefined;
+        this.#cancelRefreshRetry = runAfter(() => {
+          this.#cancelRefreshRetry = undefined;
           void this.#refreshPending(threadId, attempt + 1);
         }, 2000);
         return;

@@ -37,6 +37,7 @@ import {
   reconnectDelayMs,
 } from "../../../utils/reconnect.js";
 import { DEFAULT_IDLE_RECONNECT } from "../../../utils/stream.js";
+import { runAfter } from "../../../ui/utils.js";
 
 /**
  * Transport adapter that speaks the thread-centric protocol over HTTP
@@ -409,7 +410,7 @@ export class ProtocolSseTransportAdapter implements TransportAdapter {
           this.onReconnect?.({ attempt, cause: error, delayMs: delay });
           if (delay > 0) {
             await new Promise<void>((resolve) => {
-              setTimeout(resolve, delay);
+              runAfter(resolve, delay);
             });
           }
         }

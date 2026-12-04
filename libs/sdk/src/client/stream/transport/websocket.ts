@@ -30,6 +30,7 @@ import {
   reconnectDelayMs,
   type ReconnectInfo,
 } from "../../../utils/reconnect.js";
+import { runAfter } from "../../../ui/utils.js";
 
 const WEB_SOCKET_CONNECTING = 0;
 const WEB_SOCKET_OPEN = 1;
@@ -453,7 +454,7 @@ export class ProtocolWebSocketTransportAdapter implements TransportAdapter {
       this.onReconnect?.({ attempt, cause: lastError, delayMs: delay });
       if (delay > 0) {
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, delay);
+          runAfter(resolve, delay);
         });
       }
 

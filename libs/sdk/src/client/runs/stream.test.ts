@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { Client } from "../../client.js";
 import { MaxReconnectAttemptsError } from "../../utils/stream.js";
+import { clearTimersFor } from "../../tests/clear-timers.js";
 
 type MockFetch = ReturnType<typeof vi.fn> & typeof fetch;
 
@@ -877,6 +878,24 @@ describe("Client streaming with retry", () => {
           }),
         ],
       ]);
+    });
+
+    test("a run join reconnects when other code clears its backoff timer", async () => {
+      vi.useRealTimers();
+      clearTimersFor(50);
+      mockFetch
+        .mockResolvedValueOnce(dropAfter([firstEvent]))
+        .mockResolvedValueOnce(dropAfter([]));
+
+      const consume = gatherStream(
+        client.runs.joinStream("thread-1", "run-1", {
+          maxReconnectAttempts: 1,
+          reconnectDelayMs: () => 50,
+        })
+      ).catch((caught: unknown) => caught);
+
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+      expect(await consume).toBeInstanceOf(MaxReconnectAttemptsError);
     });
 
     test("a run join takes the same reconnect options", async () => {

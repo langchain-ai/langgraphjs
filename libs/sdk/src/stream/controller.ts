@@ -44,7 +44,7 @@ import { normalizeHitlResponseForServer } from "../ui/hitl-interrupt-payload.js"
 import type { Message } from "../types.messages.js";
 import { DEFAULT_MESSAGES_KEY } from "../ui/constants.js";
 import { StreamStore } from "../ui/store.js";
-import { queueTask } from "../ui/utils.js";
+import { queueTask, runAfter } from "../ui/utils.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { ensureMessageInstances } from "../ui/message-coercion.js";
 import { SubagentDiscovery, type SubagentMap } from "./discovery/index.js";
@@ -3056,14 +3056,7 @@ export class StreamController<
           }
           if (Date.now() >= deadline) return;
           await new Promise<void>((resolve) => {
-            const ms = PARKED_INTERRUPT_SETTLE_POLL_MS;
-            setTimeout(resolve, ms);
-            // Other code can clear a timer it doesn't own, which would stop
-            // this loop for good. Chromium and Firefox keep AbortSignal
-            // timers out of reach of `clearTimeout`.
-            AbortSignal.timeout?.(ms).addEventListener("abort", () =>
-              resolve()
-            );
+            runAfter(resolve, PARKED_INTERRUPT_SETTLE_POLL_MS);
           });
         }
       } finally {

@@ -14,6 +14,7 @@ import {
 import { engineOf, subscribeScope } from "./use-scoped.js";
 import { useSuspenseStream } from "./suspense-stream.js";
 import { fakeServer } from "./test-client.js";
+import { clearTimersFor } from "./tests/clear-timers.js";
 import type { Event } from "./types.js";
 
 afterEach(() => cleanup());
@@ -323,7 +324,8 @@ it("keeps a subagent's view as it was when its task call starts running and none
   handle.release();
 });
 
-it("releases every scope a subagent panel held once it unmounts", async () => {
+/** A mounted subagent panel, with how many scopes it holds. */
+async function panelHoldingScopes() {
   const server = subagentThread();
   const stream = await renderHook(() =>
     useStream({ assistantId: "agent", client: server.client, threadId: "t1" })
@@ -352,9 +354,23 @@ it("releases every scope a subagent panel held once it unmounts", async () => {
   );
   await expect.poll(() => panel.result.current.length).toBe(2);
   expect(held).toBeGreaterThan(0);
+  return { panel, held: () => held };
+}
+
+it("releases every scope a subagent panel held once it unmounts", async () => {
+  const { panel, held } = await panelHoldingScopes();
   await panel.unmount();
   await tick();
-  expect(held).toBe(0);
+  expect(held()).toBe(0);
+});
+
+it("releases every scope a subagent panel held once it unmounts when other code clears pending timers", async () => {
+  const { panel, held } = await panelHoldingScopes();
+  const stop = clearTimersFor(0);
+  await panel.unmount();
+  stop();
+  await tick();
+  expect(held()).toBe(0);
 });
 
 it("acquires nothing for a scope released before its namespace resolves", async () => {

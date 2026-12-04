@@ -10,6 +10,7 @@ import {
   createFetchRecorder,
   protocolSuccessResponse,
 } from "./test-helpers.js";
+import { clearTimersFor } from "../../../tests/clear-timers.js";
 
 type MockFetch = ReturnType<typeof vi.fn> & typeof fetch;
 
@@ -721,6 +722,28 @@ describe("ProtocolSseTransportAdapter SSE reconnect with custom fetch", () => {
     expect(await collectEventIds(handle, "e2")).toEqual(["e1", "e2"]);
     expect(onReconnect).toHaveBeenCalledTimes(1);
     expect(streamOpens()).toBe(2);
+
+    await transport.close();
+  });
+
+  it("reconnects when other code clears its backoff timer", async () => {
+    const { fetchImpl, streamOpens } = cleanCloseFetch({ keepOpenFrom: 2 });
+    clearTimersFor(50);
+
+    const transport = new ProtocolSseTransportAdapter({
+      apiUrl: "http://localhost:8123",
+      threadId: THREAD_ID,
+      fetch: fetchImpl,
+      maxReconnectAttempts: 3,
+      reconnectDelayMs: () => 50,
+      idleReconnect: 0,
+    });
+
+    const handle = transport.openEventStream({ channels: ["values"] });
+    await handle.ready;
+
+    await vi.waitFor(() => expect(streamOpens()).toBe(2));
+    expect(await collectEventIds(handle, "e2")).toEqual(["e1", "e2"]);
 
     await transport.close();
   });
