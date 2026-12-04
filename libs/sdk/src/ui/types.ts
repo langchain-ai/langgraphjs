@@ -1365,7 +1365,7 @@ export interface SubmitOptions<
    * Whether to keep the run's stream events so a client can rejoin the stream
    * later from a last event ID. Since Agent Server 0.19, the server keeps every
    * run's events for a limited time (2 minutes by default) regardless of this
-   * flag; it only takes effect on the in-memory server used by `langgraph dev`.
+   * flag. It only takes effect on the in-memory server used by `langgraph dev`.
    * @default false
    */
   streamResumable?: boolean;
