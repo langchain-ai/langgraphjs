@@ -133,9 +133,9 @@ export class RunsClient<
       params: { namespace: payload?.streamNamespaces },
       keep: inNamespaces(payload?.streamNamespaces),
       // A run's join route is its `Content-Location` plus `/stream` on every
-      // server, threadless runs included. Only a resumable run's events are
-      // kept for a rejoin, so another run fails on a drop rather than skip
-      // what it missed.
+      // server, threadless runs included. The in-memory server keeps a run's
+      // events for a rejoin only when it is resumable, so another run fails
+      // on a drop rather than risk skipping what it missed.
       fallbackReconnectPath: () => {
         if (!payload?.streamResumable) return undefined;
         if (runPath != null) return `${runPath}/stream`;

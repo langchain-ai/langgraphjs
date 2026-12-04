@@ -779,6 +779,7 @@ export function useStreamLGP<
         onFinish() {
           threadIdStreamingRef.current = null;
         },
+        isReplaying: true,
         // The run exists once it streams, even when no response named it.
         onEvent() {
           responded = true;

@@ -669,7 +669,10 @@ export class StreamManager<
 
       onFinish?: () => void;
 
-      /** The stream replays the run from its first event. */
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
       isReplaying?: boolean;
 
       /** Called with each event, before it is applied. */
@@ -1168,7 +1171,10 @@ export class StreamManager<
 
       onFinish?: () => void;
 
-      /** The stream replays the run from its first event. */
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
       isReplaying?: boolean;
 
       /** Called with each event, before it is applied. */
@@ -1193,7 +1199,9 @@ export class StreamManager<
     if (abort != null) this.abortRef = abort;
     this.queueSize += 1;
     const queued = this.queue.then(() => this.enqueue(action, options, abort));
-    this.queue = queued;
+    // What a stream's callbacks throw rejects its own start, not the ones
+    // queued behind it.
+    this.queue = queued.catch(() => undefined);
     await queued;
   };
 
