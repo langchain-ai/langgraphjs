@@ -660,11 +660,10 @@ export function useStreamLGP<
 
         threadIdStreamingRef.current = usableThreadId;
 
-        const streamMode = unique([
-          ...(submitOptions?.streamMode ?? []),
-          ...trackStreamModeRef.current,
-          ...callbackStreamMode,
-        ]);
+        const streamMode =
+          submitOptions?.streamMode != null
+            ? unique(submitOptions.streamMode)
+            : unique([...trackStreamModeRef.current, ...callbackStreamMode]);
 
         // On the latest branch the cached head may be behind the server's
         // (the thread moved on since history was read); pinning it would
