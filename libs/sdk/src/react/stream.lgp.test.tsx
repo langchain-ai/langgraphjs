@@ -137,3 +137,41 @@ it("submit starts over each message its run sends again", async () => {
   expect(startReplay).toHaveBeenCalledTimes(2);
   startReplay.mockRestore();
 });
+
+it("respects explicit streamMode even when messages or callbacks are tracked", async () => {
+  const client = createMockClient();
+  let thread: ReturnType<typeof useStream> | undefined;
+
+  function Probe() {
+    thread = useStream<Record<string, unknown>>({
+      assistantId: "test-assistant",
+      client,
+      threadId: "t1",
+      fetchStateHistory: false,
+      onUpdateEvent: () => {},
+    });
+    void thread.messages;
+    void (thread as unknown as { toolCalls: unknown }).toolCalls;
+    return null;
+  }
+
+  renderToString(<Probe />);
+  if (thread == null) {
+    throw new Error("Failed to mount stream handle.");
+  }
+
+  await thread.submit({ messages: [] }, { streamMode: ["messages-tuple"] });
+  await thread.submit({ messages: [] });
+
+  const streamMock = client.runs.stream as ReturnType<typeof vi.fn>;
+  const explicitCall = streamMock.mock.calls[0]?.[2] as
+    | { streamMode?: StreamMode[] }
+    | undefined;
+  const defaultCall = streamMock.mock.calls[1]?.[2] as
+    | { streamMode?: StreamMode[] }
+    | undefined;
+  expect(explicitCall?.streamMode).toEqual(["messages-tuple"]);
+  expect(defaultCall?.streamMode).toEqual(
+    expect.arrayContaining(["messages-tuple", "values", "updates"])
+  );
+});
