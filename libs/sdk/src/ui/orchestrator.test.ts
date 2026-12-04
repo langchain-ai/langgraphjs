@@ -410,6 +410,34 @@ describe("StreamOrchestrator", () => {
       orch.dispose();
     });
 
+    it("re-fetches history with a mutate detached from historyData", async () => {
+      const first = [createThreadState({ messages: [] })];
+      const second = [
+        createThreadState({
+          messages: [{ id: "m1", content: "hello", type: "human" }],
+        }),
+      ];
+      const getHistory = client.threads.getHistory as ReturnType<typeof vi.fn>;
+      getHistory.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+      const orch = new StreamOrchestrator<TestState>(
+        createOptions({ fetchStateHistory: true }),
+        accessors
+      );
+
+      try {
+        orch.initThreadId("t1");
+        await vi.waitFor(() => expect(orch.historyData.data).toEqual(first));
+
+        const { mutate } = orch.historyData;
+        await expect(mutate()).resolves.toEqual(second);
+        expect(getHistory).toHaveBeenLastCalledWith("t1", expect.anything());
+        expect(orch.historyData.data).toEqual(second);
+      } finally {
+        orch.dispose();
+      }
+    });
+
     it("handles history fetch error", async () => {
       const error = new Error("Network error");
       (client.threads.getHistory as ReturnType<typeof vi.fn>).mockRejectedValue(
