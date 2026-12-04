@@ -4348,24 +4348,31 @@ describe("subagent lifecycle", () => {
     }
   );
 
-  it.concurrent("a failing subagent ends failed with its error", async () => {
-    const thread = await client.threads.create();
-    const chunks = await gatherIterator(
-      client.runs.stream(thread.thread_id, "subagents", {
-        input: { results: [], topics: ["fail"] },
-        streamMode: ["lifecycle"] as any,
-      })
-    );
+  it.concurrent.each([false, true])(
+    "a failing subagent ends failed with its error, with stream_subgraphs %s",
+    async (streamSubgraphs) => {
+      const thread = await client.threads.create();
+      const chunks = await gatherIterator(
+        client.runs.stream(thread.thread_id, "subagents", {
+          input: { results: [], topics: ["fail"] },
+          streamMode: ["lifecycle"] as any,
+          streamSubgraphs,
+        })
+      );
 
-    expect(lifecycleOf(chunks).map((c) => c.data)).toEqual([
-      expect.objectContaining({ event: "started", tool_call_id: "call_fail" }),
-      expect.objectContaining({
-        event: "failed",
-        tool_call_id: "call_fail",
-        error: { error: "Error", message: "connect to db://admin:hunter2" },
-      }),
-    ]);
-  });
+      expect(lifecycleOf(chunks).map((c) => c.data)).toEqual([
+        expect.objectContaining({
+          event: "started",
+          tool_call_id: "call_fail",
+        }),
+        expect.objectContaining({
+          event: "failed",
+          tool_call_id: "call_fail",
+          error: { error: "Error", message: "connect to db://admin:hunter2" },
+        }),
+      ]);
+    }
+  );
 
   it.concurrent(
     "a subagent that asks for approval is interrupted, then starts again",
