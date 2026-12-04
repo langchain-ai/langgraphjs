@@ -1193,7 +1193,9 @@ export class StreamManager<
     if (abort != null) this.abortRef = abort;
     this.queueSize += 1;
     const queued = this.queue.then(() => this.enqueue(action, options, abort));
-    this.queue = queued;
+    // What a stream's callbacks throw rejects its own start, not the ones
+    // queued behind it.
+    this.queue = queued.catch(() => undefined);
     await queued;
   };
 
