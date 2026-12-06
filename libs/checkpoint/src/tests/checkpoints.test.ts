@@ -332,6 +332,26 @@ describe("MemorySaver", () => {
     ).toBeDefined();
   });
 
+  it("stores writes under the default namespace when checkpoint_ns is missing", async () => {
+    const memorySaver = new MemorySaver();
+    const saved = await memorySaver.put(
+      { configurable: { thread_id: "thread-1" } },
+      checkpoint1,
+      { source: "loop", parents: {}, step: 0 }
+    );
+    const config = {
+      configurable: {
+        thread_id: "thread-1",
+        checkpoint_id: saved.configurable?.checkpoint_id,
+      },
+    };
+
+    await memorySaver.putWrites(config, [["someKey1", "update"]], "task-1");
+
+    const tuple = await memorySaver.getTuple(saved);
+    expect(tuple?.pendingWrites).toEqual([["task-1", "someKey1", "update"]]);
+  });
+
   it("keeps metadata constructor records inert on a later read", async () => {
     const memorySaver = new MemorySaver();
     const markerKey = "__langgraph_checkpoint_metadata_marker__";
