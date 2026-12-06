@@ -1,5 +1,12 @@
 # @langchain/langgraph-api
 
+## 1.10.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.0
+
 ## 1.9.0
 
 ### Minor Changes
