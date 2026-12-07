@@ -16,7 +16,11 @@ import {
 } from "@langchain/langgraph-checkpoint";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { createClient, createCluster } from "redis";
-import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
+import {
+  assertSafeKeyComponent,
+  escapeRediSearchTagValue,
+  keysOwnedByThread,
+} from "./utils.js";
 import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
 
 // Type for Redis client - supports both standalone and cluster
@@ -825,36 +829,30 @@ export class RedisSaver extends BaseCheckpointSaver {
     // across every tenant. CWE-77 / CWE-943.
     assertSafeKeyComponent("thread_id", threadId);
 
-    // Delete checkpoints
-    const checkpointPattern = `checkpoint:${threadId}:*`;
-    const checkpointKeys = await (this.client as any).keys(checkpointPattern);
+    // `*` also matches `:`, so these patterns also return the keys of threads
+    // whose id starts with `${threadId}:`; keysOwnedByThread() keeps only
+    // this thread's keys.
+    const keys = async (pattern: string): Promise<string[]> =>
+      (this.client as any).keys(pattern);
+    const [checkpointKeys, writesKeys, zsetKeys, blobKeys] = await Promise.all([
+      keys(`checkpoint:${threadId}:*`),
+      keys(`checkpoint_write:${threadId}:*`),
+      keys(`${WRITE_KEYS_ZSET_PREFIX}:${threadId}:*`),
+      // Channel blobs written by put(). Without these the `checkpoint_blob:*`
+      // keys orphan forever, leaking memory and leaving thread deletion
+      // incomplete. Mirrors PostgresSaver.deleteThread().
+      keys(`checkpoint_blob:${threadId}:*`),
+    ]);
 
-    if (checkpointKeys.length > 0) {
-      await this.client.del(checkpointKeys);
-    }
-
-    const writesPattern = `checkpoint_write:${threadId}:*`;
-    const writesKeys = await (this.client as any).keys(writesPattern);
-
-    if (writesKeys.length > 0) {
-      await this.client.del(writesKeys);
-    }
-
-    const zsetPattern = `${WRITE_KEYS_ZSET_PREFIX}:${threadId}:*`;
-    const zsetKeys = await (this.client as any).keys(zsetPattern);
-
-    if (zsetKeys.length > 0) {
-      await this.client.del(zsetKeys);
-    }
-
-    // Delete channel blobs written by put(). Without this the
-    // `checkpoint_blob:*` keys orphan forever, leaking memory and leaving
-    // thread deletion incomplete. Mirrors PostgresSaver.deleteThread().
-    const blobPattern = `checkpoint_blob:${threadId}:*`;
-    const blobKeys = await (this.client as any).keys(blobPattern);
-
-    if (blobKeys.length > 0) {
-      await this.client.del(blobKeys);
+    const owned = await keysOwnedByThread(
+      this.client,
+      threadId,
+      [...checkpointKeys, ...writesKeys, ...blobKeys],
+      zsetKeys,
+      WRITE_KEYS_ZSET_PREFIX
+    );
+    if (owned.length > 0) {
+      await this.client.del(owned);
     }
   }
 

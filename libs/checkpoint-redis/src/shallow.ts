@@ -12,7 +12,11 @@ import {
 } from "@langchain/langgraph-checkpoint";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { createClient } from "redis";
-import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
+import {
+  assertSafeKeyComponent,
+  escapeRediSearchTagValue,
+  keysOwnedByThread,
+} from "./utils.js";
 import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
 
 export interface TTLConfig {
@@ -521,28 +525,24 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     // in the database across every tenant. CWE-77 / CWE-943.
     assertSafeKeyComponent("thread_id", threadId);
 
-    // Delete shallow checkpoints
-    const checkpointPattern = `checkpoint:${threadId}:*:shallow`;
-    const checkpointKeys = await this.client.keys(checkpointPattern);
+    // `*` also matches `:`, so these patterns also return the keys of threads
+    // whose id starts with `${threadId}:`; keysOwnedByThread() keeps only
+    // this thread's keys.
+    const [checkpointKeys, writesKeys, zsetKeys] = await Promise.all([
+      this.client.keys(`checkpoint:${threadId}:*:shallow`),
+      this.client.keys(`checkpoint_write:${threadId}:*`),
+      this.client.keys(`${WRITE_KEYS_ZSET_PREFIX}:${threadId}:*`),
+    ]);
 
-    if (checkpointKeys.length > 0) {
-      await this.client.del(checkpointKeys);
-    }
-
-    // Delete writes
-    const writesPattern = `checkpoint_write:${threadId}:*`;
-    const writesKeys = await this.client.keys(writesPattern);
-
-    if (writesKeys.length > 0) {
-      await this.client.del(writesKeys);
-    }
-
-    // Delete write registries
-    const zsetPattern = `${WRITE_KEYS_ZSET_PREFIX}:${threadId}:*`;
-    const zsetKeys = await this.client.keys(zsetPattern);
-
-    if (zsetKeys.length > 0) {
-      await this.client.del(zsetKeys);
+    const owned = await keysOwnedByThread(
+      this.client,
+      threadId,
+      [...checkpointKeys, ...writesKeys],
+      zsetKeys,
+      WRITE_KEYS_ZSET_PREFIX
+    );
+    if (owned.length > 0) {
+      await this.client.del(owned);
     }
   }
 
