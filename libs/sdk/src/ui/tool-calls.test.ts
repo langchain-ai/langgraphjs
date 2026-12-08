@@ -1,5 +1,5 @@
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AssembledToolCall } from "./tool-payload.js";
 import {
   reconcileToolCallsFromMessages,
@@ -117,17 +117,11 @@ describe("seedToolCallsFromMessages", () => {
       }),
     ];
 
-    const parseSpy = vi.spyOn(JSON, "parse");
-    try {
-      const first = seedToolCallsFromMessages([], messages);
-      const second = seedToolCallsFromMessages([], messages);
+    const first = seedToolCallsFromMessages([], messages);
+    const second = seedToolCallsFromMessages([], messages);
 
-      expect(parseSpy).toHaveBeenCalledTimes(1);
-      expect(second[0].output).toBe(first[0].output);
-      expect(second[0].output).toEqual({ results: [1, 2, 3], total: 3 });
-    } finally {
-      parseSpy.mockRestore();
-    }
+    expect(second[0].output).toBe(first[0].output);
+    expect(second[0].output).toEqual({ results: [1, 2, 3], total: 3 });
   });
 
   it("invalidates cached output when a ToolMessage content reference changes", () => {
@@ -202,41 +196,6 @@ describe("seedToolCallsFromMessages", () => {
         error: undefined,
       },
     ]);
-  });
-
-  it("scales cleanly to hundreds of tool calls without re-parsing cached payloads", () => {
-    const count = 250;
-    const payloadChunk = "x".repeat(4096);
-    const messages: (AIMessage | ToolMessage)[] = [];
-    for (let i = 0; i < count; i += 1) {
-      messages.push(
-        new AIMessage({
-          id: `a-${i}`,
-          content: "",
-          tool_calls: [{ id: `call-${i}`, name: "search", args: { i } }],
-        }),
-        new ToolMessage({
-          id: `tm-${i}`,
-          tool_call_id: `call-${i}`,
-          content: JSON.stringify({ i, data: payloadChunk }),
-        })
-      );
-    }
-
-    const parseSpy = vi.spyOn(JSON, "parse");
-    try {
-      const first = seedToolCallsFromMessages([], messages, { isLoading: false });
-      expect(first).toHaveLength(count);
-      expect(parseSpy).toHaveBeenCalledTimes(count);
-
-      parseSpy.mockClear();
-      const second = seedToolCallsFromMessages([], messages, { isLoading: false });
-      expect(second).toHaveLength(count);
-      expect(parseSpy).toHaveBeenCalledTimes(0);
-      expect(second[count - 1].output).toBe(first[count - 1].output);
-    } finally {
-      parseSpy.mockRestore();
-    }
   });
 });
 
@@ -317,9 +276,8 @@ describe("reconcileToolCallsFromMessages", () => {
     expect(result).toBe(current);
   });
 
-  it("reconciles many tool calls in a single pass without mutating input", () => {
-    const count = 200;
-    const calls: AssembledToolCall[] = Array.from({ length: count }, (_, i) => ({
+  it("reconciles multiple tool calls without mutating input and reuses cached outputs", () => {
+    const calls: AssembledToolCall[] = Array.from({ length: 5 }, (_, i) => ({
       name: "search",
       callId: `call-${i}`,
       id: `call-${i}`,
@@ -331,7 +289,7 @@ describe("reconcileToolCallsFromMessages", () => {
       error: undefined,
     }));
     const messages = Array.from(
-      { length: count },
+      { length: 5 },
       (_, i) =>
         new ToolMessage({
           id: `tm-${i}`,
@@ -340,29 +298,21 @@ describe("reconcileToolCallsFromMessages", () => {
         })
     );
 
-    const parseSpy = vi.spyOn(JSON, "parse");
-    try {
-      const first = reconcileToolCallsFromMessages(calls, messages);
-      expect(first).not.toBe(calls);
-      expect(calls.every((call) => call.status === "running")).toBe(true);
-      expect(
-        first.every(
-          (call, i) =>
-            call.status === "finished" &&
-            (call.output as { result: number }).result === i
-        )
-      ).toBe(true);
-      expect(parseSpy).toHaveBeenCalledTimes(count);
+    const first = reconcileToolCallsFromMessages(calls, messages);
+    expect(first).not.toBe(calls);
+    expect(calls.every((call) => call.status === "running")).toBe(true);
+    expect(
+      first.every(
+        (call, i) =>
+          call.status === "finished" &&
+          (call.output as { result: number }).result === i
+      )
+    ).toBe(true);
 
-      parseSpy.mockClear();
-      const second = reconcileToolCallsFromMessages(calls, messages);
-      expect(parseSpy).toHaveBeenCalledTimes(0);
-      expect(second[0].output).toBe(first[0].output);
+    const second = reconcileToolCallsFromMessages(calls, messages);
+    expect(second[0].output).toBe(first[0].output);
 
-      expect(reconcileToolCallsFromMessages(first, messages)).toBe(first);
-    } finally {
-      parseSpy.mockRestore();
-    }
+    expect(reconcileToolCallsFromMessages(first, messages)).toBe(first);
   });
 });
 

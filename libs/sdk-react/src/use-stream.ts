@@ -205,303 +205,7 @@ export function mayAnswer(engine: StreamEngine): boolean {
   return engine.isLoading || engine.headUnconfirmed || engine.runsHeadlessTools;
 }
 
-interface ToolCallsMeta {
-  live: boolean;
-  readonly namespace: readonly string[];
-  readonly indexByCallId: Map<string, number>;
-  readonly callSourceIndex: number[];
-  readonly unresolvedIndices: readonly number[];
-  readonly toolMessageByCallId: Map<string, ToolMessage>;
-  readonly orphanToolCallIds: Set<string>;
-}
-
-const toolCallsMeta = new WeakMap<ToolCalls, ToolCallsMeta>();
-
-function computeLastTurn(
-  messages: readonly BaseMessage[],
-  newTurnAfter: string | undefined
-): number {
-  let lastTurn = messages.length - 1;
-  while (lastTurn >= 0 && ToolMessage.isInstance(messages[lastTurn])) {
-    lastTurn -= 1;
-  }
-  if (newTurnAfter != null) {
-    const before = messages.findIndex((message) => message.id === newTurnAfter);
-    if (before >= 0) lastTurn = Math.max(lastTurn, before + 1);
-  }
-  return lastTurn;
-}
-
-function parseToolMessageWithSeed(message: ToolMessage): unknown | null {
-  const seeded = seedToolCallsFromMessages(
-    [],
-    [
-      {
-        tool_calls: [{ id: message.tool_call_id, name: "_", args: {} }],
-      } as unknown as BaseMessage,
-      message,
-    ]
-  );
-  return seeded[0]?.status === "finished" ? seeded[0].output : null;
-}
-
-function buildToolCallsMeta(
-  namespace: readonly string[],
-  sources: readonly BaseMessage[],
-  toolCalls: readonly AssembledToolCall[]
-): ToolCallsMeta {
-  const indexByCallId = new Map<string, number>();
-  const unresolvedIndices: number[] = [];
-  for (let i = 0; i < toolCalls.length; i += 1) {
-    const call = toolCalls[i];
-    indexByCallId.set(call.callId, i);
-    if (call.status === "running" || call.status === "incomplete") {
-      unresolvedIndices.push(i);
-    }
-  }
-
-  const callSourceIndex = new Array<number>(toolCalls.length).fill(-1);
-  const toolMessageByCallId = new Map<string, ToolMessage>();
-  const orphanToolCallIds = new Set<string>();
-
-  for (let index = 0; index < sources.length; index += 1) {
-    const message = sources[index];
-    if (ToolMessage.isInstance(message)) {
-      const callId = message.tool_call_id;
-      if (typeof callId === "string" && callId.length > 0) {
-        if (!indexByCallId.has(callId)) {
-          orphanToolCallIds.add(callId);
-        } else if (message.status === "error") {
-          toolMessageByCallId.delete(callId);
-        } else if (
-          typeof message.content === "string" &&
-          message.content.length > 0 &&
-          !toolMessageByCallId.has(callId)
-        ) {
-          toolMessageByCallId.set(callId, message);
-        }
-      }
-    }
-    const raw = (message as unknown as { tool_calls?: unknown }).tool_calls;
-    if (!Array.isArray(raw)) continue;
-    for (let j = 0; j < raw.length; j += 1) {
-      const toolCall = raw[j];
-      if (toolCall == null || typeof toolCall !== "object") continue;
-      const record = toolCall as { id?: unknown; name?: unknown };
-      if (typeof record.id !== "string" || record.id.length === 0) continue;
-      if (typeof record.name !== "string" || record.name.length === 0) {
-        continue;
-      }
-      if (namespace.length > 0 && record.name === "task") continue;
-      const idx = indexByCallId.get(record.id);
-      if (idx !== undefined) {
-        callSourceIndex[idx] = index;
-      }
-    }
-  }
-
-  return {
-    live: true,
-    namespace: namespace.slice(),
-    indexByCallId,
-    callSourceIndex,
-    unresolvedIndices,
-    toolMessageByCallId,
-    orphanToolCallIds,
-  };
-}
-
-function tryIncrementalToolCalls(
-  sources: BaseMessage[],
-  namespace: readonly string[],
-  running: boolean,
-  newTurnAfter: string | undefined,
-  previous: ToolCalls,
-  prevMeta: ToolCallsMeta
-): ToolCalls | undefined {
-  if (!prevMeta.live) return undefined;
-  if (!sameItems(prevMeta.namespace, namespace)) return undefined;
-  const prevLen = previous.sources.length;
-  if (sources.length < prevLen) return undefined;
-  for (let i = 0; i < prevLen; i += 1) {
-    if (sources[i] !== previous.sources[i]) return undefined;
-  }
-
-  let tailHasCallsOrTools = false;
-  const tailToolMessages: ToolMessage[] = [];
-  const tailCallEntries: Array<{
-    index: number;
-    id: string;
-    name: string;
-    args: unknown;
-  }> = [];
-
-  for (let index = prevLen; index < sources.length; index += 1) {
-    const message = sources[index];
-    if (ToolMessage.isInstance(message)) {
-      const callId = message.tool_call_id;
-      if (typeof callId === "string" && callId.length > 0) {
-        tailToolMessages.push(message);
-        tailHasCallsOrTools = true;
-      }
-    }
-    const raw = (message as unknown as { tool_calls?: unknown }).tool_calls;
-    if (!Array.isArray(raw)) continue;
-    for (let j = 0; j < raw.length; j += 1) {
-      const toolCall = raw[j];
-      if (toolCall == null || typeof toolCall !== "object") continue;
-      const record = toolCall as {
-        id?: unknown;
-        name?: unknown;
-        args?: unknown;
-      };
-      if (typeof record.id !== "string" || record.id.length === 0) continue;
-      if (typeof record.name !== "string" || record.name.length === 0) {
-        continue;
-      }
-      if (namespace.length > 0 && record.name === "task") continue;
-      if (
-        prevMeta.indexByCallId.has(record.id) ||
-        prevMeta.orphanToolCallIds.has(record.id)
-      ) {
-        return undefined;
-      }
-      tailHasCallsOrTools = true;
-      tailCallEntries.push({
-        index,
-        id: record.id,
-        name: record.name,
-        args: record.args ?? {},
-      });
-    }
-  }
-
-  prevMeta.live = false;
-  const {
-    indexByCallId,
-    callSourceIndex,
-    toolMessageByCallId,
-    orphanToolCallIds,
-  } = prevMeta;
-  const lastTurn = computeLastTurn(sources, newTurnAfter);
-  const prevCalls = previous.toolCalls;
-  const prevCallCount = prevCalls.length;
-  let nextCalls: AssembledToolCall[] | undefined;
-
-  for (let i = 0; i < prevMeta.unresolvedIndices.length; i += 1) {
-    const idx = prevMeta.unresolvedIndices[i];
-    const call = prevCalls[idx];
-    const status =
-      running && callSourceIndex[idx] >= lastTurn ? "running" : "incomplete";
-    if (call.status !== status) {
-      nextCalls ??= prevCalls.slice();
-      nextCalls[idx] = { ...call, status };
-    }
-  }
-
-  for (let i = 0; i < tailCallEntries.length; i += 1) {
-    const entry = tailCallEntries[i];
-    nextCalls ??= prevCalls.slice();
-    const next: AssembledToolCall = {
-      id: entry.id,
-      callId: entry.id,
-      name: entry.name,
-      namespace: [...namespace, `tools:${entry.id}`],
-      input: entry.args,
-      args: entry.args,
-      output: null,
-      status: running && entry.index >= lastTurn ? "running" : "incomplete",
-      error: undefined,
-    };
-    const existingIdx = indexByCallId.get(entry.id);
-    if (existingIdx === undefined) {
-      indexByCallId.set(entry.id, nextCalls.length);
-      callSourceIndex.push(entry.index);
-      nextCalls.push(next);
-    } else {
-      callSourceIndex[existingIdx] = entry.index;
-      nextCalls[existingIdx] = next;
-    }
-  }
-
-  for (let i = 0; i < tailToolMessages.length; i += 1) {
-    const message = tailToolMessages[i];
-    const callId = message.tool_call_id;
-    const idx = indexByCallId.get(callId);
-    if (idx === undefined) {
-      orphanToolCallIds.add(callId);
-      continue;
-    }
-
-    const current = (nextCalls ?? prevCalls)[idx];
-    if (message.status === "error") {
-      if (current.status === "error") continue;
-      nextCalls ??= prevCalls.slice();
-      nextCalls[idx] = {
-        ...current,
-        output: null,
-        status: "error",
-        error: message.text,
-      };
-      toolMessageByCallId.delete(callId);
-      continue;
-    }
-    if (current.status === "finished" && current.output != null) continue;
-
-    const output = parseToolMessageWithSeed(message);
-    if (output == null) continue;
-
-    nextCalls ??= prevCalls.slice();
-    nextCalls[idx] = {
-      ...current,
-      output,
-      status: "finished",
-      error: undefined,
-    };
-    if (typeof message.content === "string") {
-      toolMessageByCallId.set(callId, message);
-    }
-  }
-
-  const finalToolCalls = nextCalls ?? prevCalls;
-  let unresolvedIndices: readonly number[];
-  if (!tailHasCallsOrTools) {
-    unresolvedIndices = prevMeta.unresolvedIndices;
-  } else {
-    const nextUnresolved: number[] = [];
-    for (let i = 0; i < prevMeta.unresolvedIndices.length; i += 1) {
-      const idx = prevMeta.unresolvedIndices[i];
-      const status = finalToolCalls[idx].status;
-      if (status === "running" || status === "incomplete") {
-        nextUnresolved.push(idx);
-      }
-    }
-    for (let idx = prevCallCount; idx < finalToolCalls.length; idx += 1) {
-      const status = finalToolCalls[idx].status;
-      if (status === "running" || status === "incomplete") {
-        nextUnresolved.push(idx);
-      }
-    }
-    unresolvedIndices = nextUnresolved;
-  }
-
-  const result: ToolCalls = {
-    sources,
-    running,
-    newTurnAfter,
-    toolCalls: finalToolCalls,
-  };
-  toolCallsMeta.set(result, {
-    live: true,
-    namespace: prevMeta.namespace,
-    indexByCallId,
-    callSourceIndex,
-    unresolvedIndices,
-    toolMessageByCallId,
-    orphanToolCallIds,
-  });
-  return result;
-}
+const parsedToolMessages = new WeakMap<ToolCalls, Map<string, ToolMessage>>();
 
 /**
  * Tool calls are rebuilt only when a human message, or a message with tool
@@ -533,68 +237,43 @@ export function toolCallsOf(
     return previous;
   }
 
-  const prevMeta = previous != null ? toolCallsMeta.get(previous) : undefined;
-  if (previous != null && prevMeta != null) {
-    const incremental = tryIncrementalToolCalls(
-      sources,
-      namespace,
-      running,
-      newTurnAfter,
-      previous,
-      prevMeta
-    );
-    if (incremental != null) return incremental;
-  }
-
-  let seedSources: BaseMessage[] | undefined;
-  if (prevMeta != null && prevMeta.toolMessageByCallId.size > 0) {
-    for (let i = 0; i < sources.length; i += 1) {
-      const msg = sources[i];
-      if (
-        ToolMessage.isInstance(msg) &&
-        msg.status !== "error" &&
-        typeof msg.content === "string" &&
-        (newTurnAfter == null || msg.id !== newTurnAfter)
-      ) {
-        const prevMsg = prevMeta.toolMessageByCallId.get(msg.tool_call_id);
-        if (
-          prevMsg !== undefined &&
-          prevMsg !== msg &&
-          prevMsg.content === msg.content &&
-          (newTurnAfter == null || prevMsg.id !== newTurnAfter)
-        ) {
-          seedSources ??= sources.slice();
-          seedSources[i] = prevMsg;
-        }
-      }
+  const reused =
+    previous != null ? parsedToolMessages.get(previous) : undefined;
+  const parsed = new Map<string, ToolMessage>();
+  const seedSources = sources.map((message) => {
+    if (!ToolMessage.isInstance(message)) return message;
+    const kept = reused?.get(message.tool_call_id);
+    const shown =
+      kept != null &&
+      kept.id === message.id &&
+      kept.status === message.status &&
+      kept.content === message.content
+        ? kept
+        : message;
+    if (shown.status === "error") {
+      parsed.delete(shown.tool_call_id);
+    } else if (!parsed.has(shown.tool_call_id) && shown.content !== "") {
+      parsed.set(shown.tool_call_id, shown);
     }
-  }
+    return shown;
+  });
 
-  const seededSources = seedSources ?? sources;
-  const seeded = seedToolCallsFromMessages(namespace, seededSources, {
+  const toolCalls = seedToolCallsFromMessages(namespace, seedSources, {
     isLoading: running,
     newTurnAfter,
-  });
-  const prevCalls = previous?.toolCalls;
-  let allSame = prevCalls != null && prevCalls.length === seeded.length;
-  const toolCalls = seeded.map((call, i) => {
-    if (sameCall(call, prevCalls?.[i])) {
-      return prevCalls![i];
-    }
-    allSame = false;
-    return call;
-  });
-  const finalToolCalls = allSame ? prevCalls! : toolCalls;
+  }).map((call, i) =>
+    sameCall(call, previous?.toolCalls[i]) ? previous!.toolCalls[i] : call
+  );
   const result: ToolCalls = {
     sources,
     running,
     newTurnAfter,
-    toolCalls: finalToolCalls,
+    toolCalls:
+      previous != null && sameItems(previous.toolCalls, toolCalls)
+        ? previous.toolCalls
+        : toolCalls,
   };
-  toolCallsMeta.set(
-    result,
-    buildToolCallsMeta(namespace, seededSources, finalToolCalls)
-  );
+  parsedToolMessages.set(result, parsed);
   return result;
 }
 

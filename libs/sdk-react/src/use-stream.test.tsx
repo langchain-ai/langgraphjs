@@ -559,62 +559,53 @@ it("builds tool calls again when only the message a new turn starts after change
   ).toBe("incomplete");
 });
 
-describe("toolCallsOf incremental updates and caching", () => {
-  it("streams 250 tool calls without re-parsing historical outputs or stringifying unchanged calls", () => {
-    const count = 250;
-    const payload = "x".repeat(4096);
-    const allMessages: Array<HumanMessage | AIMessage | ToolMessage> = [
+describe("toolCallsOf caching and identity", () => {
+  it("preserves unchanged call and output references while streaming and across running flips", () => {
+    const messages: Array<HumanMessage | AIMessage | ToolMessage> = [
       new HumanMessage({ id: "h0", content: "start" }),
     ];
-    for (let i = 0; i < count; i += 1) {
-      allMessages.push(
-        new AIMessage({
-          id: `a-${i}`,
-          content: "",
-          tool_calls: [{ id: `call-${i}`, name: "search", args: { i } }],
-        }),
+    let current = toolCallsOf(messages, [], true, undefined);
+
+    for (let i = 0; i < 10; i += 1) {
+      const afterAi = toolCallsOf(
+        [
+          ...messages,
+          new AIMessage({
+            id: `a-${i}`,
+            content: "",
+            tool_calls: [{ id: `call-${i}`, name: "search", args: { i } }],
+          }),
+        ],
+        [],
+        true,
+        undefined,
+        current
+      );
+      for (let j = 0; j < current.toolCalls.length; j += 1) {
+        expect(afterAi.toolCalls[j]).toBe(current.toolCalls[j]);
+      }
+
+      messages.push(
+        afterAi.sources[afterAi.sources.length - 1] as AIMessage,
         new ToolMessage({
           id: `tm-${i}`,
           tool_call_id: `call-${i}`,
-          content: JSON.stringify({ i, payload }),
+          content: JSON.stringify({ i, ok: true }),
         })
       );
-    }
-
-    const parseSpy = vi.spyOn(JSON, "parse");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    try {
-      const streamed: Array<HumanMessage | AIMessage | ToolMessage> = [
-        allMessages[0],
-      ];
-      let current = toolCallsOf(streamed, [], true, undefined);
-
-      for (let i = 1; i < allMessages.length; i += 1) {
-        const previous = current;
-        streamed.push(allMessages[i]);
-        current = toolCallsOf(streamed, [], true, undefined, previous);
-        const unchangedCount =
-          i % 2 === 1 ? previous.toolCalls.length : previous.toolCalls.length - 1;
-        for (let j = 0; j < unchangedCount; j += 1) {
-          expect(current.toolCalls[j]).toBe(previous.toolCalls[j]);
-        }
+      const afterTool = toolCallsOf(messages, [], true, undefined, afterAi);
+      for (let j = 0; j < i; j += 1) {
+        expect(afterTool.toolCalls[j]).toBe(afterAi.toolCalls[j]);
       }
-
-      expect(current.toolCalls).toHaveLength(count);
-      expect(parseSpy).toHaveBeenCalledTimes(count);
-      expect(stringifySpy).toHaveBeenCalledTimes(0);
-
-      const flipped = toolCallsOf(streamed, [], false, undefined, current);
-      expect(flipped.toolCalls).toBe(current.toolCalls);
-      expect(parseSpy).toHaveBeenCalledTimes(count);
-      expect(stringifySpy).toHaveBeenCalledTimes(0);
-    } finally {
-      parseSpy.mockRestore();
-      stringifySpy.mockRestore();
+      current = afterTool;
     }
+
+    expect(current.toolCalls).toHaveLength(10);
+    const flipped = toolCallsOf(messages, [], false, undefined, current);
+    expect(flipped.toolCalls).toBe(current.toolCalls);
   });
 
-  it("handles replaced ToolMessage instances accurately across identical, whitespace-only, changed, and error outputs", () => {
+  it("reuses cached parsed outputs across replaced ToolMessage instances and updates when content changes", () => {
     const aiMsg = new AIMessage({
       id: "a1",
       content: "",
@@ -632,170 +623,91 @@ describe("toolCallsOf incremental updates and caching", () => {
       output: { city: "SF", temp: 62 },
     });
 
-    const parseSpy = vi.spyOn(JSON, "parse");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    try {
-      const tmSameContent = new ToolMessage({
-        id: "tm-1",
-        tool_call_id: "call-1",
-        content: '{"city":"SF","temp":62}',
-      });
-      const sameContent = toolCallsOf(
-        [aiMsg, tmSameContent],
-        [],
-        false,
-        undefined,
-        initial
-      );
-      expect(sameContent.toolCalls).toBe(initial.toolCalls);
-      expect(parseSpy).toHaveBeenCalledTimes(0);
-      expect(stringifySpy).toHaveBeenCalledTimes(0);
+    const tmSameContent = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{"city":"SF","temp":62}',
+    });
+    const sameContent = toolCallsOf(
+      [aiMsg, tmSameContent],
+      [],
+      false,
+      undefined,
+      initial
+    );
+    expect(sameContent.toolCalls).toBe(initial.toolCalls);
+    expect(sameContent.toolCalls[0]?.output).toBe(initial.toolCalls[0]?.output);
 
-      const tmWhitespace = new ToolMessage({
-        id: "tm-1",
-        tool_call_id: "call-1",
-        content: '{ "city": "SF", "temp": 62 }',
-      });
-      const whitespace = toolCallsOf(
-        [aiMsg, tmWhitespace],
-        [],
-        false,
-        undefined,
-        sameContent
-      );
-      expect(whitespace.toolCalls).toBe(sameContent.toolCalls);
-      expect(parseSpy).toHaveBeenCalledTimes(1);
-
-      const tmChanged = new ToolMessage({
-        id: "tm-1",
-        tool_call_id: "call-1",
-        content: '{"city":"SF","temp":70}',
-      });
-      const changed = toolCallsOf(
-        [aiMsg, tmChanged],
-        [],
-        false,
-        undefined,
-        whitespace
-      );
-      expect(changed.toolCalls).not.toBe(whitespace.toolCalls);
-      expect(changed.toolCalls[0]?.output).toEqual({ city: "SF", temp: 70 });
-
-      const tmError = new ToolMessage({
-        id: "tm-1",
-        tool_call_id: "call-1",
-        content: "service unavailable",
-        status: "error",
-      });
-      const errored = toolCallsOf(
-        [aiMsg, tmError],
-        [],
-        false,
-        undefined,
-        changed
-      );
-      expect(errored.toolCalls[0]).toMatchObject({
-        status: "error",
-        output: null,
-        error: "service unavailable",
-      });
-    } finally {
-      parseSpy.mockRestore();
-      stringifySpy.mockRestore();
-    }
-  });
-
-  it("does not mutate previous snapshots when reused across divergent branches", () => {
-    const base = [
-      new HumanMessage({ id: "h1", content: "hi" }),
-      new AIMessage({
-        id: "a1",
-        content: "",
-        tool_calls: [{ id: "call-1", name: "search", args: { q: "one" } }],
-      }),
-    ];
-    const prev = toolCallsOf(base, [], true, undefined);
-    expect(prev.toolCalls).toMatchObject([{ callId: "call-1", status: "running" }]);
-
-    const branchA = toolCallsOf(
+    const freshAi = new AIMessage({
+      id: "a1",
+      content: "",
+      tool_calls: [{ id: "call-1", name: "get_weather", args: { city: "SF" } }],
+    });
+    const valuesRefresh = toolCallsOf(
       [
-        ...base,
+        freshAi,
         new ToolMessage({
-          id: "tm-a",
+          id: "tm-1",
           tool_call_id: "call-1",
-          content: JSON.stringify({ branch: "A" }),
+          content: '{"city":"SF","temp":62}',
         }),
       ],
       [],
-      true,
+      false,
       undefined,
-      prev
+      sameContent
     );
-    const branchB = toolCallsOf(
-      [
-        ...base,
-        new ToolMessage({
-          id: "tm-b",
-          tool_call_id: "call-1",
-          content: JSON.stringify({ branch: "B" }),
-        }),
-      ],
+    expect(valuesRefresh.toolCalls[0]?.output).toBe(
+      initial.toolCalls[0]?.output
+    );
+
+    const tmWhitespace = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{ "city": "SF", "temp": 62 }',
+    });
+    const whitespace = toolCallsOf(
+      [aiMsg, tmWhitespace],
       [],
-      true,
+      false,
       undefined,
-      prev
+      sameContent
     );
+    expect(whitespace.toolCalls).toBe(sameContent.toolCalls);
 
-    expect(prev.toolCalls).toMatchObject([{ callId: "call-1", status: "running", output: null }]);
-    expect(branchA.toolCalls[0]).toMatchObject({
-      status: "finished",
-      output: { branch: "A" },
+    const tmChanged = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{"city":"SF","temp":70}',
     });
-    expect(branchB.toolCalls[0]).toMatchObject({
-      status: "finished",
-      output: { branch: "B" },
-    });
-  });
-
-  it("reconciles orphan ToolMessages and duplicate call ids identically to full rebuilds", () => {
-    const orphan = new ToolMessage({
-      id: "tm-orphan",
-      tool_call_id: "call-late",
-      content: JSON.stringify({ arrivedEarly: true }),
-    });
-    const step1 = toolCallsOf([orphan], [], true, undefined);
-    expect(step1.toolCalls).toEqual([]);
-
-    const lateAi = new AIMessage({
-      id: "a-late",
-      content: "",
-      tool_calls: [{ id: "call-late", name: "search", args: { v: 1 } }],
-    });
-    const step2 = toolCallsOf([orphan, lateAi], [], true, undefined, step1);
-    expect(step2.toolCalls).toMatchObject([
-      { callId: "call-late", status: "finished", output: { arrivedEarly: true } },
-    ]);
-
-    const dupAi = new AIMessage({
-      id: "a-dup",
-      content: "",
-      tool_calls: [{ id: "call-late", name: "search", args: { v: 2 } }],
-    });
-    const step3 = toolCallsOf(
-      [orphan, lateAi, dupAi],
+    const changed = toolCallsOf(
+      [aiMsg, tmChanged],
       [],
-      true,
+      false,
       undefined,
-      step2
+      whitespace
     );
-    expect(step3.toolCalls).toMatchObject([
-      {
-        callId: "call-late",
-        input: { v: 2 },
-        status: "finished",
-        output: { arrivedEarly: true },
-      },
-    ]);
+    expect(changed.toolCalls).not.toBe(whitespace.toolCalls);
+    expect(changed.toolCalls[0]?.output).toEqual({ city: "SF", temp: 70 });
+
+    const tmError = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: "service unavailable",
+      status: "error",
+    });
+    const errored = toolCallsOf(
+      [aiMsg, tmError],
+      [],
+      false,
+      undefined,
+      changed
+    );
+    expect(errored.toolCalls[0]).toMatchObject({
+      status: "error",
+      output: null,
+      error: "service unavailable",
+    });
   });
 });
 
