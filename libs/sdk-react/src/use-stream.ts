@@ -3,7 +3,11 @@
 "use client";
 
 import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
-import type { AIMessage, BaseMessage } from "@langchain/core/messages";
+import {
+  ToolMessage,
+  type AIMessage,
+  type BaseMessage,
+} from "@langchain/core/messages";
 import {
   Client,
   type AnyHeadlessToolImplementation,
@@ -201,6 +205,8 @@ export function mayAnswer(engine: StreamEngine): boolean {
   return engine.isLoading || engine.headUnconfirmed || engine.runsHeadlessTools;
 }
 
+const parsedToolMessages = new WeakMap<ToolCalls, Map<string, ToolMessage>>();
+
 /**
  * Tool calls are rebuilt only when a human message, or a message with tool
  * calls or results, changes, or whether a run may answer them does, and a
@@ -230,13 +236,35 @@ export function toolCallsOf(
   ) {
     return previous;
   }
-  const toolCalls = seedToolCallsFromMessages(namespace, sources, {
+
+  const reused =
+    previous != null ? parsedToolMessages.get(previous) : undefined;
+  const parsed = new Map<string, ToolMessage>();
+  const seedSources = sources.map((message) => {
+    if (!ToolMessage.isInstance(message)) return message;
+    const kept = reused?.get(message.tool_call_id);
+    const shown =
+      kept != null &&
+      kept.id === message.id &&
+      kept.status === message.status &&
+      kept.content === message.content
+        ? kept
+        : message;
+    if (shown.status === "error") {
+      parsed.delete(shown.tool_call_id);
+    } else if (!parsed.has(shown.tool_call_id) && shown.content !== "") {
+      parsed.set(shown.tool_call_id, shown);
+    }
+    return shown;
+  });
+
+  const toolCalls = seedToolCallsFromMessages(namespace, seedSources, {
     isLoading: running,
     newTurnAfter,
   }).map((call, i) =>
     sameCall(call, previous?.toolCalls[i]) ? previous!.toolCalls[i] : call
   );
-  return {
+  const result: ToolCalls = {
     sources,
     running,
     newTurnAfter,
@@ -245,6 +273,8 @@ export function toolCallsOf(
         ? previous.toolCalls
         : toolCalls,
   };
+  parsedToolMessages.set(result, parsed);
+  return result;
 }
 
 /** @internal What a `useStream` call keeps between renders. */
