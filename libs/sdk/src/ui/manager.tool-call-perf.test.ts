@@ -133,4 +133,102 @@ describe("StreamManager tool-call streaming cost", () => {
       expect(ratio).toBeLessThan(4.1);
     }
   });
+
+  it("coalesces message array copies per flush on a long thread when throttled", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const historySize = 500;
+    const totalTokens = 2000;
+    const burstSize = 20;
+    const initialMessages = Array.from({ length: historySize }, (_, i) => ({
+      id: `hist-${i}`,
+      type: i % 2 === 0 ? "human" : "ai",
+      content: `Message ${i}`,
+    }));
+
+    async function runStreaming(throttle: boolean | number) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const manager = new StreamManager<any>(new MessageTupleManager(), {
+        throttle,
+      });
+      let setMessagesCalls = 0;
+      let copiedElements = 0;
+      const start = performance.now();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (manager as any).enqueue(
+        async () =>
+          (async function* () {
+            for (let i = 0; i < totalTokens; i += 1) {
+              yield {
+                event: "messages" as const,
+                data: [
+                  { id: "ai-stream", type: "AIMessageChunk", content: "tok " },
+                  {},
+                ],
+              };
+              if ((i + 1) % burstSize === 0) {
+                await vi.advanceTimersByTimeAsync(16);
+              }
+            }
+          })(),
+        {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          getMessages: (values: any) => values.messages ?? [],
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          setMessages: (current: any, msgs: any[]) => {
+            setMessagesCalls += 1;
+            copiedElements += msgs.length;
+            return { ...current, messages: msgs };
+          },
+          initialValues: { messages: initialMessages },
+          callbacks: {},
+          onSuccess: () => undefined,
+          onError: (e: unknown) => {
+            throw e;
+          },
+        }
+      );
+      const ms = performance.now() - start;
+      const finalContent = manager.values?.messages.at(-1)?.content;
+      return { setMessagesCalls, copiedElements, ms, finalContent };
+    }
+
+    const unthrottled = await runStreaming(false);
+    const throttledTrue = await runStreaming(true);
+    const throttled16 = await runStreaming(16);
+
+    console.table([
+      {
+        mode: "throttle: false",
+        setMessagesCalls: unthrottled.setMessagesCalls,
+        copiedElements: unthrottled.copiedElements,
+        ms: Math.round(unthrottled.ms * 10) / 10,
+      },
+      {
+        mode: "throttle: true",
+        setMessagesCalls: throttledTrue.setMessagesCalls,
+        copiedElements: throttledTrue.copiedElements,
+        ms: Math.round(throttledTrue.ms * 10) / 10,
+      },
+      {
+        mode: "throttle: 16",
+        setMessagesCalls: throttled16.setMessagesCalls,
+        copiedElements: throttled16.copiedElements,
+        ms: Math.round(throttled16.ms * 10) / 10,
+      },
+    ]);
+
+    const expected = "tok ".repeat(totalTokens);
+    expect(unthrottled.finalContent).toBe(expected);
+    expect(throttledTrue.finalContent).toBe(expected);
+    expect(throttled16.finalContent).toBe(expected);
+
+    expect(unthrottled.setMessagesCalls).toBe(totalTokens);
+    expect(throttledTrue.setMessagesCalls).toBeLessThanOrEqual(
+      totalTokens / burstSize + 1
+    );
+    expect(throttled16.setMessagesCalls).toBeLessThanOrEqual(
+      totalTokens / burstSize + 1
+    );
+  });
 });

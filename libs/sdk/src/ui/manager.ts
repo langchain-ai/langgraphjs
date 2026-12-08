@@ -257,6 +257,16 @@ export class StreamManager<
 
   private listeners = new Set<() => void>();
 
+  private flushScheduled: ReturnType<typeof batchCalls> | null = null;
+
+  private suppressNotify = false;
+
+  private flushPending: (() => void) | null = null;
+
+  private discardPending: (() => void) | null = null;
+
+  private hasPending: (() => boolean) | null = null;
+
   private throttle: number | boolean;
 
   private filterSubagentMessages: boolean;
@@ -288,6 +298,20 @@ export class StreamManager<
       version: 0,
     };
     this.throttle = options.throttle;
+    if (this.throttle !== false) {
+      this.flushScheduled = batchCalls(
+        () => {
+          this.suppressNotify = true;
+          try {
+            this.flushPending?.();
+          } finally {
+            this.suppressNotify = false;
+          }
+          this.emitListeners();
+        },
+        this.throttle === true ? 0 : this.throttle
+      );
+    }
     this.filterSubagentMessages = options.filterSubagentMessages ?? false;
     this.toMessage = options.toMessage ?? toMessageDict;
     this.keepKeys = options.keepKeys;
@@ -570,24 +594,26 @@ export class StreamManager<
     this.notifyListeners();
   };
 
-  private notifyListeners = () => {
+  private emitListeners = () => {
     this.listeners.forEach((listener) => listener());
   };
 
-  subscribe = (listener: () => void): (() => void) => {
-    if (this.throttle === false) {
-      this.listeners.add(listener);
-      return () => this.listeners.delete(listener);
+  private notifyListeners = () => {
+    if (this.suppressNotify) return;
+    if (this.flushScheduled != null) {
+      if (this.listeners.size > 0) this.flushScheduled.schedule();
+      return;
     }
+    this.emitListeners();
+  };
 
-    const throttled = batchCalls(
-      listener,
-      this.throttle === true ? 0 : this.throttle
-    );
-    this.listeners.add(throttled.schedule);
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
     return () => {
-      throttled.cancel();
-      this.listeners.delete(throttled.schedule);
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && !this.hasPending?.()) {
+        this.flushScheduled?.cancel();
+      }
     };
   };
 
@@ -619,6 +645,7 @@ export class StreamManager<
       | ((prev: StateType | null, kind: "stream" | "stop") => StateType | null),
     kind: "stream" | "stop" = "stream"
   ) => {
+    this.flushPending?.();
     const [prevValues, prevKind] = this.state.values ?? [null, "stream"];
     const nextValues =
       typeof values === "function" ? values(prevValues, prevKind) : values;
@@ -632,9 +659,10 @@ export class StreamManager<
     return (
       update: Partial<StateType> | ((prev: StateType) => Partial<StateType>)
     ) => {
-      // Publish any pending re-parse first, so it can't later overwrite this
-      // update
+      // Publish any pending re-parse or coalesced message updates first, so
+      // they can't later overwrite this update
       this.messages.flush();
+      this.flushPending?.();
 
       const stateValues = (this.state.values ?? [null, "stream"])[0];
       const prev = {
@@ -729,6 +757,7 @@ export class StreamManager<
     try {
       this.queueSize = Math.max(0, this.queueSize - 1);
       this.#epoch += 1;
+      const runEpoch = this.#epoch;
       this.setState({ isLoading: true, error: undefined });
       // clear() and stop() replace abortRef, so the run keeps its own.
       this.abortRef = abort;
@@ -771,15 +800,23 @@ export class StreamManager<
       // Subagent messages kept in the main stream (`filterSubagentMessages` off)
       const subagentMessageIds = new Set<string>();
 
-      const applyMessage = (messageId: string, { updateOnly = false } = {}) => {
-        const readCopy = readCopies.get(messageId);
-        if (readCopy != null) {
-          // Once it is gone, as after a replayed removal of all messages, its
-          // chunks build it again.
-          if (shownMessages().includes(readCopy)) return;
-          readCopies.delete(messageId);
+      const applyBatch = (entries: ReadonlyArray<[string, boolean]>) => {
+        if (entries.length === 0 || this.#epoch !== runEpoch) return;
+
+        const active: Array<[string, boolean]> = [];
+        let currentShown: Message[] | undefined;
+        for (const [messageId, updateOnly] of entries) {
+          const readCopy = readCopies.get(messageId);
+          if (readCopy != null) {
+            // Once it is gone, as after a replayed removal of all messages, its
+            // chunks build it again.
+            currentShown ??= shownMessages();
+            if (currentShown.includes(readCopy)) continue;
+            readCopies.delete(messageId);
+          }
+          active.push([messageId, updateOnly]);
         }
-        const isFromSubagent = subagentMessageIds.has(messageId);
+        if (active.length === 0) return;
 
         this.setStreamValues((streamValues) => {
           const values = {
@@ -789,68 +826,145 @@ export class StreamManager<
 
           // Assumption: we're concatenating the message
           let messages = options.getMessages(values).slice();
-          const chunk = this.messages.get(messageId)?.chunk;
-          if (!chunk) return values;
+          let indexById: Map<string, number> | undefined;
+          let changed = false;
 
-          // Placed by id, since later events can move or remove a message and
-          // a join from a checkpoint resends ones the loaded state holds. The
-          // search starts at the end, where a streamed message usually is.
-          let index = messages.length - 1;
-          while (index >= 0 && messages[index].id !== messageId) index -= 1;
+          for (const [messageId, updateOnly] of active) {
+            const chunk = this.messages.get(messageId)?.chunk;
+            if (!chunk) continue;
 
-          if (chunk.getType() === "remove") {
-            // Check for special REMOVE_ALL_MESSAGES sentinel
-            if (chunk.id === REMOVE_ALL_MESSAGES) {
-              // Clear all messages when __remove_all__ is received
-              messages = [];
-            } else if (index !== -1) {
-              messages.splice(index, 1);
-            }
-          } else {
-            // A refresh never brings back a message removed since.
-            if (index === -1 && updateOnly) return values;
-            const msgDict = this.toMessage(chunk) as Message;
-            messages[index === -1 ? messages.length : index] = msgDict;
-
-            // Track subagents from AI messages with tool calls (main agent only)
-            if (
-              !isFromSubagent &&
-              msgDict.type === "ai" &&
-              "tool_calls" in msgDict &&
-              Array.isArray(msgDict.tool_calls)
-            ) {
-              this.subagentManager.registerFromToolCalls(
-                msgDict.tool_calls,
-                msgDict.id as string | undefined
-              );
+            let index: number;
+            if (indexById != null) {
+              index = indexById.get(messageId) ?? -1;
+            } else if (active.length > 4) {
+              indexById = new Map<string, number>();
+              for (let i = 0; i < messages.length; i += 1) {
+                const id = messages[i].id;
+                if (id != null) indexById.set(id, i);
+              }
+              index = indexById.get(messageId) ?? -1;
+            } else {
+              // Placed by id, since later events can move or remove a message and
+              // a join from a checkpoint resends ones the loaded state holds. The
+              // search starts at the end, where a streamed message usually is.
+              index = messages.length - 1;
+              while (index >= 0 && messages[index].id !== messageId) index -= 1;
             }
 
-            // Complete subagents when tool messages arrive (main agent only)
-            if (
-              !isFromSubagent &&
-              msgDict.type === "tool" &&
-              "tool_call_id" in msgDict
-            ) {
-              const tcId = msgDict.tool_call_id as string;
-              const content =
-                typeof msgDict.content === "string"
-                  ? msgDict.content
-                  : JSON.stringify(msgDict.content);
-              const status =
-                "status" in msgDict && msgDict.status === "error"
-                  ? "error"
-                  : "success";
-              this.subagentManager.processToolMessage(tcId, content, status);
+            if (chunk.getType() === "remove") {
+              // Check for special REMOVE_ALL_MESSAGES sentinel
+              if (chunk.id === REMOVE_ALL_MESSAGES) {
+                // Clear all messages when __remove_all__ is received
+                messages = [];
+                indexById = undefined;
+              } else if (index !== -1) {
+                messages.splice(index, 1);
+                indexById = undefined;
+              }
+              changed = true;
+            } else {
+              // A refresh never brings back a message removed since.
+              if (index === -1 && updateOnly) continue;
+              const msgDict = this.toMessage(chunk) as Message;
+              const targetIndex = index === -1 ? messages.length : index;
+              messages[targetIndex] = msgDict;
+              indexById?.set(messageId, targetIndex);
+              changed = true;
+
+              const isFromSubagent = subagentMessageIds.has(messageId);
+              // Track subagents from AI messages with tool calls (main agent only)
+              if (
+                !isFromSubagent &&
+                msgDict.type === "ai" &&
+                "tool_calls" in msgDict &&
+                Array.isArray(msgDict.tool_calls)
+              ) {
+                this.subagentManager.registerFromToolCalls(
+                  msgDict.tool_calls,
+                  msgDict.id as string | undefined
+                );
+              }
+
+              // Complete subagents when tool messages arrive (main agent only)
+              if (
+                !isFromSubagent &&
+                msgDict.type === "tool" &&
+                "tool_call_id" in msgDict
+              ) {
+                const tcId = msgDict.tool_call_id as string;
+                const content =
+                  typeof msgDict.content === "string"
+                    ? msgDict.content
+                    : JSON.stringify(msgDict.content);
+                const status =
+                  "status" in msgDict && msgDict.status === "error"
+                    ? "error"
+                    : "success";
+                this.subagentManager.processToolMessage(tcId, content, status);
+              }
             }
           }
 
-          return options.setMessages(values, messages);
+          return changed ? options.setMessages(values, messages) : values;
         });
       };
 
+      const pendingMessages = new Map<string, boolean>();
+
+      const flushPendingMessages = () => {
+        if (pendingMessages.size === 0) return;
+        const entries = [...pendingMessages];
+        pendingMessages.clear();
+        applyBatch(entries);
+      };
+
+      this.flushPending = flushPendingMessages;
+      this.discardPending = () => {
+        pendingMessages.clear();
+      };
+      this.hasPending = () => pendingMessages.size > 0;
+
+      const queueMessage = (messageId: string, updateOnly: boolean) => {
+        const prev = pendingMessages.get(messageId);
+        pendingMessages.set(
+          messageId,
+          prev === undefined ? updateOnly : prev && updateOnly
+        );
+        this.flushScheduled?.schedule();
+      };
+
+      const applyMessage = (messageId: string, { updateOnly = false } = {}) => {
+        const readCopy = readCopies.get(messageId);
+        if (readCopy != null) {
+          if (shownMessages().includes(readCopy)) return;
+          readCopies.delete(messageId);
+        }
+        const chunk = this.messages.get(messageId)?.chunk;
+        if (!chunk) return;
+
+        if (this.throttle === false) {
+          applyBatch([[messageId, updateOnly]]);
+          return;
+        }
+        if (chunk.getType() === "remove") {
+          flushPendingMessages();
+          applyBatch([[messageId, updateOnly]]);
+          return;
+        }
+        queueMessage(messageId, updateOnly);
+      };
+
       // Re-publish messages whose tool calls were re-parsed on the timer
-      this.messages.onRefresh = (ids) =>
-        ids.forEach((id) => applyMessage(id, { updateOnly: true }));
+      this.messages.onRefresh = (ids) => {
+        if (ids.length === 0) return;
+        if (this.throttle === false) {
+          applyBatch(ids.map((id) => [id, true]));
+          return;
+        }
+        for (const id of ids) {
+          applyMessage(id, { updateOnly: true });
+        }
+      };
 
       let streamError: StreamError | undefined;
       // A stop ends the wait for the first event at once, also when the
@@ -873,6 +987,7 @@ export class StreamManager<
         }
 
         if (event === "metadata" && sawEvent) {
+          pendingMessages.clear();
           this.messages.startReplay();
           this.subagentManager.startReplay();
           this.setStreamValues(attemptValues);
@@ -895,10 +1010,12 @@ export class StreamManager<
         if (event === "metadata") options.callbacks.onMetadataEvent?.(data);
         if (event === "events") options.callbacks.onLangChainEvent?.(data);
         if (event.startsWith("lifecycle|")) {
+          flushPendingMessages();
           this.subagentManager.applyLifecycle(data);
         }
 
         if (this.matchEventType("updates", event, data)) {
+          flushPendingMessages();
           options.callbacks.onUpdateEvent?.(data, { namespace, mutate });
 
           if (namespace == null) {
@@ -1023,6 +1140,7 @@ export class StreamManager<
         if (event === "values" || event.startsWith("values|")) {
           // Check if this is a subgraph values event (for namespace mapping and values)
           if (namespace && isSubagentNamespace(namespace)) {
+            flushPendingMessages();
             const namespaceId = extractToolCallIdFromNamespace(namespace);
             if (namespaceId && this.filterSubagentMessages) {
               const valuesData = data as Record<string, unknown>;
@@ -1049,9 +1167,10 @@ export class StreamManager<
               );
             }
           } else if (namespace == null) {
-            // Publish any pending re-parse first, so it can't later overwrite
-            // the messages in these values
+            // Publish any pending re-parse or coalesced message updates first,
+            // so they can't later overwrite the messages in these values
             this.messages.flush();
+            flushPendingMessages();
 
             // A run's `values` carry its interrupts too, so the ones its
             // `updates` sent before them go with an earlier run's.
@@ -1105,6 +1224,7 @@ export class StreamManager<
           // If filtering is enabled and this is a subagent message,
           // add it to the subagent's messages instead of the main stream
           if (this.filterSubagentMessages && isFromSubagent && toolCallId) {
+            flushPendingMessages();
             // deepagents names the subagent's `task` call on its tokens, and
             // on those of every graph that runs inside it, so it names a
             // top-level subagent, whose namespace ends at the first `tools:`.
@@ -1149,6 +1269,7 @@ export class StreamManager<
       void events.return?.(undefined)?.catch(() => undefined);
 
       this.messages.flush();
+      flushPendingMessages();
       if (streamError != null) throw streamError;
 
       // Skip onSuccess when the stream was aborted (e.g., by multitask interrupt).
@@ -1173,10 +1294,18 @@ export class StreamManager<
         await options.onError?.(error);
       }
     } finally {
-      // Publish any pending refresh for this run (e.g. after an abort), then
-      // detach so it can't publish into a later run's state
+      // Publish any pending refresh or coalesced message updates for this run
+      // (e.g. after an abort), then detach so they can't publish into a later
+      // run's state
       this.messages.flush();
+      this.flushPending?.();
       this.messages.onRefresh = undefined;
+      this.flushPending = null;
+      this.discardPending = null;
+      this.hasPending = null;
+      if (this.listeners.size === 0) {
+        this.flushScheduled?.cancel();
+      }
       this.setState({ isLoading: false });
       this.abortRef = new AbortController();
       options.onFinish?.();
@@ -1293,6 +1422,8 @@ export class StreamManager<
   ): Promise<void> => {
     const wasLoading = this.isLoading;
     const epoch = this.#epoch;
+    this.messages.flush();
+    this.flushPending?.();
     this.abortRef.abort();
     this.abortRef = new AbortController();
 
@@ -1332,6 +1463,12 @@ export class StreamManager<
 
   clear = () => {
     this.#epoch += 1;
+
+    // Discard any pending coalesced message updates before clearing state
+    this.discardPending?.();
+    if (this.listeners.size === 0) {
+      this.flushScheduled?.cancel();
+    }
 
     // Cancel any running streams
     this.abortRef.abort();

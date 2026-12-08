@@ -3276,4 +3276,559 @@ describe("StreamManager", () => {
       ]);
     });
   });
+
+  describe("coalesced message updates when throttled", () => {
+    type MessageState = { messages: Message[] };
+
+    const token = (id: string, content: string) => ({
+      event: "messages" as const,
+      data: [{ id, type: "AIMessageChunk", content }, {}],
+    });
+
+    it("coalesces a burst of tokens into one setMessages call per flush when throttle is true", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: true }
+        );
+        const listener = vi.fn();
+        manager.subscribe(listener);
+        const setMessages = vi.fn(
+          (current: MessageState, messages: Message[]) => ({
+            ...current,
+            messages,
+          })
+        );
+
+        let midStreamSetMessages = 0;
+        let midStreamContent: unknown;
+
+        await manager.start(
+          async () =>
+            (async function* () {
+              for (let i = 0; i < 50; i += 1) yield token("ai-1", "a");
+              await vi.advanceTimersByTimeAsync(0);
+              midStreamSetMessages = setMessages.mock.calls.length;
+              midStreamContent = manager.values?.messages.at(-1)?.content;
+
+              for (let i = 0; i < 50; i += 1) yield token("ai-1", "b");
+              await vi.advanceTimersByTimeAsync(0);
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages,
+            initialValues: {
+              messages: [{ id: "h1", type: "human", content: "hi" }],
+            },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(midStreamSetMessages).toBe(1);
+        expect(midStreamContent).toBe("a".repeat(50));
+        expect(setMessages).toHaveBeenCalledTimes(2);
+        expect(manager.values?.messages.at(-1)?.content).toBe(
+          "a".repeat(50) + "b".repeat(50)
+        );
+        expect(listener.mock.calls.length).toBeGreaterThanOrEqual(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("preserves synchronous per-token setMessages when throttle is false", async () => {
+      const manager = new StreamManager<MessageState>(
+        new MessageTupleManager(),
+        { throttle: false }
+      );
+      const setMessages = vi.fn(
+        (current: MessageState, messages: Message[]) => ({
+          ...current,
+          messages,
+        })
+      );
+
+      await manager.start(
+        async () =>
+          createMockStream([
+            token("ai-1", "a"),
+            token("ai-1", "b"),
+            token("ai-1", "c"),
+          ]) as never,
+        {
+          getMessages: (v) => v.messages ?? [],
+          setMessages,
+          initialValues: { messages: [] },
+          callbacks: {},
+          onSuccess: () => undefined,
+          onError: (e) => {
+            throw e;
+          },
+        }
+      );
+
+      expect(setMessages).toHaveBeenCalledTimes(3);
+      expect(manager.values?.messages.at(-1)?.content).toBe("abc");
+    });
+
+    it("preserves insertion order across multiple messages in a single coalesced batch", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 50 }
+        );
+        const setMessages = vi.fn(
+          (current: MessageState, messages: Message[]) => ({
+            ...current,
+            messages,
+          })
+        );
+
+        await manager.start(
+          async () =>
+            createMockStream([
+              token("ai-1", "first-"),
+              token("ai-2", "second-"),
+              token("ai-1", "more"),
+              token("ai-2", "more"),
+            ]) as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages,
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(setMessages).toHaveBeenCalledTimes(1);
+        expect(
+          manager.values?.messages.map((m) => [m.id, m.content])
+        ).toEqual([
+          ["ai-1", "first-more"],
+          ["ai-2", "second-more"],
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("flushes pending tokens before values and interrupt-only values events", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let afterInterrupt: MessageState | null = null;
+        let afterFullValues: MessageState | null = null;
+
+        await manager.start(
+          async () =>
+            (async function* () {
+              yield token("ai-1", "hel");
+              yield token("ai-1", "lo");
+              yield {
+                event: "values" as const,
+                data: {
+                  __interrupt__: [{ id: "int-1", value: "approve?" }],
+                  messages: [],
+                },
+              };
+              afterInterrupt = manager.values;
+
+              yield token("ai-2", "stale");
+              yield {
+                event: "values" as const,
+                data: {
+                  messages: [
+                    { id: "ai-1", type: "ai", content: "authoritative" },
+                  ],
+                },
+              };
+              await vi.advanceTimersByTimeAsync(200);
+              afterFullValues = manager.values;
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(
+          (afterInterrupt as MessageState | null)?.messages.map((m) => [
+            m.id,
+            m.content,
+          ])
+        ).toEqual([["ai-1", "hello"]]);
+        expect(
+          (afterFullValues as MessageState | null)?.messages.map((m) => [
+            m.id,
+            m.content,
+          ])
+        ).toEqual([["ai-1", "authoritative"]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("flushes pending tokens before updates and mutate without overwriting mutate later", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let seenInUpdate: Message[] | undefined;
+        let afterTimer: Message[] | undefined;
+
+        await manager.start(
+          async () =>
+            (async function* () {
+              yield token("ai-1", "hel");
+              yield token("ai-1", "lo");
+              yield { event: "updates" as const, data: { agent: {} } };
+              await vi.advanceTimersByTimeAsync(200);
+              afterTimer = manager.values?.messages;
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {
+              onUpdateEvent: (_data, { mutate }) => {
+                seenInUpdate = manager.values?.messages;
+                mutate({
+                  messages: [{ id: "ai-1", type: "ai", content: "mutated" }],
+                });
+              },
+            },
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(seenInUpdate?.map((m) => [m.id, m.content])).toEqual([
+          ["ai-1", "hello"],
+        ]);
+        expect(afterTimer?.map((m) => [m.id, m.content])).toEqual([
+          ["ai-1", "mutated"],
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("discards pending tokens on a metadata retry reset", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let afterRetryTimer: Message[] | undefined;
+
+        await manager.start(
+          async () =>
+            (async function* () {
+              yield { event: "metadata" as const, data: { run_id: "r1" } };
+              yield token("ai-failed", "partial");
+              yield { event: "metadata" as const, data: { run_id: "r1" } };
+              await vi.advanceTimersByTimeAsync(200);
+              afterRetryTimer = manager.values?.messages;
+              yield token("ai-ok", "clean");
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: {
+              messages: [{ id: "h1", type: "human", content: "hi" }],
+            },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(afterRetryTimer).toBeUndefined();
+        expect(
+          manager.values?.messages.map((m) => [m.id, m.content])
+        ).toEqual([
+          ["h1", "hi"],
+          ["ai-ok", "clean"],
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("flushes pending tokens before error, stop, and onSuccess/onFinish", async () => {
+      vi.useFakeTimers();
+      try {
+        const errManager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let seenOnError: unknown;
+        await errManager.start(
+          async () =>
+            createMockStream([
+              token("ai-1", "before-err"),
+              { event: "error" as const, data: { message: "boom" } },
+            ]) as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: () => {
+              seenOnError = errManager.values?.messages.at(-1)?.content;
+            },
+          }
+        );
+        expect(seenOnError).toBe("before-err");
+
+        const stopManager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let release!: () => void;
+        let markYielded!: () => void;
+        const yielded = new Promise<void>((r) => {
+          markYielded = r;
+        });
+        let seenOnStop: unknown;
+        const pendingRun = stopManager.start(
+          async () =>
+            (async function* () {
+              yield token("ai-1", "before-stop");
+              await new Promise<void>((r) => {
+                release = r;
+                markYielded();
+              });
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: vi.fn(),
+          }
+        );
+        await yielded;
+        await stopManager.stop(
+          { messages: [] },
+          {
+            onStop: () => {
+              seenOnStop = stopManager.values?.messages.at(-1)?.content;
+            },
+          }
+        );
+        release();
+        await pendingRun;
+        expect(seenOnStop).toBe("before-stop");
+
+        const okManager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let seenOnSuccess: unknown;
+        let seenOnFinish: unknown;
+        await okManager.start(
+          async () => createMockStream([token("ai-1", "done")]) as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => {
+              seenOnSuccess = okManager.values?.messages.at(-1)?.content;
+            },
+            onFinish: () => {
+              seenOnFinish = okManager.values?.messages.at(-1)?.content;
+            },
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+        expect(seenOnSuccess).toBe("done");
+        expect(seenOnFinish).toBe("done");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("discards pending tokens on clear so a later timer does not restore them", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: 100 }
+        );
+        let release!: () => void;
+        let markYielded!: () => void;
+        const yielded = new Promise<void>((r) => {
+          markYielded = r;
+        });
+        const run = manager.start(
+          async () =>
+            (async function* () {
+              yield token("ai-1", "queued");
+              await new Promise<void>((r) => {
+                release = r;
+                markYielded();
+              });
+            })() as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: vi.fn(),
+          }
+        );
+        await yielded;
+        manager.clear();
+        release();
+        await run;
+        await vi.advanceTimersByTimeAsync(200);
+
+        expect(manager.values).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("flushes pending parent tool_calls before subagent events when filterSubagentMessages is true", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          {
+            throttle: 100,
+            filterSubagentMessages: true,
+            subagentToolNames: ["task"],
+          }
+        );
+
+        await manager.start(
+          async () =>
+            createMockStream([
+              {
+                event: "messages" as const,
+                data: [
+                  {
+                    id: "ai-1",
+                    type: "ai",
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "call_1",
+                        name: "task",
+                        args: {
+                          subagent_type: "researcher",
+                          description: "Investigate",
+                        },
+                      },
+                    ],
+                  },
+                  {},
+                ],
+              },
+              {
+                event: "messages|tools:sub-ns-1" as const,
+                data: [
+                  { id: "sub-ai-1", type: "ai", content: "working" },
+                  { lc_subagent_tool_call_id: "call_1" },
+                ],
+              },
+            ]) as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [] },
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        const subagent = manager.getSubagent("call_1");
+        expect(subagent).toBeDefined();
+        expect(subagent?.messages).toHaveLength(1);
+        expect(subagent?.messages[0]?.content).toBe("working");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("handles REMOVE_ALL_MESSAGES and readCopies rebuild under throttle: true", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<MessageState>(
+          new MessageTupleManager(),
+          { throttle: true }
+        );
+        const human: Message = { id: "h1", type: "human", content: "hi" };
+        const saved: Message = { id: "ai-1", type: "ai", content: "original" };
+
+        await manager.start(
+          async () =>
+            createMockStream([
+              {
+                event: "messages" as const,
+                data: [{ id: "__remove_all__", type: "remove", content: "" }, {}],
+              },
+              { event: "messages" as const, data: [human, {}] },
+              token("ai-1", "rebuilt"),
+            ]) as never,
+          {
+            getMessages: (v) => v.messages ?? [],
+            setMessages: (current, messages) => ({ ...current, messages }),
+            initialValues: { messages: [human, saved] },
+            isReplaying: true,
+            callbacks: {},
+            onSuccess: () => undefined,
+            onError: (e) => {
+              throw e;
+            },
+          }
+        );
+
+        expect(
+          manager.values?.messages.map((m) => [m.id, m.content])
+        ).toEqual([
+          ["h1", "hi"],
+          ["ai-1", "rebuilt"],
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });
