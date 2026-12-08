@@ -1,11 +1,17 @@
 import { AsyncCaller, AsyncCallerParams } from "../utils/async_caller.js";
 import { getEnvironmentVariable } from "../utils/env.js";
+import { isNetworkError } from "../utils/error.js";
 import { mergeSignals } from "../utils/signals.js";
-import { BytesLineDecoder, SSEDecoder } from "../utils/sse.js";
+import {
+  BytesLineDecoder,
+  SSEDecoder,
+  isSSEControlPart,
+} from "../utils/sse.js";
 import {
   streamWithRetry,
   idleReconnectStream,
   type IdleReconnectMode,
+  type StreamWithRetryOptions,
   StreamRequestParams,
   DEFAULT_IDLE_RECONNECT,
 } from "../utils/stream.js";
@@ -233,7 +239,8 @@ export class BaseClient {
 
   protected prepareFetchOptions(
     path: string,
-    options?: RequestInit & {
+    options?: Omit<RequestInit, "headers"> & {
+      headers?: HeadersInit | Record<string, HeaderValue>;
       json?: unknown;
       params?: Record<string, unknown>;
       timeoutMs?: number | null;
@@ -305,6 +312,7 @@ export class BaseClient {
     return [targetUrl, mutatedOptions];
   }
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
     path: string,
     options: RequestInit & {
@@ -316,6 +324,7 @@ export class BaseClient {
     }
   ): Promise<[T, Response]>;
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
     path: string,
     options?: RequestInit & {
@@ -328,7 +337,48 @@ export class BaseClient {
     }
   ): Promise<T>;
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
+    path: string,
+    options?: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse?: boolean;
+      dedupe?: boolean;
+    }
+  ): Promise<T | [T, Response]> {
+    return this.request<T>(
+      path,
+      options as Parameters<BaseClient["request"]>[1]
+    );
+  }
+
+  protected async request<T>(
+    path: string,
+    options: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse: true;
+    }
+  ): Promise<[T, Response]>;
+
+  protected async request<T>(
+    path: string,
+    options?: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse?: false;
+      dedupe?: boolean;
+    }
+  ): Promise<T>;
+
+  protected async request<T>(
     path: string,
     options?: RequestInit & {
       json?: unknown;
@@ -434,12 +484,13 @@ export class BaseClient {
     json?: unknown;
     maxRetries?: number;
     idleReconnect?: IdleReconnectMode;
-    onReconnect?: (options: {
-      attempt: number;
-      lastEventId?: string;
-      cause: unknown;
-    }) => void;
+    reconnectDelayMs?: StreamWithRetryOptions["reconnectDelayMs"];
+    onReconnect?: StreamWithRetryOptions["onReconnect"];
+    onConnected?: StreamWithRetryOptions["onConnected"];
+    fallbackReconnectPath?: StreamWithRetryOptions["fallbackReconnectPath"];
     onInitialResponse?: (response: Response) => void | Promise<void>;
+    onEvent?: (event: T) => void;
+    keep?: (event: T) => boolean;
   }): AsyncGenerator<T> {
     const makeRequest = async (reconnectParams?: StreamRequestParams) => {
       const requestEndpoint = reconnectParams?.reconnectPath || config.endpoint;
@@ -448,8 +499,11 @@ export class BaseClient {
       const method = isReconnect ? "GET" : config.method || "GET";
 
       const requestHeaders =
-        isReconnect && reconnectParams?.lastEventId
-          ? { ...config.headers, "Last-Event-ID": reconnectParams.lastEventId }
+        isReconnect && reconnectParams?.lastEventId !== undefined
+          ? {
+              ...config.headers,
+              "Last-Event-ID": reconnectParams.lastEventId || null,
+            }
           : config.headers;
 
       // oxlint-disable-next-line prefer-const -- init is reassigned by onRequest hook
@@ -458,7 +512,9 @@ export class BaseClient {
         timeoutMs: null,
         signal: config.signal,
         headers: requestHeaders,
-        params: config.params,
+        params: isReconnect
+          ? paramsMissingFrom(requestEndpoint, config.params)
+          : config.params,
         json: isReconnect ? undefined : config.json,
       });
 
@@ -487,22 +543,75 @@ export class BaseClient {
         ? lines.pipeThrough(idleReconnectStream({ mode: idleMode }))
         : lines;
       const stream: ReadableStream<T> = watched.pipeThrough(
-        SSEDecoder()
+        SSEDecoder(reconnectParams?.lastEventId)
       ) as ReadableStream<T>;
 
       return { response, stream };
     };
 
-    yield* streamWithRetry(makeRequest, {
+    let runEnded = false;
+    const isRunActive = async (reconnectPath: string) => {
+      const runPath = RUN_STREAM_PATH.exec(reconnectPath)?.[1];
+      if (runEnded || !runPath) return false;
+      // Network errors, timeouts, 429s and 5xxs usually mean the server is
+      // restarting or mid-deploy, so they are handled like a dropped
+      // connection. Any other failure ends the stream as before.
+      let status: number;
+      let run: { status?: unknown } | null | undefined;
+      try {
+        const [url, prepared] = this.prepareFetchOptions(runPath, {
+          headers: {
+            ...config.headers,
+            "Last-Event-ID": null,
+            Accept: "application/json",
+          },
+          signal: config.signal,
+        });
+        const init = this.onRequest
+          ? await this.onRequest(url, prepared)
+          : prepared;
+        const response = await this.asyncCaller.fetchOnce(url.toString(), init);
+        const body = await response.text();
+        status = response.status;
+        run = response.ok ? JSON.parse(body) : undefined;
+      } catch (error) {
+        if (
+          isNetworkError(error) ||
+          (error as Error)?.name === "TimeoutError"
+        ) {
+          throw error;
+        }
+        return false;
+      }
+      if (status === 429 || status >= 500) {
+        throw new Error(`Run status check failed with HTTP ${status}`);
+      }
+      return run?.status === "pending" || run?.status === "running";
+    };
+
+    for await (const part of streamWithRetry(makeRequest, {
       maxRetries: config.maxRetries ?? DEFAULT_MAX_RECONNECT_ATTEMPTS,
+      reconnectDelayMs: config.reconnectDelayMs,
       signal: config.signal,
       onReconnect: config.onReconnect,
-    });
+      onConnected: config.onConnected,
+      fallbackReconnectPath: config.fallbackReconnectPath,
+      isRunActive,
+    })) {
+      if (part.event === "end" || part.event === "error") runEnded = true;
+      if (!isSSEControlPart(part) && (config.keep?.(part) ?? true)) {
+        config.onEvent?.(part);
+        yield part.id === "" ? { ...part, id: undefined } : part;
+      }
+    }
   }
 }
 
 export const REGEX_RUN_METADATA =
   /(\/threads\/(?<thread_id>.+))?\/runs\/(?<run_id>.+)/;
+
+const RUN_STREAM_PATH =
+  /^((?:\/[^/?]+)*\/threads\/[^/?]+\/runs\/[^/?]+)\/stream(?:\?|$)/;
 
 export function getRunMetadataFromResponse(
   response: Response
@@ -559,4 +668,20 @@ function serializeHeaders(headers: RequestInit["headers"]): string {
     .sort()
     .map((name) => `${name}:${normalized[name]}`)
     .join("\n");
+}
+
+/**
+ * The params a reconnect still has to send: a server's `Location` usually
+ * keeps the request's query, and re-sending a param it already has would
+ * repeat it once more on every reconnect.
+ */
+function paramsMissingFrom(
+  endpoint: string,
+  params: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!params) return params;
+  const query = new URLSearchParams(endpoint.split("?")[1]);
+  return Object.fromEntries(
+    Object.entries(params).filter(([key]) => !query.has(key))
+  );
 }

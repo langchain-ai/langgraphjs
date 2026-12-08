@@ -38,6 +38,7 @@ import type {
   AnyHeadlessToolImplementation,
   OnToolCallback,
 } from "../headless-tools.js";
+import type { RunEndReason } from "./orchestrator.js";
 
 /**
  * Represents a tool call that initiated a subagent.
@@ -320,7 +321,7 @@ export interface SubagentStreamInterface<
   /** Tool call ID of parent subagent (for nested subagents) */
   parentId: string | null;
 
-  /** Nesting depth (0 = called by main agent, 1 = called by subagent, etc.) */
+  /** Nesting depth (1 = called by the main agent, 2 = called by a subagent, etc.) */
   depth: number;
 
   /** When the subagent started */
@@ -1208,6 +1209,11 @@ export interface UseStreamOptions<
    * Provides a mutate function to update the stream state immediately
    * without requiring a server roundtrip.
    *
+   * Stopping a running stream then reads the thread's state again and
+   * applies each update once more on top of it, so a function update runs
+   * twice: first on the stopped stream's values, then on the state the
+   * server kept.
+   *
    * @example
    * ```typescript
    * onStop: ({ mutate }) => {
@@ -1333,6 +1339,12 @@ export interface SubmitOptions<
   interruptAfter?: "*" | string[];
   metadata?: Metadata;
   multitaskStrategy?: MultitaskStrategy;
+  /**
+   * Refuse a resume that answers an interrupt that isn't waiting, instead of
+   * ignoring the answer: the run fails with `UnknownInterruptError` and the
+   * thread stays as it was. A server without strict resume ignores it.
+   */
+  strictResume?: boolean;
   onCompletion?: OnCompletionBehavior;
   onDisconnect?: DisconnectMode;
   feedbackKeys?: string[];
@@ -1350,9 +1362,18 @@ export interface SubmitOptions<
   streamSubgraphs?: boolean;
 
   /**
-   * Mark the stream as resumable. All events emitted during the run will be temporarily persisted
-   * in order to be re-emitted if the stream is re-joined.
-   * @default false
+   * Whether to keep the run's stream events so a client can rejoin the stream
+   * later from a last event ID. Since Agent Server 0.19, the server keeps every
+   * run's events for a limited time (2 minutes by default) regardless of this
+   * flag. On the server side, it only takes effect on the in-memory server used
+   * by `langgraph dev`.
+   *
+   * The client reads it too. Unless `onDisconnect` is set, `true` makes it
+   * `"continue"` and `false` makes it `"cancel"`, so with `false` a
+   * disconnect cancels the run, even on a deployed server. It also lets
+   * `runs.stream` rejoin a dropped stream whose response had no `Location`
+   * header. When not set, it is `true` if runs outlive the page (for example
+   * with `reconnectOnMount`), and `false` otherwise.
    */
   streamResumable?: boolean;
 
@@ -1456,6 +1477,18 @@ export type AnyStreamCustomOptions<
   toMessage?: (chunk: BaseMessage) => Message | BaseMessage;
   tools?: AnyHeadlessToolImplementation[];
   onTool?: OnToolCallback;
+  /**
+   * Show a submit's input at once, unless this is `false`: its messages,
+   * with ids minted for the ones without, and its other keys. A submit with
+   * its own `optimisticValues` shows only those.
+   */
+  optimistic?: boolean;
+  /**
+   * Called when the stream of each run ends: `"interrupt"` when the stream
+   * sent an interrupt, `"stopped"` when it's aborted, as by `stop()` or a
+   * thread switch. `runId` is the one its `metadata` event sent.
+   */
+  onRunEnd?: (run: { runId?: string; reason: RunEndReason }) => void;
 };
 
 export type CustomSubmitOptions<

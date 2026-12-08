@@ -1,5 +1,6 @@
 import { z } from "zod/v3";
 import { extname } from "node:path";
+import { isApiVersionRange } from "./api-version.mjs";
 
 const API_VERSION_PATTERN =
   /^\d+(?:\.\d+){0,2}(?:(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)|(?:[A-Za-z][0-9A-Za-z.-]*))?$/;
@@ -25,9 +26,9 @@ const BaseConfigSchema = z.object({
   _INTERNAL_docker_tag: z.string().optional(),
   api_version: z
     .string()
-    .refine((v) => API_VERSION_PATTERN.test(v), {
+    .refine((v) => API_VERSION_PATTERN.test(v) || isApiVersionRange(v), {
       message:
-        "api_version must be in format major, major.minor, or major.minor.patch with optional prerelease suffix",
+        "api_version must be a version (optionally prerelease) or a ~= / >~= version range",
     })
     .optional(),
   env: z

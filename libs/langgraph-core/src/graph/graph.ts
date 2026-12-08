@@ -164,6 +164,7 @@ export class Branch<
       new RunnableCallable({
         name: "<branch_run>",
         trace: false,
+        bindContext: false,
         func: async (input: IO, config: CallOptions) => {
           try {
             return await this._route(input, config, writer, reader);
@@ -905,7 +906,7 @@ export class CompiledGraph<
     ][]) {
       const displayKey = _escapeMermaidKeywords(key);
       const node = nodeSpec.runnable;
-      const metadata = nodeSpec.metadata ?? {};
+      const metadata = { ...nodeSpec.metadata };
       if (
         this.interruptBefore?.includes(key) &&
         this.interruptAfter?.includes(key)
@@ -915,6 +916,10 @@ export class CompiledGraph<
         metadata.__interrupt = "before";
       } else if (this.interruptAfter?.includes(key)) {
         metadata.__interrupt = "after";
+      }
+      const toolNames = _getToolNames(node);
+      if (toolNames !== undefined) {
+        metadata.__tools = toolNames;
       }
       if (xray) {
         const newXrayValue = typeof xray === "number" ? xray - 1 : xray;
@@ -1113,7 +1118,7 @@ export class CompiledGraph<
     ][]) {
       const displayKey = _escapeMermaidKeywords(key);
       const node = nodeSpec.runnable;
-      const metadata = nodeSpec.metadata ?? {};
+      const metadata = { ...nodeSpec.metadata };
       if (
         this.interruptBefore?.includes(key) &&
         this.interruptAfter?.includes(key)
@@ -1123,6 +1128,10 @@ export class CompiledGraph<
         metadata.__interrupt = "before";
       } else if (this.interruptAfter?.includes(key)) {
         metadata.__interrupt = "after";
+      }
+      const toolNames = _getToolNames(node);
+      if (toolNames !== undefined) {
+        metadata.__tools = toolNames;
       }
       if (xray) {
         const newXrayValue = typeof xray === "number" ? xray - 1 : xray;
@@ -1273,6 +1282,19 @@ function _escapeMermaidKeywords(key: string) {
     return `"${key}"`;
   }
   return key;
+}
+
+// Duck-typed so tool nodes from other packages are covered too.
+function _getToolNames(node: unknown): string[] | undefined {
+  const tools = (node as { tools?: unknown })?.tools;
+  if (
+    !Array.isArray(tools) ||
+    tools.length === 0 ||
+    !tools.every((tool) => typeof tool?.name === "string")
+  ) {
+    return undefined;
+  }
+  return tools.map((tool) => tool.name);
 }
 
 /**

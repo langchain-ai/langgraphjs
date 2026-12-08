@@ -5,6 +5,7 @@ import {
   getBaseImage,
 } from "../docker/docker.mjs";
 import { getConfig } from "../utils/config.mjs";
+import { resolveConfigApiVersion } from "../utils/api-version.mjs";
 import { builder } from "./utils/builder.mjs";
 import { getProjectPath } from "./utils/project.mjs";
 import { $, type Options } from "execa";
@@ -43,7 +44,9 @@ builder
     await getDockerCapabilities();
 
     const projectDir = path.dirname(configPath);
-    const config = getConfig(await fs.readFile(configPath, "utf-8"));
+    const config = await resolveConfigApiVersion(
+      getConfig(await fs.readFile(configPath, "utf-8"))
+    );
 
     const opts: Options = {
       cwd: projectDir,
