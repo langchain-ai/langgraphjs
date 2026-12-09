@@ -150,12 +150,29 @@ export function patchCheckpointMap(
 const combinedSignalSources = new WeakMap<AbortSignal, AbortSignal[]>();
 
 /**
- * Returns the signals a signal from {@link combineAbortSignals} was built from,
- * or the signal itself if it wasn't combined.
+ * Signals that a runner hands to its tasks. A subgraph receives its parent
+ * task's signal through its config, but must not treat it as a caller-supplied
+ * cancel: it also aborts on the parent's sibling failures.
+ */
+const taskAbortSignals = new WeakSet<AbortSignal>();
+
+/**
+ * Marks a signal that Pregel passes to its tasks in their config.
  * @internal
  */
-export function getAbortSignalSources(signal: AbortSignal): AbortSignal[] {
-  return combinedSignalSources.get(signal) ?? [signal];
+export function registerTaskAbortSignal(signal: AbortSignal): void {
+  taskAbortSignals.add(signal);
+}
+
+/**
+ * Unwraps a signal built by {@link combineAbortSignals}, however many times it
+ * was combined, into the signals a caller passed, leaving out task signals.
+ * @internal
+ */
+export function getCallerAbortSignals(signal: AbortSignal): AbortSignal[] {
+  if (taskAbortSignals.has(signal)) return [];
+  const sources = combinedSignalSources.get(signal);
+  return sources ? sources.flatMap(getCallerAbortSignals) : [signal];
 }
 
 /**

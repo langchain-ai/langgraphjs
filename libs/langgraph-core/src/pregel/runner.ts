@@ -8,7 +8,8 @@ import {
 import {
   CachePolicy,
   combineAbortSignals,
-  getAbortSignalSources,
+  getCallerAbortSignals,
+  registerTaskAbortSignal,
   patchConfigurable,
   RetryPolicy,
   TimeoutPolicy,
@@ -37,13 +38,6 @@ import { _runWithRetry, SettledPregelTask } from "./retry.js";
 import { PregelLoop } from "./loop.js";
 
 const PROMISE_ADDED_SYMBOL = Symbol.for("promiseAdded");
-
-/**
- * Signals that a runner hands to its tasks. A subgraph receives its parent
- * task's signal through its config, but must not treat it as a caller-supplied
- * cancel: it also aborts on the parent's sibling failures.
- */
-const taskAbortSignals = new WeakSet<AbortSignal>();
 
 function createPromiseBarrier() {
   const barrier: {
@@ -267,11 +261,7 @@ export class PregelRunner {
     // the inherited external signal already covers the parent's cancellation.
     const inheritedSignal = this.inheritedExternalAbortSignal;
     const callerSignals =
-      inheritedSignal && signal
-        ? getAbortSignalSources(signal).filter(
-            (source) => !taskAbortSignals.has(source)
-          )
-        : [signal];
+      inheritedSignal && signal ? getCallerAbortSignals(signal) : [signal];
     const { signal: externalAbortSignal, dispose: disposeExternalSignal } =
       combineAbortSignals(inheritedSignal, ...callerSignals);
 
@@ -285,7 +275,7 @@ export class PregelRunner {
         timeoutAbortSignal,
         exceptionSignal
       );
-    if (composedAbortSignal) taskAbortSignals.add(composedAbortSignal);
+    if (composedAbortSignal) registerTaskAbortSignal(composedAbortSignal);
     const disposeCombinedSignal = () => {
       disposeComposedSignal?.();
       disposeExternalSignal?.();

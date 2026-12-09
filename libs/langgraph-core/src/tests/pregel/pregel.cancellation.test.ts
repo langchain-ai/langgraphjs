@@ -604,7 +604,12 @@ describe("Pregel AbortSignal in nested invocations", () => {
     }
   );
 
-  it.each(["declared as a node", "invoked inside a node"] as const)(
+  it.each([
+    "declared as a node",
+    "invoked inside a node",
+    "invoked with the node's config",
+    "streamed with streamEvents inside a node",
+  ] as const)(
     "does not abort a subgraph %s when a sibling node fails",
     async (mode) => {
       let childSignalAborted = false;
@@ -630,7 +635,23 @@ describe("Pregel AbortSignal in nested invocations", () => {
           "sub",
           mode === "declared as a node"
             ? child
-            : async (state: typeof State.State) => child.invoke(state)
+            : async (
+                state: typeof State.State,
+                config: LangGraphRunnableConfig
+              ) => {
+                if (mode === "invoked inside a node") return child.invoke(state);
+                if (mode === "invoked with the node's config") {
+                  return child.invoke(state, config);
+                }
+                const events = child.streamEvents(state, {
+                  ...config,
+                  version: "v2",
+                });
+                for await (const _ of events) {
+                  // Drain the stream so the child runs to completion.
+                }
+                return { value: 1 };
+              }
         )
         .addNode("bad", async () => {
           await new Promise((resolve) => {
