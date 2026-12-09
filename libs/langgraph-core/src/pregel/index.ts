@@ -54,6 +54,7 @@ import {
   Command,
   CONFIG_KEY_CHECKPOINTER,
   CONFIG_KEY_NODE_FINISHED,
+  CONFIG_KEY_ABORT_SIGNALS,
   CONFIG_KEY_READ,
   CONFIG_KEY_SEND,
   CONFIG_KEY_STREAM,
@@ -124,6 +125,7 @@ import type {
   Durability,
   GetStateOptions,
   MultipleChannelSubscriptionOptions,
+  PregelAbortSignals,
   PregelExecutableTask,
   PregelInputType,
   PregelInterface,
@@ -143,6 +145,7 @@ import {
 import {
   _coerceToDict,
   combineAbortSignals,
+  getCallerAbortSignals,
   getNewChannelVersions,
   patchCheckpointMap,
   RetryPolicy,
@@ -2446,12 +2449,25 @@ export class Pregel<
 
     const abortController = new AbortController();
 
+    // langchain-core wraps the signal with `AbortSignal.any`, which the runner
+    // can't unwrap, so leave out a parent task's signal here. The parent's
+    // cancellation still reaches the run through the inherited signal.
+    const inheritedSignal = (
+      getConfig()?.configurable?.[CONFIG_KEY_ABORT_SIGNALS] as
+        | PregelAbortSignals
+        | undefined
+    )?.externalAbortSignal;
+    const callerSignals =
+      inheritedSignal && options?.signal
+        ? getCallerAbortSignals(options.signal)
+        : [options?.signal];
+
     const config = {
       recursionLimit: this.config?.recursionLimit,
       ...options,
       // `_streamIterator` runs `ensureLangGraphConfig(this.config, options)`,
       // which merges callbacks.
-      signal: combineAbortSignals(options?.signal, abortController.signal)
+      signal: combineAbortSignals(...callerSignals, abortController.signal)
         .signal,
     };
 
