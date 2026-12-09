@@ -159,47 +159,51 @@ export class PregelRunner {
       maxConcurrency,
     });
 
-    for await (const { task, error, signalAborted } of taskStream) {
-      this._commit(task, error);
-      if (error !== undefined && this.handledExceptions.has(error)) {
-        // Routed to a node-level error handler in this tick; provenance is
-        // checkpointed and the error must not abort the run.
-        continue;
+    try {
+      for await (const { task, error, signalAborted } of taskStream) {
+        this._commit(task, error);
+        if (error !== undefined && this.handledExceptions.has(error)) {
+          // Routed to a node-level error handler in this tick; provenance is
+          // checkpointed and the error must not abort the run.
+          continue;
+        }
+        if (isGraphInterrupt(error)) {
+          graphBubbleUp = isGraphInterrupt(graphBubbleUp)
+            ? new GraphInterrupt([
+                ...graphBubbleUp.interrupts,
+                ...error.interrupts,
+              ])
+            : error;
+        } else if (isGraphBubbleUp(error) && !isGraphInterrupt(graphBubbleUp)) {
+          graphBubbleUp = error;
+        } else if (error && (nodeErrors.size === 0 || !signalAborted)) {
+          /*
+           * The goal here is to capture the exception that causes the graph to terminate early. In
+           * theory it's possible for multiple nodes to throw, so this also handles the edge case of
+           * capturing concurrent exceptions thrown before the node saw an abort. This is checked via
+           * the signalAborted flag, which records the state of the abort signal at the time the node
+           * execution finished.
+           *
+           * There is a case however where one node throws some error causing us to trigger an abort,
+           * which then causes other concurrently executing nodes to throw their own AbortErrors. In
+           * this case we don't care about reporting the abort errors thrown by the other nodes,
+           * because they don't tell the user anything about what caused the graph execution to
+           * terminate early, so we ignore them (and any other errors that occur after the node sees
+           * an abort signal).
+           *
+           * An invalid resume value doesn't abort the other tasks. It's thrown once they finish, so
+           * a task answered in the same resume isn't cut off after its side effects and then run
+           * again with its saved answer.
+           */
+          if (!isInvalidResume(error)) exceptionSignalController.abort();
+          nodeErrors.add(error);
+        }
       }
-      if (isGraphInterrupt(error)) {
-        graphBubbleUp = isGraphInterrupt(graphBubbleUp)
-          ? new GraphInterrupt([
-              ...graphBubbleUp.interrupts,
-              ...error.interrupts,
-            ])
-          : error;
-      } else if (isGraphBubbleUp(error) && !isGraphInterrupt(graphBubbleUp)) {
-        graphBubbleUp = error;
-      } else if (error && (nodeErrors.size === 0 || !signalAborted)) {
-        /*
-         * The goal here is to capture the exception that causes the graph to terminate early. In
-         * theory it's possible for multiple nodes to throw, so this also handles the edge case of
-         * capturing concurrent exceptions thrown before the node saw an abort. This is checked via
-         * the signalAborted flag, which records the state of the abort signal at the time the node
-         * execution finished.
-         *
-         * There is a case however where one node throws some error causing us to trigger an abort,
-         * which then causes other concurrently executing nodes to throw their own AbortErrors. In
-         * this case we don't care about reporting the abort errors thrown by the other nodes,
-         * because they don't tell the user anything about what caused the graph execution to
-         * terminate early, so we ignore them (and any other errors that occur after the node sees
-         * an abort signal).
-         *
-         * An invalid resume value doesn't abort the other tasks. It's thrown once they finish, so
-         * a task answered in the same resume isn't cut off after its side effects and then run
-         * again with its saved answer.
-         */
-        if (!isInvalidResume(error)) exceptionSignalController.abort();
-        nodeErrors.add(error);
-      }
+    } finally {
+      // Also on the abort path, so a step timeout doesn't leave listeners on
+      // the inherited and caller signals.
+      disposeCombinedSignal?.();
     }
-
-    disposeCombinedSignal?.();
 
     onStepWrite?.(this.loop.step, allTasks.map((task) => task.writes).flat());
 
