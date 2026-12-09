@@ -100,6 +100,11 @@ export class PregelRunner {
    */
   private handledExceptions = new WeakSet<Error>();
 
+  /** The external abort signal inherited from a parent graph, if any. */
+  private inheritedExternalAbortSignal?: AbortSignal;
+
+  private inheritedSignalCaptured = false;
+
   /**
    * Construct a new PregelRunner, which executes tasks from the provided PregelLoop.
    * @param loop - The PregelLoop that produces tasks for this runner to execute.
@@ -243,20 +248,34 @@ export class PregelRunner {
       CONFIG_KEY_ABORT_SIGNALS
     ] ?? {}) as PregelAbortSignals;
 
-    // We always inherit the external abort signal from AsyncLocalStorage,
-    // since that's the only way the signal is inherited by the subgraph calls.
-    const externalAbortSignal = previousSignals.externalAbortSignal ?? signal;
+    // The external abort signal inherited from a parent graph (via
+    // AsyncLocalStorage) is the only way subgraph calls see the parent's
+    // cancellation. Capture it before this loop's first tick overwrites the
+    // config, so later ticks don't re-compose their own previous signal.
+    if (!this.inheritedSignalCaptured) {
+      this.inheritedExternalAbortSignal = previousSignals.externalAbortSignal;
+      this.inheritedSignalCaptured = true;
+    }
+
+    // Respect both the inherited signal and the one passed to this call, so a
+    // nested invocation with its own signal can be cancelled independently.
+    const { signal: externalAbortSignal, dispose: disposeExternalSignal } =
+      combineAbortSignals(this.inheritedExternalAbortSignal, signal);
 
     // inherit the step timeout signal from parent graph
     const timeoutAbortSignal =
       stepTimeoutSignal ?? previousSignals.timeoutAbortSignal;
 
-    const { signal: composedAbortSignal, dispose: disposeCombinedSignal } =
+    const { signal: composedAbortSignal, dispose: disposeComposedSignal } =
       combineAbortSignals(
         externalAbortSignal,
         timeoutAbortSignal,
         exceptionSignal
       );
+    const disposeCombinedSignal = () => {
+      disposeComposedSignal?.();
+      disposeExternalSignal?.();
+    };
 
     const signals: PregelAbortSignals = {
       externalAbortSignal,
