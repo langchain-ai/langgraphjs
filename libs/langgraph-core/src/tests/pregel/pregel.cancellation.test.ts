@@ -604,6 +604,52 @@ describe("Pregel AbortSignal in nested invocations", () => {
     }
   );
 
+  it.each(["declared as a node", "invoked inside a node"] as const)(
+    "does not abort a subgraph %s when a sibling node fails",
+    async (mode) => {
+      let childSignalAborted = false;
+      let childFinished!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        childFinished = resolve;
+      });
+      const child = new StateGraph(State)
+        .addNode("work", async (_state, config: LangGraphRunnableConfig) => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+          });
+          childSignalAborted = config.signal?.aborted ?? false;
+          childFinished();
+          return { value: 1 };
+        })
+        .addEdge(START, "work")
+        .addEdge("work", END)
+        .compile();
+
+      const parent = new StateGraph(State)
+        .addNode(
+          "sub",
+          mode === "declared as a node"
+            ? child
+            : async (state: typeof State.State) => child.invoke(state)
+        )
+        .addNode("bad", async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 10);
+          });
+          throw new Error("sibling failed");
+        })
+        .addEdge(START, "sub")
+        .addEdge(START, "bad")
+        .compile();
+
+      await expect(parent.invoke({ value: 0 })).rejects.toThrow(
+        "sibling failed"
+      );
+      await finished;
+      expect(childSignalAborted).toBe(false);
+    }
+  );
+
   it("still aborts a child with its own signal when the parent aborts", async () => {
     const { child, ready, release, observedAbort } = createGatedChild([
       "work",

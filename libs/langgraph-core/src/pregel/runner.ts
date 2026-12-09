@@ -8,6 +8,7 @@ import {
 import {
   CachePolicy,
   combineAbortSignals,
+  getAbortSignalSources,
   patchConfigurable,
   RetryPolicy,
   TimeoutPolicy,
@@ -36,6 +37,13 @@ import { _runWithRetry, SettledPregelTask } from "./retry.js";
 import { PregelLoop } from "./loop.js";
 
 const PROMISE_ADDED_SYMBOL = Symbol.for("promiseAdded");
+
+/**
+ * Signals that a runner hands to its tasks. A subgraph receives its parent
+ * task's signal through its config, but must not treat it as a caller-supplied
+ * cancel: it also aborts on the parent's sibling failures.
+ */
+const taskAbortSignals = new WeakSet<AbortSignal>();
 
 function createPromiseBarrier() {
   const barrier: {
@@ -103,8 +111,6 @@ export class PregelRunner {
   /** The external abort signal inherited from a parent graph, if any. */
   private inheritedExternalAbortSignal?: AbortSignal;
 
-  private inheritedSignalCaptured = false;
-
   /**
    * Construct a new PregelRunner, which executes tasks from the provided PregelLoop.
    * @param loop - The PregelLoop that produces tasks for this runner to execute.
@@ -118,6 +124,12 @@ export class PregelRunner {
   }) {
     this.loop = loop;
     this.nodeFinished = nodeFinished;
+    // Captured before the first tick replaces the abort signals in the config.
+    this.inheritedExternalAbortSignal = (
+      loop.config?.configurable?.[CONFIG_KEY_ABORT_SIGNALS] as
+        | PregelAbortSignals
+        | undefined
+    )?.externalAbortSignal;
   }
 
   /**
@@ -248,19 +260,20 @@ export class PregelRunner {
       CONFIG_KEY_ABORT_SIGNALS
     ] ?? {}) as PregelAbortSignals;
 
-    // The external abort signal inherited from a parent graph (via
-    // AsyncLocalStorage) is the only way subgraph calls see the parent's
-    // cancellation. Capture it before this loop's first tick overwrites the
-    // config, so later ticks don't re-compose their own previous signal.
-    if (!this.inheritedSignalCaptured) {
-      this.inheritedExternalAbortSignal = previousSignals.externalAbortSignal;
-      this.inheritedSignalCaptured = true;
-    }
-
-    // Respect both the inherited signal and the one passed to this call, so a
-    // nested invocation with its own signal can be cancelled independently.
+    // We always inherit the external abort signal from AsyncLocalStorage,
+    // since that's the only way the signal is inherited by the subgraph calls.
+    // A nested call can also pass its own signal, so compose the two. Leave
+    // out the parent task's signal, which subgraphs receive in their config:
+    // the inherited external signal already covers the parent's cancellation.
+    const inheritedSignal = this.inheritedExternalAbortSignal;
+    const callerSignals =
+      inheritedSignal && signal
+        ? getAbortSignalSources(signal).filter(
+            (source) => !taskAbortSignals.has(source)
+          )
+        : [signal];
     const { signal: externalAbortSignal, dispose: disposeExternalSignal } =
-      combineAbortSignals(this.inheritedExternalAbortSignal, signal);
+      combineAbortSignals(inheritedSignal, ...callerSignals);
 
     // inherit the step timeout signal from parent graph
     const timeoutAbortSignal =
@@ -272,6 +285,7 @@ export class PregelRunner {
         timeoutAbortSignal,
         exceptionSignal
       );
+    if (composedAbortSignal) taskAbortSignals.add(composedAbortSignal);
     const disposeCombinedSignal = () => {
       disposeComposedSignal?.();
       disposeExternalSignal?.();

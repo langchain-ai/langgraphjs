@@ -147,6 +147,17 @@ export function patchCheckpointMap(
   }
 }
 
+const combinedSignalSources = new WeakMap<AbortSignal, AbortSignal[]>();
+
+/**
+ * Returns the signals a signal from {@link combineAbortSignals} was built from,
+ * or the signal itself if it wasn't combined.
+ * @internal
+ */
+export function getAbortSignalSources(signal: AbortSignal): AbortSignal[] {
+  return combinedSignalSources.get(signal) ?? [signal];
+}
+
 /**
  * Combine multiple abort signals into a single abort signal.
  * @param signals - The abort signals to combine.
@@ -167,6 +178,7 @@ export function combineAbortSignals(...x: (AbortSignal | undefined)[]): {
   }
 
   const combinedController = new AbortController();
+  combinedSignalSources.set(combinedController.signal, signals);
   const listener = () => {
     const reason = signals.find((s) => s.aborted)?.reason;
     combinedController.abort(reason);
