@@ -71,4 +71,23 @@ describe("InMemoryStore JSON equality operators", () => {
       await store.search(["docs"], { filter: { attribute: { $nin: [] } } })
     ).toHaveLength(2);
   });
+
+  it("preserves SameValueZero membership for primitive operands", async () => {
+    const store = new InMemoryStore();
+    await store.put(["docs"], "nan", { attribute: NaN });
+    await store.put(["docs"], "number", { attribute: 1 });
+    expect(
+      (
+        await store.search(["docs"], { filter: { attribute: { $in: [NaN] } } })
+      ).map((item) => item.key)
+    ).toEqual(["nan"]);
+    expect(
+      (
+        await store.search(["docs"], { filter: { attribute: { $nin: [NaN] } } })
+      ).map((item) => item.key)
+    ).toEqual(["number"]);
+    expect(
+      await store.search(["docs"], { filter: { attribute: { $eq: NaN } } })
+    ).toEqual([]);
+  });
 });

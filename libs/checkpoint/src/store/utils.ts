@@ -171,13 +171,17 @@ export function compareValues(
           return Number(itemValue) <= Number(value);
         case "$in":
           return Array.isArray(value)
-            ? value.some((candidate) => equalFilterValues(itemValue, candidate))
+            ? value.includes(itemValue) ||
+                value.some((candidate) =>
+                  equalFilterValues(itemValue, candidate)
+                )
             : false;
         case "$nin":
           return Array.isArray(value)
-            ? !value.some((candidate) =>
-                equalFilterValues(itemValue, candidate)
-              )
+            ? !value.includes(itemValue) &&
+                !value.some((candidate) =>
+                  equalFilterValues(itemValue, candidate)
+                )
             : true;
         default:
           return false;
