@@ -117,7 +117,8 @@ export class SubagentHandle {
         const toolsEvent = event as ToolsEvent;
         if (shouldIgnoreScopedTaskToolEvent(this.namespace, toolsEvent)) return;
         const tc = assembler.consume(toolsEvent);
-        if (tc) buffer.push(toClientAssembledToolCall(tc));
+        if (tc?.status === "running")
+          buffer.push(toClientAssembledToolCall(tc));
       },
       () => buffer.close()
     );

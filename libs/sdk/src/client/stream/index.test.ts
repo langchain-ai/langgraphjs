@@ -985,6 +985,77 @@ describe("ToolCallAssembler", () => {
 });
 
 describe("thread.toolCalls projection", () => {
+  it("yields each started call once while its output settles on finish or error", async () => {
+    const transport = new MockTransport();
+    const thread = new ThreadStream(transport, { assistantId: "test-agent" });
+    const namespace = ["worker"];
+    const graph = new SubgraphHandle("worker", 0, namespace, thread);
+    const agent = new SubagentHandle(
+      "worker",
+      "delegate",
+      namespace,
+      Promise.resolve("work"),
+      Promise.resolve(),
+      thread
+    );
+    const iterators = [thread, graph, agent].map((scope) =>
+      scope.toolCalls[Symbol.asyncIterator]()
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const id of ["ok", "failed"]) {
+      transport.pushEvent(
+        eventOf(
+          "tools",
+          {
+            event: "tool-started",
+            tool_name: "search",
+            tool_call_id: id,
+            input: {},
+          },
+          { namespace }
+        )
+      );
+    }
+    const handles = await Promise.all(
+      iterators.map(async (iter) => [
+        (await iter.next()).value,
+        (await iter.next()).value,
+      ])
+    );
+    transport.pushEvent(
+      eventOf(
+        "tools",
+        {
+          event: "tool-finished",
+          tool_call_id: "ok",
+          output: "found",
+        },
+        { namespace }
+      )
+    );
+    transport.pushEvent(
+      eventOf(
+        "tools",
+        {
+          event: "tool-error",
+          tool_call_id: "failed",
+          message: "unavailable",
+        },
+        { namespace }
+      )
+    );
+    for (const [ok, failed] of handles) {
+      await expect(ok.output).resolves.toBe("found");
+      await expect(failed.output).rejects.toThrow("unavailable");
+    }
+
+    await thread.close();
+    for (const iter of iterators) {
+      expect((await iter.next()).done).toBe(true);
+    }
+  });
+
   it("yields assembled tool calls through the getter", async () => {
     const transport = new MockTransport();
     const thread = new ThreadStream(transport, { assistantId: "test-agent" });

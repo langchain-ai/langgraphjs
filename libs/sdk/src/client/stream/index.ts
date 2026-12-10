@@ -996,7 +996,8 @@ export class ThreadStream<
       (event) => {
         if (event.method !== "tools") return;
         const tc = assembler.consume(event as ToolsEvent);
-        if (tc) buffer.push(toClientAssembledToolCall(tc));
+        if (tc?.status === "running")
+          buffer.push(toClientAssembledToolCall(tc));
       },
       () => buffer.close()
     );
