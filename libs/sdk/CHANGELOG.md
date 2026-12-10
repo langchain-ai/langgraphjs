@@ -1,5 +1,21 @@
 # @langchain/langgraph-sdk
 
+## 1.17.1
+
+### Patch Changes
+
+- [#3529](https://github.com/langchain-ai/langgraphjs/pull/3529) [`180e295`](https://github.com/langchain-ai/langgraphjs/commit/180e295a1e4a8c4bebd68bd835c0de4318b59643) Thanks [@eliornl](https://github.com/eliornl)! - The `mutate` function on a stream's thread history now re-fetches the history when called on its own, as in `const { mutate } = history; await mutate()`. It was an unbound method that read the thread id from `this`, so any call that was not on the orchestrator itself threw a `TypeError`.
+
+- [#3530](https://github.com/langchain-ai/langgraphjs/pull/3530) [`fefb2be`](https://github.com/langchain-ai/langgraphjs/commit/fefb2be59ae81f271e54ad459df15591da97af00) Thanks [@eliornl](https://github.com/eliornl)! - A `StreamOrchestrator` no longer runs a thread's pending headless tools after `dispose()`. A thread load or a run's last read that lands after it no longer runs the tools it finds, a tool scheduled just before it no longer starts, and a tool that answers after it no longer submits its resume.
+
+- [#3287](https://github.com/langchain-ai/langgraphjs/pull/3287) [`97bda4f`](https://github.com/langchain-ai/langgraphjs/commit/97bda4f7523ad8e463d2ea55a1621b99d43e13ed) Thanks [@hntrl](https://github.com/hntrl)! - Rename `BaseClient`'s protected `fetch()` method to `request()` so supply-chain scanners stop reporting each client call as a global `fetch` network access. `fetch()` stays as a deprecated alias, but overriding it no longer intercepts the built-in client calls; use `onRequest` instead.
+
+- [#3531](https://github.com/langchain-ai/langgraphjs/pull/3531) [`7128305`](https://github.com/langchain-ai/langgraphjs/commit/7128305a8e6af0af3e5596727bda6169d29ff542) Thanks [@eliornl](https://github.com/eliornl)! - fix(sdk): start a message over when a new run streams it again
+  
+  A message that a new run streamed again, such as a tool result that a resume after `interrupt()` replays, was appended to the copy kept from the earlier run, so its content showed twice. `submit` now tells the stream manager that the run streams from its first event, as `joinStream` from the start already did, in `useStream` and in the stream orchestrators.
+
+- [#3524](https://github.com/langchain-ai/langgraphjs/pull/3524) [`84ecc9c`](https://github.com/langchain-ai/langgraphjs/commit/84ecc9ca633057d0f913d2ad2565702c259163f8) Thanks [@eliornl](https://github.com/eliornl)! - A run whose `onError` or `onFinish` throws no longer fails every run submitted after it without starting them. The throw still rejects that run's own `submit`.
+
 ## 1.17.0
 
 ### Minor Changes
