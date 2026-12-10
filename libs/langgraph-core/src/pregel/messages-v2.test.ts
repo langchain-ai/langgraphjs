@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   AIMessage,
+  ChatMessage,
   HumanMessage,
   RemoveMessage,
   ToolMessage,
@@ -336,10 +337,7 @@ describe("StreamProtocolMessagesHandler", () => {
     expect(streamFn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["HumanMessage", new HumanMessage({ id: "summary-1", content: "summary" })],
-    ["RemoveMessage", new RemoveMessage({ id: "__remove_all__" })],
-  ])("does not emit %s chain outputs as chat message streams", (_, message) => {
+  const startChainAndEnd = (message: unknown) => {
     const streamFn = vi.fn();
     const handler = new StreamProtocolMessagesHandler(streamFn);
     const runId = "summarize-chain-123";
@@ -360,6 +358,49 @@ describe("StreamProtocolMessagesHandler", () => {
 
     handler.handleChainEnd({ messages: [message] }, runId);
 
-    expect(streamFn).not.toHaveBeenCalled();
+    return streamFn.mock.calls
+      .map(([[, , [data]]]) => data as { event: string; role?: string })
+      .filter((data) => data.event === "message-start");
+  };
+
+  it("does not emit a RemoveMessage chain output", () => {
+    expect(
+      startChainAndEnd(new RemoveMessage({ id: "__remove_all__" }))
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "HumanMessage",
+      new HumanMessage({ id: "summary-1", content: "summary" }),
+      "human",
+    ],
+    [
+      "ChatMessage with the user role",
+      new ChatMessage({ id: "chat-1", content: "hi", role: "user" }),
+      "human",
+    ],
+    [
+      "ChatMessage with the system role",
+      new ChatMessage({ id: "chat-2", content: "notice", role: "system" }),
+      "system",
+    ],
+    [
+      "ChatMessage with a custom role",
+      new ChatMessage({ id: "chat-3", content: "note", role: "developer" }),
+      "developer",
+    ],
+  ])("labels a %s chain output with its own role", (_, message, role) => {
+    const starts = startChainAndEnd(message);
+    expect(starts).toHaveLength(1);
+    expect(starts[0].role).toBe(role);
+  });
+
+  it("labels a ChatMessage with the assistant role as AI", () => {
+    const starts = startChainAndEnd(
+      new ChatMessage({ id: "chat-4", content: "answer", role: "assistant" })
+    );
+    expect(starts).toHaveLength(1);
+    expect(starts[0].role).toBeUndefined();
   });
 });

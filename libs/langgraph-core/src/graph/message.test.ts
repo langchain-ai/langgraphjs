@@ -3,7 +3,9 @@ import {
   AIMessage,
   HumanMessage,
   BaseMessage,
+  ChatMessage,
   RemoveMessage,
+  SystemMessage,
 } from "@langchain/core/messages";
 import { pushMessage } from "./message.js";
 import { REMOVE_ALL_MESSAGES } from "./messages_reducer.js";
@@ -127,5 +129,65 @@ describe("streamEvents v3 run.messages", () => {
     }
 
     expect(seen).toEqual([{ node: "answer", text: "answer" }]);
+  });
+
+  it("includes assistant ChatMessages and skips other roles", async () => {
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode("write", () => ({
+        messages: [
+          new SystemMessage({ id: "system-1", content: "notice" }),
+          new ChatMessage({ id: "chat-user-1", content: "hi", role: "user" }),
+          new ChatMessage({
+            id: "chat-assistant-1",
+            content: "answer",
+            role: "assistant",
+          }),
+        ],
+      }))
+      .addEdge(START, "write")
+      .compile();
+
+    const run = await graph.streamEvents(
+      { messages: [new HumanMessage("hi")] },
+      { version: "v3" }
+    );
+
+    const seen: { node?: string; text: string }[] = [];
+    for await (const message of run.messages) {
+      seen.push({ node: message.node, text: await message.text });
+    }
+
+    expect(seen).toEqual([{ node: "write", text: "answer" }]);
+  });
+
+  it("keeps non-AI node messages on the raw messages channel", async () => {
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode("summarize", () => ({
+        messages: [
+          new RemoveMessage({ id: REMOVE_ALL_MESSAGES }),
+          new HumanMessage({ id: "summary-1", content: "summary" }),
+        ],
+      }))
+      .addEdge(START, "summarize")
+      .compile();
+
+    const run = await graph.streamEvents(
+      { messages: [new HumanMessage("hi")] },
+      { version: "v3" }
+    );
+
+    const starts: { id?: string; role?: string }[] = [];
+    for await (const event of run) {
+      const data = event.params.data as {
+        event?: string;
+        id?: string;
+        role?: string;
+      };
+      if (event.method === "messages" && data.event === "message-start") {
+        starts.push({ id: data.id, role: data.role });
+      }
+    }
+
+    expect(starts).toEqual([{ id: "summary-1", role: "human" }]);
   });
 });

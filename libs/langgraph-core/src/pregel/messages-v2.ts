@@ -1,7 +1,8 @@
 import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import {
-  AIMessage,
   BaseMessage,
+  ChatMessage,
+  RemoveMessage,
   ToolMessage,
   BaseMessageChunk,
 } from "@langchain/core/messages";
@@ -15,6 +16,30 @@ import { StreamChunk } from "./stream.js";
 
 type Meta = [string[], Record<string, unknown>];
 type CompatibleContentBlock = { type: string; [key: string]: unknown };
+
+const CHAT_MESSAGE_ROLES: Record<string, string> = {
+  assistant: "ai",
+  ai: "ai",
+  user: "human",
+  human: "human",
+  system: "system",
+  tool: "tool",
+};
+
+/**
+ * Protocol `role` for a message's `message-start` event.
+ *
+ * Consumers such as `run.messages` decide what to show from this role, so a
+ * message must never be labeled `"ai"` unless it is one. A `ChatMessage` is
+ * labeled from its own `role`, and any other message type keeps its own type
+ * as the role rather than defaulting to `"ai"`.
+ */
+function protocolRoleFor(message: BaseMessage): string {
+  if (ChatMessage.isInstance(message)) {
+    return CHAT_MESSAGE_ROLES[message.role] ?? message.role;
+  }
+  return message.type;
+}
 
 function getResponseMetadata(
   message: BaseMessage
@@ -189,15 +214,12 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
       return;
     }
 
+    // A `RemoveMessage` is a state reducer instruction, not a message anyone
+    // said, so it has no place on the messages channel.
+    if (RemoveMessage.isInstance(message)) return;
+
     const messageId = this.normalizeMessageId(message, runId);
-    const role =
-      message.type === "human"
-        ? "human"
-        : message.type === "system"
-          ? "system"
-          : message.type === "tool"
-            ? "tool"
-            : "ai";
+    const role = protocolRoleFor(message);
     const toolCallId =
       role === "tool" && ToolMessage.isInstance(message)
         ? message.tool_call_id
@@ -388,7 +410,7 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
     if (meta === undefined) return;
 
     const emitMessage = (value: unknown) => {
-      if (AIMessage.isInstance(value)) {
+      if (BaseMessage.isInstance(value) && !ToolMessage.isInstance(value)) {
         this.emitFinalMessage(meta, value, runId, true);
       }
     };
