@@ -264,6 +264,7 @@ export function useStreamCustom<
           options.onError?.(error, undefined);
           submitOptions?.onError?.(error, undefined);
         },
+        isReplaying: true,
       }
     );
   };

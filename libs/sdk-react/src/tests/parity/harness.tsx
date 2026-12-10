@@ -31,7 +31,7 @@ export const stateKeys = inject("stateKeys");
 export const messagesOnly = stateKeys?.length === 0;
 /** A row that tests only the client, run on the JS dev server alone. */
 export const itOnJsServer = it.skipIf(!onJsServer);
-/** A row that needs the Agent Server: the thread stream, checkpoint joins, async subagents. */
+/** A row that needs the Agent Server: how it joins a 1.x run, or its error for a late interrupt answer. */
 export const itOnAgentServer = it.skipIf(onJsServer);
 const realFetch = globalThis.fetch.bind(globalThis);
 /** The test's own client, whose requests no side's recording sees. */

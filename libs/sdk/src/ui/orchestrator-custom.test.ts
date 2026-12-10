@@ -300,6 +300,24 @@ describe("CustomStreamOrchestrator", () => {
       orch.dispose();
     });
 
+    it("starts over a message that a new run sends again", async () => {
+      const transport = createMockTransport([
+        {
+          event: "messages",
+          data: [{ id: "c", type: "tool", content: "c", tool_call_id: "c" }, {}],
+        },
+      ]);
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({ transport, threadId: "t1" })
+      );
+
+      await orch.submit(null);
+      await orch.submit(null);
+
+      expect(orch.messages.map((message) => message.content)).toEqual(["c"]);
+      orch.dispose();
+    });
+
     it("reuses existing threadId", async () => {
       const transport = createMockTransport([
         { event: "values", data: { messages: [] } },

@@ -1,5 +1,45 @@
 # @langchain/langgraph-api
 
+## 1.10.0
+
+### Patch Changes
+
+- [#3329](https://github.com/langchain-ai/langgraphjs/pull/3329) [`1a1c4b7`](https://github.com/langchain-ai/langgraphjs/commit/1a1c4b77d1c2cad5f7461bd90e3bc776f281baa9) Thanks [@KiewanVillatel](https://github.com/KiewanVillatel)! - fix(api): abort cancelled runs with a recognizable cancel reason so tracers can trace them as `cancelled` instead of `error`
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.0
+
+## 1.9.0
+
+### Minor Changes
+
+- [#3515](https://github.com/langchain-ai/langgraphjs/pull/3515) [`4c130eb`](https://github.com/langchain-ai/langgraphjs/commit/4c130eb7dccc8b2e7674a0bdbadd063f580011e4) Thanks [@eliornl](https://github.com/eliornl)! - `GET /threads/:thread_id/stream` streams every run of a thread as it happens, with a `metadata` event `status: "run_done"` once a run's status is written. It takes `stream_mode=lifecycle` (or `run_modes`, the default) and resumes from `Last-Event-ID` within `RESUMABLE_STREAM_TTL_SECONDS` (120 by default), sending a `gap` event when it can't. CORS exposes `Location`, where a client resumes, and adds it to a config's `expose_headers`. Run joins take `checkpoint_id` and send only what the run streamed after that checkpoint. Run streams and joins take `namespace`, repeated, to send only the conversations a client shows, and `/info` reports `flags.stream_namespaces`.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.9.0
+
+## 1.8.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.8.2
+
+## 1.8.1
+
+### Patch Changes
+
+- [#3420](https://github.com/langchain-ai/langgraphjs/pull/3420) [`63ad546`](https://github.com/langchain-ai/langgraphjs/commit/63ad546c18de8a26037c2170374cdab91e845347) Thanks [@hari-dhanushkodi](https://github.com/hari-dhanushkodi)! - Expose each run's LangSmith tracing project and the session-name tracing capability so Studio can look up traces from the JavaScript dev server.
+
+- [#2744](https://github.com/langchain-ai/langgraphjs/pull/2744) [`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7) Thanks [@wario2k](https://github.com/wario2k)! - fix(langgraph-api): preserve additional_kwargs in protocol state normalizer
+  
+  Forward non-empty `additional_kwargs` on values snapshot messages so
+  server-authored message metadata (e.g. committed attachment paths) reaches
+  live subscribers.
+- Updated dependencies [[`7257a24`](https://github.com/langchain-ai/langgraphjs/commit/7257a24f7106ca8b8f5e14da6d1d72197077d6a7)]:
+  - @langchain/langgraph-ui@1.8.1
+
 ## 1.8.0
 
 ### Patch Changes

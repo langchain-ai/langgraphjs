@@ -28,7 +28,9 @@ This page lists every change a 1.x app may notice, and how to get 1.x's behavior
 
 On an older server, 2.0 still works: subagent panels get every event of each run (a console warning says so once), and a reload replays the running run from its start.
 
-**Async subagents.** With deepagents 0.7.39 or later in Python, `useStream` on an async subagent's thread (deepagents' `AsyncSubAgent`) streams the subagent's replies token by token, as 1.x did. With an older version, and so far with deepagents in JS, each reply shows only when its step ends.
+**Async subagents.** With deepagents 0.7.39 or later in Python, or 1.17.0 or later in JS, `useStream` on an async subagent's thread (deepagents' `AsyncSubAgent`) streams the subagent's replies token by token, as 1.x did. With an older version, or for a subagent on another server (one with a `url`), each reply shows only when its step ends.
+
+**Going back to 1.x.** A 1.x page streams only the runs 1.x started. A run 2.0 started shows its reply in a 1.x page once the run has ended and the page reads the thread again, as after a reload.
 
 ## Removed
 
@@ -143,6 +145,11 @@ Use the [selector hooks](./selectors.md).
 - **2.0:** `respond` and `respondAll` ask for strict answers by default. On a server that supports them (the version under [Before you upgrade](#before-you-upgrade), with a Python graph), such an answer fails its run with an `UnknownInterruptError` and leaves the thread as it was. That error goes to `onError`, not to `error`, and the thread is read again, so the page shows what answered the interrupt.
 - **Back:** `respond(value, { strictResume: false })`.
 
+### A message whose run fails is marked failed
+
+- **1.x:** on the Agent Server, a message this page sent had `optimisticStatus` `"failed"` when its run failed or was stopped before the server saved it. On the JS dev server, a message whose run failed to start kept no status.
+- **2.0:** on every server, `useMessageMetadata(stream, id).optimisticStatus` is `"failed"` when the message's run fails or is stopped before the server saves it. The message stays on screen until the thread is read again, as after a reload, which drops it if the server never saved it.
+
 ### `respond()` with no id answers `interrupt`
 
 - **1.x:** it answered the newest interrupt not answered yet, which wasn't always the one `stream.interrupt` showed.
@@ -229,7 +236,7 @@ Use the [selector hooks](./selectors.md).
 ### Runs started elsewhere
 
 - **1.x:** a thread followed runs started elsewhere only once it was active (a run streaming or an interrupt waiting) or had sent a message.
-- **2.0:** every loaded thread keeps one connection to the server, so runs started in another tab, by a cron or from Slack show as they stream. The connection pauses while the page is hidden or its own run streams. The JS dev server (`langgraphjs dev`) has no stream to follow, so there such runs show at the next load.
+- **2.0:** every loaded thread keeps one connection to the server, so runs started in another tab, by a cron or from Slack show as they stream. The connection pauses while the page is hidden or its own run streams. Before `@langchain/langgraph-cli` 1.9.0, the JS dev server (`langgraphjs dev`) has no stream to follow, so there such runs show at the next load.
 - **Back:** `useStream({ watchThread: false })` keeps no such connection, and those runs show at the next load or `hydrate()`.
 
 ### Channel hooks start when they mount

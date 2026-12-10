@@ -1,5 +1,31 @@
 # @langchain/langgraph
 
+## 1.7.8
+
+### Patch Changes
+
+- [#3470](https://github.com/langchain-ai/langgraphjs/pull/3470) [`8169e17`](https://github.com/langchain-ai/langgraphjs/commit/8169e17b2b598ff0de7820fefc0ff379c067e49e) Thanks [@KiewanVillatel](https://github.com/KiewanVillatel)! - `GraphInterrupt` (and `NodeInterrupt`) and `ParentCommand` now carry `ls_run_status = "interrupted"`, so tracers report these runs as interrupted instead of errored.
+
+- [#3554](https://github.com/langchain-ai/langgraphjs/pull/3554) [`a61537b`](https://github.com/langchain-ai/langgraphjs/commit/a61537bf46161a89d820eaee22ce1ac19cd5fadd) Thanks [@jackjin1997](https://github.com/jackjin1997)! - fix(langgraph): respect an explicit `signal` passed to a graph invoked inside another graph's node, instead of letting the inherited parent signal replace it. Breaking out of a nested `graph.stream()` inside a node now also stops the child run, as it already does at the top level.
+
+- [#3555](https://github.com/langchain-ai/langgraphjs/pull/3555) [`d50230e`](https://github.com/langchain-ai/langgraphjs/commit/d50230e32c1cd4b4df6839b829739dd5214693c2) Thanks [@eliornl](https://github.com/eliornl)! - With LangSmith tracing on, a graph streamed with `streamMode: "messages"` from inside another graph's node streams its models' tokens again, each once, instead of only each node's returned message.
+- Updated dependencies [[`180e295`](https://github.com/langchain-ai/langgraphjs/commit/180e295a1e4a8c4bebd68bd835c0de4318b59643), [`fefb2be`](https://github.com/langchain-ai/langgraphjs/commit/fefb2be59ae81f271e54ad459df15591da97af00), [`97bda4f`](https://github.com/langchain-ai/langgraphjs/commit/97bda4f7523ad8e463d2ea55a1621b99d43e13ed), [`7128305`](https://github.com/langchain-ai/langgraphjs/commit/7128305a8e6af0af3e5596727bda6169d29ff542), [`84ecc9c`](https://github.com/langchain-ai/langgraphjs/commit/84ecc9ca633057d0f913d2ad2565702c259163f8)]:
+  - @langchain/langgraph-sdk@1.17.1
+
+## 1.7.7
+
+### Patch Changes
+
+- [#3505](https://github.com/langchain-ai/langgraphjs/pull/3505) [`25af35e`](https://github.com/langchain-ai/langgraphjs/commit/25af35e0f81d48609d33d4fede39811140839f9f) Thanks [@sera-wi](https://github.com/sera-wi)! - A root graph's input messages without an id, or with an empty one, get an id derived from the run's `configurable.run_id`, `uuid5("input:{key}:{index}", runId)`, when it is a UUID. The id matches Python's, and a server can find a run's input messages from the run alone. `inputMessageId(runId, key, index)` is exported. Graphs a node invokes, `Command` input, and runs without a `configurable.run_id` keep random ids; the trace `runId` is not used. A derived id already on the thread (a reused run id) logs a warning and gets a random id.
+
+## 1.7.6
+
+### Patch Changes
+
+- [#3443](https://github.com/langchain-ai/langgraphjs/pull/3443) [`61aad39`](https://github.com/langchain-ai/langgraphjs/commit/61aad39ef67051aa04cacd57b75a60538c5fd72d) Thanks [@sera-wi](https://github.com/sera-wi)! - A message object written to a messages `DeltaChannel` with `id: ""` now gets an id, as plain objects and strings already did. Before, two such messages in one write collapsed into one.
+
+- [#3412](https://github.com/langchain-ai/langgraphjs/pull/3412) [`a35bd0a`](https://github.com/langchain-ai/langgraphjs/commit/a35bd0aaa69e8891224f5b1fa03a99c747dc2954) Thanks [@sera-wi](https://github.com/sera-wi)! - Messages written to a `messagesStateReducer` channel, by a node or as `StateGraph` input, get an id before they are saved, so `updates` events, saved writes and state hold the same id, and a replay, fork or resume keeps it. `StateGraph` input messages in a `DeltaChannel(messagesDeltaReducer)` channel get their ids before the input checkpoint is saved too.
+
 ## 1.7.5
 
 ### Patch Changes

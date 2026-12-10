@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hydrateRoot } from "react-dom/client";
 import { renderToReadableStream, renderToString } from "react-dom/server";
 import { cleanup, render, renderHook } from "vitest-browser-react";
-import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { STREAM_CONTROLLER, toolCallsOf, useStream } from "./use-stream.js";
 import { useSuspenseStream } from "./suspense-stream.js";
 import { useSubmissionQueue, useValues } from "./selectors.js";
@@ -557,6 +557,158 @@ it("builds tool calls again when only the message a new turn starts after change
     ).toolCalls[0]?.status,
     "a new turn after a reply with no tool calls"
   ).toBe("incomplete");
+});
+
+describe("toolCallsOf caching and identity", () => {
+  it("preserves unchanged call and output references while streaming and across running flips", () => {
+    const messages: Array<HumanMessage | AIMessage | ToolMessage> = [
+      new HumanMessage({ id: "h0", content: "start" }),
+    ];
+    let current = toolCallsOf(messages, [], true, undefined);
+
+    for (let i = 0; i < 10; i += 1) {
+      const afterAi = toolCallsOf(
+        [
+          ...messages,
+          new AIMessage({
+            id: `a-${i}`,
+            content: "",
+            tool_calls: [{ id: `call-${i}`, name: "search", args: { i } }],
+          }),
+        ],
+        [],
+        true,
+        undefined,
+        current
+      );
+      for (let j = 0; j < current.toolCalls.length; j += 1) {
+        expect(afterAi.toolCalls[j]).toBe(current.toolCalls[j]);
+      }
+
+      messages.push(
+        afterAi.sources[afterAi.sources.length - 1] as AIMessage,
+        new ToolMessage({
+          id: `tm-${i}`,
+          tool_call_id: `call-${i}`,
+          content: JSON.stringify({ i, ok: true }),
+        })
+      );
+      const afterTool = toolCallsOf(messages, [], true, undefined, afterAi);
+      for (let j = 0; j < i; j += 1) {
+        expect(afterTool.toolCalls[j]).toBe(afterAi.toolCalls[j]);
+      }
+      current = afterTool;
+    }
+
+    expect(current.toolCalls).toHaveLength(10);
+    const flipped = toolCallsOf(messages, [], false, undefined, current);
+    expect(flipped.toolCalls).toBe(current.toolCalls);
+  });
+
+  it("reuses cached parsed outputs across replaced ToolMessage instances and updates when content changes", () => {
+    const aiMsg = new AIMessage({
+      id: "a1",
+      content: "",
+      tool_calls: [{ id: "call-1", name: "get_weather", args: { city: "SF" } }],
+    });
+    const tm1 = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{"city":"SF","temp":62}',
+    });
+
+    const initial = toolCallsOf([aiMsg, tm1], [], false, undefined);
+    expect(initial.toolCalls[0]).toMatchObject({
+      status: "finished",
+      output: { city: "SF", temp: 62 },
+    });
+
+    const tmSameContent = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{"city":"SF","temp":62}',
+    });
+    const sameContent = toolCallsOf(
+      [aiMsg, tmSameContent],
+      [],
+      false,
+      undefined,
+      initial
+    );
+    expect(sameContent.toolCalls).toBe(initial.toolCalls);
+    expect(sameContent.toolCalls[0]?.output).toBe(initial.toolCalls[0]?.output);
+
+    const freshAi = new AIMessage({
+      id: "a1",
+      content: "",
+      tool_calls: [{ id: "call-1", name: "get_weather", args: { city: "SF" } }],
+    });
+    const valuesRefresh = toolCallsOf(
+      [
+        freshAi,
+        new ToolMessage({
+          id: "tm-1",
+          tool_call_id: "call-1",
+          content: '{"city":"SF","temp":62}',
+        }),
+      ],
+      [],
+      false,
+      undefined,
+      sameContent
+    );
+    expect(valuesRefresh.toolCalls[0]?.output).toBe(
+      initial.toolCalls[0]?.output
+    );
+
+    const tmWhitespace = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{ "city": "SF", "temp": 62 }',
+    });
+    const whitespace = toolCallsOf(
+      [aiMsg, tmWhitespace],
+      [],
+      false,
+      undefined,
+      sameContent
+    );
+    expect(whitespace.toolCalls).toBe(sameContent.toolCalls);
+
+    const tmChanged = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: '{"city":"SF","temp":70}',
+    });
+    const changed = toolCallsOf(
+      [aiMsg, tmChanged],
+      [],
+      false,
+      undefined,
+      whitespace
+    );
+    expect(changed.toolCalls).not.toBe(whitespace.toolCalls);
+    expect(changed.toolCalls[0]?.output).toEqual({ city: "SF", temp: 70 });
+
+    const tmError = new ToolMessage({
+      id: "tm-1",
+      tool_call_id: "call-1",
+      content: "service unavailable",
+      status: "error",
+    });
+    const errored = toolCallsOf(
+      [aiMsg, tmError],
+      [],
+      false,
+      undefined,
+      changed
+    );
+    expect(errored.toolCalls[0]).toMatchObject({
+      status: "error",
+      output: null,
+      error: "service unavailable",
+    });
+  });
 });
 
 it("keeps an empty toolCalls when a values event brings messages without tool calls", async () => {
