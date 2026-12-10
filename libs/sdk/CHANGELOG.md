@@ -1,5 +1,17 @@
 # @langchain/langgraph-sdk
 
+## 1.18.0-rc.12
+
+### Patch Changes
+
+- [#3529](https://github.com/langchain-ai/langgraphjs/pull/3529) [`180e295`](https://github.com/langchain-ai/langgraphjs/commit/180e295a1e4a8c4bebd68bd835c0de4318b59643) Thanks [@eliornl](https://github.com/eliornl)! - The `mutate` function on a stream's thread history now re-fetches the history when called on its own, as in `const { mutate } = history; await mutate()`. It was an unbound method that read the thread id from `this`, so any call that was not on the orchestrator itself threw a `TypeError`.
+
+- [#3530](https://github.com/langchain-ai/langgraphjs/pull/3530) [`fefb2be`](https://github.com/langchain-ai/langgraphjs/commit/fefb2be59ae81f271e54ad459df15591da97af00) Thanks [@eliornl](https://github.com/eliornl)! - A `StreamOrchestrator` no longer runs a thread's pending headless tools after `dispose()`. A thread load or a run's last read that lands after it no longer runs the tools it finds, a tool scheduled just before it no longer starts, and a tool that answers after it no longer submits its resume.
+
+- [#3549](https://github.com/langchain-ai/langgraphjs/pull/3549) [`06b92bb`](https://github.com/langchain-ai/langgraphjs/commit/06b92bbbc5a1ccc945310e85dedb77140a98ffda) Thanks [@eliornl](https://github.com/eliornl)! - `seedToolCallsFromMessages` and `reconcileToolCallsFromMessages` now index tool calls by id in a single pass instead of copying the array on each call, and cache parsed `ToolMessage` outputs per message instance. `toolCallsOf` in `@langchain/react` reuses previously parsed `ToolMessage` instances across `values` refreshes when `id`, `status`, and `content` match, avoiding repeated full-history `JSON.parse` and `JSON.stringify` work.
+
+- [#3524](https://github.com/langchain-ai/langgraphjs/pull/3524) [`84ecc9c`](https://github.com/langchain-ai/langgraphjs/commit/84ecc9ca633057d0f913d2ad2565702c259163f8) Thanks [@eliornl](https://github.com/eliornl)! - A run whose `onError` or `onFinish` throws no longer fails every run submitted after it without starting them. The throw still rejects that run's own `submit`.
+
 ## 1.18.0-rc.11
 
 ### Patch Changes
