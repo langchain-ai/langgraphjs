@@ -1,6 +1,6 @@
 {
   "name": "@langchain/langgraph-sdk",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "description": "Client library for interacting with the LangGraph API",
   "type": "module",
   "repository": {
@@ -44,7 +44,7 @@
     "vitest": "^4.1.12",
     "vitest-browser-react": "^2.3.0",
     "webdriverio": "^9.27.1",
-    "ws": "^8.23.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.6"
   },
   "peerDependencies": {

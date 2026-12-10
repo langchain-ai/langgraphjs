@@ -1,5 +1,13 @@
 # @langchain/langgraph-api
 
+## 1.10.0
+
+### Patch Changes
+
+- [#3329](https://github.com/langchain-ai/langgraphjs/pull/3329) [`1a1c4b7`](https://github.com/langchain-ai/langgraphjs/commit/1a1c4b77d1c2cad5f7461bd90e3bc776f281baa9) Thanks [@KiewanVillatel](https://github.com/KiewanVillatel)! - fix(api): abort cancelled runs with a recognizable cancel reason so tracers can trace them as `cancelled` instead of `error`
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.0
+
 ## 1.9.0
 
 ### Minor Changes

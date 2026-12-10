@@ -8,6 +8,8 @@ import {
 import {
   CachePolicy,
   combineAbortSignals,
+  getCallerAbortSignals,
+  registerTaskAbortSignal,
   patchConfigurable,
   RetryPolicy,
   TimeoutPolicy,
@@ -26,6 +28,7 @@ import {
 } from "../constants.js";
 import {
   GraphBubbleUp,
+  GraphDrained,
   GraphInterrupt,
   isGraphBubbleUp,
   isGraphDrained,
@@ -125,6 +128,9 @@ export class PregelRunner {
    */
   private handledExceptions = new WeakSet<Error>();
 
+  /** The external abort signal inherited from a parent graph, if any. */
+  private inheritedExternalAbortSignal?: AbortSignal;
+
   /**
    * Construct a new PregelRunner, which executes tasks from the provided PregelLoop.
    * @param loop - The PregelLoop that produces tasks for this runner to execute.
@@ -138,6 +144,12 @@ export class PregelRunner {
   }) {
     this.loop = loop;
     this.nodeFinished = nodeFinished;
+    // Captured before the first tick replaces the abort signals in the config.
+    this.inheritedExternalAbortSignal = (
+      loop.config?.configurable?.[CONFIG_KEY_ABORT_SIGNALS] as
+        | PregelAbortSignals
+        | undefined
+    )?.externalAbortSignal;
   }
 
   /**
@@ -151,6 +163,7 @@ export class PregelRunner {
 
     const nodeErrors: Set<Error> = new Set();
     let graphBubbleUp: GraphBubbleUp | undefined;
+    let drained: GraphDrained | undefined;
 
     const exceptionSignalController = new AbortController();
     const exceptionSignal = exceptionSignalController.signal;
@@ -173,52 +186,60 @@ export class PregelRunner {
       maxConcurrency,
     });
 
-    for await (const { task, error, signalAborted } of taskStream) {
-      this._commit(task, error);
-      if (isSiblingCancellation(error)) {
-        continue;
-      }
-      if (error !== undefined && this.handledExceptions.has(error)) {
-        // Routed to a node-level error handler in this tick; provenance is
-        // checkpointed and the error must not abort the run.
-        continue;
-      }
-      if (isGraphInterrupt(error)) {
-        graphBubbleUp = isGraphInterrupt(graphBubbleUp)
-          ? new GraphInterrupt([
-              ...graphBubbleUp.interrupts,
-              ...error.interrupts,
-            ])
-          : error;
-      } else if (isGraphBubbleUp(error) && !isGraphInterrupt(graphBubbleUp)) {
-        graphBubbleUp = error;
-      } else if (error && (nodeErrors.size === 0 || !signalAborted)) {
-        /*
-         * The goal here is to capture the exception that causes the graph to terminate early. In
-         * theory it's possible for multiple nodes to throw, so this also handles the edge case of
-         * capturing concurrent exceptions thrown before the node saw an abort. This is checked via
-         * the signalAborted flag, which records the state of the abort signal at the time the node
-         * execution finished.
-         *
-         * There is a case however where one node throws some error causing us to trigger an abort,
-         * which then causes other concurrently executing nodes to throw their own AbortErrors. In
-         * this case we don't care about reporting the abort errors thrown by the other nodes,
-         * because they don't tell the user anything about what caused the graph execution to
-         * terminate early, so we ignore them (and any other errors that occur after the node sees
-         * an abort signal).
-         *
-         * An invalid resume value doesn't abort the other tasks. It's thrown once they finish, so
-         * a task answered in the same resume isn't cut off after its side effects and then run
-         * again with its saved answer.
-         */
-        if (!isInvalidResume(error)) {
-          exceptionSignalController.abort(siblingCancellationError());
+    try {
+      for await (const { task, error, signalAborted } of taskStream) {
+        this._commit(task, error);
+        if (isSiblingCancellation(error)) {
+          continue;
         }
-        nodeErrors.add(error);
+        if (error !== undefined && this.handledExceptions.has(error)) {
+          // Routed to a node-level error handler in this tick; provenance is
+          // checkpointed and the error must not abort the run.
+          continue;
+        }
+        if (isGraphInterrupt(error)) {
+          graphBubbleUp = isGraphInterrupt(graphBubbleUp)
+            ? new GraphInterrupt([
+                ...graphBubbleUp.interrupts,
+                ...error.interrupts,
+              ])
+            : error;
+        } else if (isGraphDrained(error)) {
+          // Raised after errors and interrupts, below. Not a node error: it
+          // must not abort the other tasks.
+          drained ??= error;
+        } else if (isGraphBubbleUp(error) && !isGraphInterrupt(graphBubbleUp)) {
+          graphBubbleUp = error;
+        } else if (error && (nodeErrors.size === 0 || !signalAborted)) {
+          /*
+           * The goal here is to capture the exception that causes the graph to terminate early. In
+           * theory it's possible for multiple nodes to throw, so this also handles the edge case of
+           * capturing concurrent exceptions thrown before the node saw an abort. This is checked via
+           * the signalAborted flag, which records the state of the abort signal at the time the node
+           * execution finished.
+           *
+           * There is a case however where one node throws some error causing us to trigger an abort,
+           * which then causes other concurrently executing nodes to throw their own AbortErrors. In
+           * this case we don't care about reporting the abort errors thrown by the other nodes,
+           * because they don't tell the user anything about what caused the graph execution to
+           * terminate early, so we ignore them (and any other errors that occur after the node sees
+           * an abort signal).
+           *
+           * An invalid resume value doesn't abort the other tasks. It's thrown once they finish, so
+           * a task answered in the same resume isn't cut off after its side effects and then run
+           * again with its saved answer.
+           */
+          if (!isInvalidResume(error)) {
+            exceptionSignalController.abort(siblingCancellationError());
+          }
+          nodeErrors.add(error);
+        }
       }
+    } finally {
+      // Also on the abort path, so a step timeout doesn't leave listeners on
+      // the inherited and caller signals.
+      disposeCombinedSignal?.();
     }
-
-    disposeCombinedSignal?.();
 
     onStepWrite?.(this.loop.step, allTasks.map((task) => task.writes).flat());
 
@@ -231,19 +252,23 @@ export class PregelRunner {
       );
     }
 
+    // Interrupts win over a drain in the same step: a drained run resumes
+    // with no input, which would continue past the interrupted tasks'
+    // breakpoints. The drained tasks continue from their checkpoints when the
+    // run is resumed.
     if (isGraphInterrupt(graphBubbleUp)) {
+      throw graphBubbleUp;
+    }
+
+    if (isGraphBubbleUp(graphBubbleUp) && this.loop.isNested) {
       throw graphBubbleUp;
     }
 
     // A cooperative drain raised by a subgraph bubbles up through the parent
     // loop (even when the parent is the top graph) so the parent stops at this
     // boundary and its checkpoint can be resumed later.
-    if (isGraphDrained(graphBubbleUp)) {
-      throw graphBubbleUp;
-    }
-
-    if (isGraphBubbleUp(graphBubbleUp) && this.loop.isNested) {
-      throw graphBubbleUp;
+    if (drained !== undefined) {
+      throw drained;
     }
   }
 
@@ -275,18 +300,30 @@ export class PregelRunner {
 
     // We always inherit the external abort signal from AsyncLocalStorage,
     // since that's the only way the signal is inherited by the subgraph calls.
-    const externalAbortSignal = previousSignals.externalAbortSignal ?? signal;
+    // A nested call can also pass its own signal, so compose the two. Leave
+    // out the parent task's signal, which subgraphs receive in their config:
+    // the inherited external signal already covers the parent's cancellation.
+    const inheritedSignal = this.inheritedExternalAbortSignal;
+    const callerSignals =
+      inheritedSignal && signal ? getCallerAbortSignals(signal) : [signal];
+    const { signal: externalAbortSignal, dispose: disposeExternalSignal } =
+      combineAbortSignals(inheritedSignal, ...callerSignals);
 
     // inherit the step timeout signal from parent graph
     const timeoutAbortSignal =
       stepTimeoutSignal ?? previousSignals.timeoutAbortSignal;
 
-    const { signal: composedAbortSignal, dispose: disposeCombinedSignal } =
+    const { signal: composedAbortSignal, dispose: disposeComposedSignal } =
       combineAbortSignals(
         externalAbortSignal,
         timeoutAbortSignal,
         exceptionSignal
       );
+    if (composedAbortSignal) registerTaskAbortSignal(composedAbortSignal);
+    const disposeCombinedSignal = () => {
+      disposeComposedSignal?.();
+      disposeExternalSignal?.();
+    };
 
     const signals: PregelAbortSignals = {
       externalAbortSignal,

@@ -4,7 +4,7 @@
   "description": "LangGraph",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -27,7 +27,7 @@
   "author": "LangChain",
   "license": "MIT",
   "dependencies": {
-    "mongodb": "^6.21.0"
+    "mongodb": "^7.8.0"
   },
   "peerDependencies": {
     "@langchain/core": "^1.1.44",
