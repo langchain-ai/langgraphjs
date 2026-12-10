@@ -3216,6 +3216,30 @@ describe("StreamOrchestrator runs", () => {
   const streamInput = (call = 0) =>
     (client.runs.stream as Mock).mock.calls[call][2].input;
 
+  it("starts over a message that a new run sends again", async () => {
+    const tool = (id: string) => ({
+      event: "messages",
+      data: [{ id, type: "tool", content: id, tool_call_id: id }, {}],
+    });
+    mockRunStream([tool("c")], { ended: Promise.resolve() });
+    const orch = orchestrator();
+    orch.initThreadId("t1");
+    await orch.submit({ messages: [] });
+    const ended = deferred();
+    mockRunStream([tool("c"), tool("d")], { ended: ended.promise });
+    const run = orch.submit({ messages: [] });
+    await vi.waitFor(() =>
+      expect(orch.stream.values?.messages).toHaveLength(2)
+    );
+
+    expect(
+      orch.stream.values?.messages.map((message) => message.content)
+    ).toEqual(["c", "d"]);
+    ended.resolve();
+    await run;
+    orch.dispose();
+  });
+
   describe("durableRuns", () => {
     it.each([
       { durableRuns: undefined, streamResumable: true, onDisconnect: "continue" },

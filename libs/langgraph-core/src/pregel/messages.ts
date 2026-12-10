@@ -77,6 +77,9 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
 
   lc_prefer_streaming = true;
 
+  // Inline, so no token lands after the stream closed, where push() drops it.
+  awaitHandlers = true;
+
   namespaceOptions?: StreamNamespaceOptions;
 
   constructor(

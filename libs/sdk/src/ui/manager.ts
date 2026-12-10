@@ -710,7 +710,10 @@ export class StreamManager<
 
       onFinish?: () => void;
 
-      /** The stream replays the run from its first event. */
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
       isReplaying?: boolean;
 
       /** Called with each event, before it is applied. */
@@ -1221,7 +1224,10 @@ export class StreamManager<
 
       onFinish?: () => void;
 
-      /** The stream replays the run from its first event. */
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
       isReplaying?: boolean;
 
       /** Called with each event, before it is applied. */

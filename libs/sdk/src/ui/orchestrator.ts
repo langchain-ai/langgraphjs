@@ -2931,6 +2931,7 @@ export class StreamOrchestrator<
             outcome
           );
         },
+        isReplaying: true,
         onEvent: (event, data) => {
           // The run exists once it streams, even when no response header
           // named it.
