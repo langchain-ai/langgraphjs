@@ -1561,8 +1561,19 @@ export class PregelLoop {
     // drain was requested and tasks remain, stop here (without dispatching
     // them) so the run can be resumed later from the saved checkpoint. This
     // comes after the breakpoint check: a resume passes the next step's
-    // breakpoints, so draining in front of one would skip it.
-    if (this.control != null && this.control.drainRequested) {
+    // breakpoints, so draining in front of one would skip it. A subgraph that
+    // doesn't save as it goes (`checkpointer: false`, or `durability: "exit"`)
+    // finishes and its parent drains instead: a resume reruns the parent's
+    // node, which would repeat that subgraph's steps, and those of any
+    // subgraph the node called before it.
+    if (
+      this.control != null &&
+      this.control.drainRequested &&
+      !(
+        this.isNested &&
+        (this.checkpointer == null || this.durability === "exit")
+      )
+    ) {
       this.status = "draining";
       return false;
     }
