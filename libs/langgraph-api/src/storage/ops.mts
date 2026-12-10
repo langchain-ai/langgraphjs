@@ -788,10 +788,8 @@ export class FileSystemAssistants implements AssistantsRepo {
       const now = new Date();
       STORE.assistants[assistant_id] = {
         ...assistant,
-        config: assistantVersion["config"],
-        metadata: assistantVersion["metadata"],
-        version: assistantVersion["version"],
-        name: assistantVersion["name"],
+        ...assistantVersion,
+        created_at: assistant.created_at,
         updated_at: now,
       };
 
