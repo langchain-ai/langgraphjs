@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ProtocolError } from "./error.js";
-import { ThreadStream } from "./index.js";
+import { SubagentHandle, SubgraphHandle, ThreadStream } from "./index.js";
 import { MockSseTransport, eventOf, nextValue } from "./test/utils.js";
 
 /**
@@ -19,6 +19,63 @@ import { MockSseTransport, eventOf, nextValue } from "./test/utils.js";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("ThreadStream (SSE shared stream)", () => {
+  it("rejects subscriptions started after close", async () => {
+    const transport = new MockSseTransport();
+    const thread = new ThreadStream(transport, { assistantId: "a" });
+    await thread.close();
+
+    await expect(thread.subscribe("values")).rejects.toThrow(/closed/i);
+    expect(transport.totalStreamCount).toBe(0);
+  });
+
+  it("ends lazy discovery and scoped projections opened after close", async () => {
+    const thread = new ThreadStream(new MockSseTransport(), {
+      assistantId: "a",
+    });
+    const graph = new SubgraphHandle("worker", 0, ["worker"], thread);
+    const agent = new SubagentHandle(
+      "worker",
+      "delegate",
+      ["worker"],
+      Promise.resolve("work"),
+      Promise.resolve(),
+      thread
+    );
+    await thread.close();
+
+    for (const projection of [
+      thread.subgraphs,
+      thread.subagents,
+      graph.subgraphs,
+      graph.subagents,
+      agent.subgraphs,
+      graph.messages,
+      agent.messages,
+    ]) {
+      await expect(
+        projection[Symbol.asyncIterator]().next()
+      ).resolves.toMatchObject({ done: true });
+    }
+  });
+
+  it("rejects subscriptions when close races opening the transport", async () => {
+    const transport = new MockSseTransport();
+    let finishOpen!: () => void;
+    transport.open = () =>
+      new Promise<void>((resolve) => {
+        finishOpen = resolve;
+      });
+    const thread = new ThreadStream(transport, { assistantId: "a" });
+    const pending = thread.subscribe("values");
+    const projection = thread.subagents[Symbol.asyncIterator]().next();
+    await thread.close();
+    finishOpen();
+
+    await expect(pending).rejects.toThrow(/closed/i);
+    await expect(projection).resolves.toMatchObject({ done: true });
+    expect(transport.totalStreamCount).toBe(0);
+  });
+
   it("opens at most one stream for multiple concurrent subscribes (coalesce)", async () => {
     const transport = new MockSseTransport();
     const thread = new ThreadStream(transport, { assistantId: "a" });

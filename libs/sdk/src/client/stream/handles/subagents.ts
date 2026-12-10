@@ -5,6 +5,7 @@ import type {
   SubscribeParams,
   ToolsEvent,
 } from "@langchain/protocol";
+import { ThreadStreamClosedError } from "../error.js";
 import type { SubscriptionHandle } from "../index.js";
 import { MultiCursorBuffer } from "../multi-cursor-buffer.js";
 import { StreamingMessageAssembler } from "../messages.js";
@@ -194,8 +195,9 @@ export class SubagentHandle {
       for await (const sub of discovery) {
         buffer.push(sub);
       }
-      buffer.close();
-    })();
+    })()
+      .catch(ThreadStreamClosedError.ignore)
+      .then(() => buffer.close());
     return buffer;
   }
 
@@ -250,6 +252,8 @@ export class SubagentHandle {
       for await (const event of rawHandle) {
         onEvent(event);
       }
+    } catch (error) {
+      ThreadStreamClosedError.ignore(error);
     } finally {
       onDone();
     }

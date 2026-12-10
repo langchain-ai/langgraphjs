@@ -57,7 +57,7 @@ import type {
   YieldForChannels,
 } from "./types.js";
 import type { EventStreamHandle, TransportAdapter } from "./transport.js";
-import { ProtocolError } from "./error.js";
+import { ProtocolError, ThreadStreamClosedError } from "./error.js";
 import { NAMESPACE_SEPARATOR } from "../../ui/constants.js";
 import { isHeadlessToolInterrupt } from "../../headless-tools.js";
 
@@ -1018,8 +1018,9 @@ export class ThreadStream<
       for await (const sub of discovery) {
         buffer.push(sub);
       }
-      buffer.close();
-    })();
+    })()
+      .catch(ThreadStreamClosedError.ignore)
+      .then(() => buffer.close());
     return buffer;
   }
 
@@ -1038,8 +1039,9 @@ export class ThreadStream<
       for await (const sub of discovery) {
         buffer.push(sub);
       }
-      buffer.close();
-    })();
+    })()
+      .catch(ThreadStreamClosedError.ignore)
+      .then(() => buffer.close());
     return buffer;
   }
 
@@ -1700,7 +1702,7 @@ export class ThreadStream<
     // rotation, and tear down the shared SSE stream. A rotation in
     // flight will observe `#closed` after its `await ready` and bail.
     for (const pending of this.#pendingSubResolves) {
-      pending.reject(new Error("ThreadStream closed"));
+      pending.reject(new ThreadStreamClosedError());
     }
     this.#pendingSubResolves.length = 0;
     if (this.#sharedStream != null) {
@@ -1800,7 +1802,8 @@ export class ThreadStream<
     params: SubscribeParams,
     options: { unwrapNamedCustom?: boolean } = {}
   ): Promise<SubscriptionHandle<Event>> {
-    await this.#ensureOpen();
+    if (!this.#closed) await this.#ensureOpen();
+    if (this.#closed) throw new ThreadStreamClosedError();
     const { unwrapNamedCustom = true } = options;
     const hasOnlyNamedCustom =
       params.channels.length > 0 &&

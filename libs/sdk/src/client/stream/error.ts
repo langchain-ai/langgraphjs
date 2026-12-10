@@ -1,5 +1,18 @@
 import type { ErrorResponse } from "@langchain/protocol";
 
+/** A subscription could not register because its thread stream closed. */
+export class ThreadStreamClosedError extends Error {
+  constructor() {
+    super("ThreadStream closed");
+  }
+
+  /** Lazy projections end normally when their owning thread closes. */
+  static ignore(error: unknown): void {
+    // oxlint-disable-next-line no-instanceof/no-instanceof
+    if (!(error instanceof ThreadStreamClosedError)) throw error;
+  }
+}
+
 /**
  * Error wrapper for protocol-level error responses returned by the server.
  */
