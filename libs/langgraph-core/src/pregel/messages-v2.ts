@@ -17,28 +17,35 @@ import { StreamChunk } from "./stream.js";
 type Meta = [string[], Record<string, unknown>];
 type CompatibleContentBlock = { type: string; [key: string]: unknown };
 
-const CHAT_MESSAGE_ROLES: Record<string, string> = {
-  assistant: "ai",
-  ai: "ai",
-  user: "human",
-  human: "human",
-  system: "system",
-  tool: "tool",
-};
+/**
+ * Message types and `ChatMessage` roles mapped to the protocol roles
+ * consumers understand (`ai`, `human`, `system`, plus the `tool` extension).
+ */
+const PROTOCOL_ROLES = new Map<string, string>([
+  ["ai", "ai"],
+  ["assistant", "ai"],
+  ["human", "human"],
+  ["user", "human"],
+  ["system", "system"],
+  ["developer", "system"],
+  ["tool", "tool"],
+  ["function", "tool"],
+]);
 
 /**
- * Protocol `role` for a message's `message-start` event.
+ * Protocol `role` for a message's `message-start` event, or `undefined` when
+ * the message has no protocol equivalent and should not be emitted.
  *
- * Consumers such as `run.messages` decide what to show from this role, so a
- * message must never be labeled `"ai"` unless it is one. A `ChatMessage` is
- * labeled from its own `role`, and any other message type keeps its own type
- * as the role rather than defaulting to `"ai"`.
+ * Consumers decide what to show from this role: `run.messages` keeps only
+ * `ai`, and SDK clients render any role they do not recognize as an AI
+ * message. So a message is never labeled `ai` unless it is one, and a role
+ * outside the protocol is never put on the wire. A `ChatMessage` is mapped
+ * from its own `role`, any other message from its type. Messages with an
+ * unknown role still reach clients through state snapshots.
  */
-function protocolRoleFor(message: BaseMessage): string {
-  if (ChatMessage.isInstance(message)) {
-    return CHAT_MESSAGE_ROLES[message.role] ?? message.role;
-  }
-  return message.type;
+function protocolRoleFor(message: BaseMessage): string | undefined {
+  const key = ChatMessage.isInstance(message) ? message.role : message.type;
+  return PROTOCOL_ROLES.get(key);
 }
 
 function getResponseMetadata(
@@ -218,8 +225,10 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
     // said, so it has no place on the messages channel.
     if (RemoveMessage.isInstance(message)) return;
 
-    const messageId = this.normalizeMessageId(message, runId);
     const role = protocolRoleFor(message);
+    if (role === undefined) return;
+
+    const messageId = this.normalizeMessageId(message, runId);
     const toolCallId =
       role === "tool" && ToolMessage.isInstance(message)
         ? message.tool_call_id

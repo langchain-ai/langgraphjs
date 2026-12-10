@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AIMessage,
   ChatMessage,
+  FunctionMessage,
   HumanMessage,
   RemoveMessage,
   ToolMessage,
@@ -363,10 +364,14 @@ describe("StreamProtocolMessagesHandler", () => {
       .filter((data) => data.event === "message-start");
   };
 
-  it("does not emit a RemoveMessage chain output", () => {
-    expect(
-      startChainAndEnd(new RemoveMessage({ id: "__remove_all__" }))
-    ).toEqual([]);
+  it.each([
+    ["RemoveMessage", new RemoveMessage({ id: "__remove_all__" })],
+    [
+      "ChatMessage with a role outside the protocol",
+      new ChatMessage({ id: "chat-5", content: "aside", role: "narrator" }),
+    ],
+  ])("does not emit a %s chain output", (_, message) => {
+    expect(startChainAndEnd(message)).toEqual([]);
   });
 
   it.each([
@@ -386,9 +391,14 @@ describe("StreamProtocolMessagesHandler", () => {
       "system",
     ],
     [
-      "ChatMessage with a custom role",
+      "ChatMessage with the developer role",
       new ChatMessage({ id: "chat-3", content: "note", role: "developer" }),
-      "developer",
+      "system",
+    ],
+    [
+      "FunctionMessage",
+      new FunctionMessage({ id: "fn-1", content: "42", name: "lookup" }),
+      "tool",
     ],
   ])("labels a %s chain output with its own role", (_, message, role) => {
     const starts = startChainAndEnd(message);
