@@ -12967,10 +12967,12 @@ graph TD;
       },
       { name: "drained", schema: z3.object({}) }
     );
+    // A checkpointer lets the inner graph drain: one that can't resume
+    // finishes instead.
     const graph = new StateGraph(MessagesAnnotation)
       .addNode("tools", new ToolNode([drainedTool]))
       .addEdge("__start__", "tools")
-      .compile();
+      .compile({ checkpointer: await createCheckpointer() });
     const toolCall = new AIMessage({
       content: "",
       tool_calls: [{ id: "call_1", name: "drained", args: {} }],
@@ -12980,7 +12982,7 @@ graph TD;
     await expect(async () => {
       for await (const [, payload] of await graph.stream(
         { messages: [toolCall] },
-        { streamMode: ["tools"] }
+        { configurable: { thread_id: "drained-tool" }, streamMode: ["tools"] }
       )) {
         events.push((payload as StreamToolsOutput).event);
       }
