@@ -69,7 +69,7 @@ export class StreamChannel<T> implements AsyncIterable<T> {
   #items: T[] = [];
   #waiters: Array<() => void> = [];
   #done = false;
-  #error: unknown;
+  #failure?: { reason: unknown };
   #onPush?: (item: T) => void;
 
   constructor(name?: string) {
@@ -134,7 +134,7 @@ export class StreamChannel<T> implements AsyncIterable<T> {
             return { value: this.#items[cursor++], done: false };
           }
           if (this.#done) {
-            if (this.#error) throw this.#error;
+            if (this.#failure) throw this.#failure.reason;
             return { value: undefined as unknown as T, done: true };
           }
           await new Promise<void>((resolve) => this.#waiters.push(resolve));
@@ -227,7 +227,7 @@ export class StreamChannel<T> implements AsyncIterable<T> {
 
   /** Mark the channel as failed after all buffered items are consumed. */
   fail(err: unknown): void {
-    this.#error = err;
+    this.#failure = { reason: err };
     this.#done = true;
     this.#wake();
   }

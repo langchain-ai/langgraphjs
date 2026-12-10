@@ -124,8 +124,8 @@ export class StreamMux {
   /** Whether the mux has been closed or failed. */
   #closed = false;
 
-  /** The error passed to {@link fail}, if any. */
-  #error: unknown;
+  /** Present after failure, even if the rejection reason is undefined. */
+  #failure?: { reason: unknown };
 
   /** Whether the run was interrupted. */
   #interrupted = false;
@@ -205,8 +205,8 @@ export class StreamMux {
     }
 
     if (this.#closed) {
-      if (this.#error !== undefined) {
-        transformer.fail?.(this.#error);
+      if (this.#failure) {
+        transformer.fail?.(this.#failure.reason);
       } else {
         transformer.finalize?.();
       }
@@ -401,7 +401,7 @@ export class StreamMux {
    */
   fail(err: unknown): void {
     this.#closed = true;
-    this.#error = err;
+    this.#failure = { reason: err };
     for (const transformer of this.#transformers) {
       transformer.fail?.(err);
     }

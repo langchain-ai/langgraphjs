@@ -246,6 +246,24 @@ describe("StreamMux", () => {
     }).rejects.toThrow("boom");
   });
 
+  it.each([undefined, null, false, 0, ""])(
+    "propagates failure %j to buffered stream readers and late transformers",
+    async (reason) => {
+      const mux = new StreamMux();
+      mux.push([], makeEvent("values"));
+      const reader = mux.subscribeEvents([]);
+      mux.fail(reason);
+      expect((await reader.next()).done).toBe(false);
+      await expect(reader.next()).rejects.toBe(reason);
+
+      const fail = vi.fn();
+      const finalize = vi.fn();
+      mux.addTransformer({ init: () => ({}), process: () => true, fail, finalize });
+      expect(fail).toHaveBeenCalledWith(reason);
+      expect(finalize).not.toHaveBeenCalled();
+    },
+  );
+
   it("final-value projections flush as custom:<key> events on close", async () => {
     const mux = new StreamMux();
     let resolveToolCallCount!: (value: number) => void;
