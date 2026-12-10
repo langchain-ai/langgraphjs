@@ -18,6 +18,62 @@ import {
 } from "./test/utils.js";
 
 describe("ThreadStream", () => {
+  it("unsubscribes the current server subscription after WebSocket reconnect", async () => {
+    let reconnect!: () => Promise<void>;
+    const transport = Object.assign(new MockTransport(), {
+      setOnReconnected(handler: () => Promise<void>) {
+        reconnect = handler;
+      },
+    });
+    const thread = new ThreadStream(transport, { assistantId: "test-agent" });
+    const sub = await thread.subscribe("values");
+    const firstId = sub.subscriptionId;
+
+    await reconnect();
+    expect(sub.subscriptionId).not.toBe(firstId);
+    await sub.unsubscribe();
+    expect(transport.sentCommands.at(-1)).toMatchObject({
+      method: "subscription.unsubscribe",
+      params: { subscription_id: sub.subscriptionId },
+    });
+    const count = transport.sentCommands.length;
+    await reconnect();
+    expect(transport.sentCommands).toHaveLength(count);
+    await thread.close();
+  });
+
+  it("does not restore an unsubscribed handle when its reconnect reply arrives", async () => {
+    let reconnect!: () => Promise<void>;
+    const transport = Object.assign(new MockTransport(), {
+      setOnReconnected(handler: () => Promise<void>) {
+        reconnect = handler;
+      },
+    });
+    const thread = new ThreadStream(transport, { assistantId: "test-agent" });
+    const sub = await thread.subscribe("values");
+    const send = transport.send.bind(transport);
+    let replacementId: string | undefined;
+    transport.send = async (command) => {
+      const response = await send(command);
+      if (command.method === "subscription.subscribe") {
+        replacementId = (response.result as { subscription_id: string })
+          .subscription_id;
+        await sub.unsubscribe();
+      }
+      return response;
+    };
+
+    await reconnect();
+    expect(transport.sentCommands.at(-1)).toMatchObject({
+      method: "subscription.unsubscribe",
+      params: { subscription_id: replacementId },
+    });
+    const count = transport.sentCommands.length;
+    await reconnect();
+    expect(transport.sentCommands).toHaveLength(count);
+    await thread.close();
+  });
+
   it("routes subscribed events by channel and namespace", async () => {
     const transport = new MockTransport();
     const thread = new ThreadStream(transport, { assistantId: "test-agent" });

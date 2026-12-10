@@ -2193,20 +2193,14 @@ export class ThreadStream<
     // (typical under React StrictMode's mount→unmount→mount) would
     // collide on the same placeholder. Mint a UUID-like suffix instead.
     const placeholderId = `pending:${this.#nextCommandId}:${Math.random().toString(36).slice(2, 10)}`;
-    let resolvedId = placeholderId;
     const handle = new SubscriptionHandle<Event, unknown>(
       placeholderId,
       params,
-      async () => {
-        // Use the server-assigned id once we have it; fall back to the
-        // placeholder while the subscribe command is still in flight
-        // (unsubscribe before subscribe-response is unusual but
-        // possible — disposing a projection that mounted and unmounted
-        // in the same React tick).
-        this.#subscriptions.delete(resolvedId);
-        if (!this.#closed && resolvedId !== placeholderId) {
+      async (id) => {
+        this.#subscriptions.delete(id);
+        if (!this.#closed && id !== placeholderId) {
           await this.#send("subscription.unsubscribe", {
-            subscription_id: resolvedId,
+            subscription_id: id,
           }).catch((err: unknown) => {
             if (
               // oxlint-disable-next-line no-instanceof/no-instanceof
@@ -2248,7 +2242,7 @@ export class ThreadStream<
       throw err;
     }
     this.#subscriptions.delete(placeholderId);
-    resolvedId = result.subscription_id;
+    const resolvedId = result.subscription_id;
     // Re-key the map AND update the handle's public id. Without the
     // second write, `#lifecycleSubId === handle.subscriptionId` checks
     // (see `#prepareForNextRun` and the terminal-pause logic) compare
@@ -2282,6 +2276,15 @@ export class ThreadStream<
             subscription.filter
           );
           const nextId = result.subscription_id;
+          if (this.#subscriptions.get(id) !== subscription) {
+            // Unsubscribed while the replacement subscribe was in flight.
+            if (!this.#closed) {
+              await this.#send("subscription.unsubscribe", {
+                subscription_id: nextId,
+              });
+            }
+            return;
+          }
           if (nextId === id) {
             return;
           }
