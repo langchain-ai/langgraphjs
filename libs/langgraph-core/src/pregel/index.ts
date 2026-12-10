@@ -1170,9 +1170,13 @@ export class Pregel<
     config: RunnableConfig,
     options?: GetStateOptions
   ): Promise<StateSnapshot> {
-    const checkpointer = this._stateCheckpointer(config);
+    const mergedConfig = mergeConfigs(this.config, config);
+    const checkpointer = this._stateCheckpointer(mergedConfig);
 
-    const subgraph = await this._subgraphForNamespace(config, checkpointer);
+    const subgraph = await this._subgraphForNamespace(
+      mergedConfig,
+      checkpointer
+    );
     if (subgraph !== undefined) {
       const [pregel, subgraphConfig] = subgraph;
       return await pregel.getState(subgraphConfig, {
@@ -1183,15 +1187,14 @@ export class Pregel<
     // tool-call subgraph like "tools:call_abc123") is read from the
     // checkpointer directly, so callers can still see its persisted state.
 
-    const ownConfig = this._ownCheckpointConfig(config);
-    const mergedConfig = mergeConfigs(this.config, ownConfig);
+    const ownConfig = this._ownCheckpointConfig(mergedConfig);
     const saved = await checkpointer.getTuple(ownConfig);
     const snapshot = await this._prepareStateSnapshot({
-      config: mergedConfig,
+      config: ownConfig,
       saved,
       saver: checkpointer,
       recurse: options?.subgraphs,
-      applyPendingWrites: !config.configurable?.checkpoint_id,
+      applyPendingWrites: !ownConfig.configurable?.checkpoint_id,
     });
     return snapshot;
   }
