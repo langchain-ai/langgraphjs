@@ -1,5 +1,16 @@
 # @langchain/langgraph
 
+## 1.8.0
+
+### Minor Changes
+
+- [#3582](https://github.com/langchain-ai/langgraphjs/pull/3582) [`6e8ee41`](https://github.com/langchain-ai/langgraphjs/commit/6e8ee417cffc9ad38890e9b68d7c8c31fdcd6326) Thanks [@eliornl](https://github.com/eliornl)! - Deprecate event streaming: `streamEvents({ version: "v3" })` and the run object it returns, `RemoteGraph.streamEvents({ version: "v3" })`, stream transformers (`compile({ transformers })` and `withConfig({ streamTransformers })`), the `@langchain/langgraph/stream` entrypoint and the v3 streaming exports. Everything keeps working and carries `@deprecated` JSDoc. The first `streamEvents({ version: "v3" })` call in a process logs a warning, and so does the first `RemoteGraph` v3 call. Passing transformers to `compile()` or `withConfig()` logs nothing. Use `graph.stream()` with `streamMode` instead, and write custom data with `config.writer`. `RemoteGraph` event streaming will be removed in 1.9.0 and in-process event streaming in 2.0. See https://docs.langchain.com/oss/javascript/migrate/event-streaming
+
+### Patch Changes
+
+- Updated dependencies [[`a7fd11b`](https://github.com/langchain-ai/langgraphjs/commit/a7fd11b091b33a6cba8bbfc42a3938dca060053c)]:
+  - @langchain/langgraph-sdk@1.18.1
+
 ## 1.7.10
 
 ### Patch Changes
