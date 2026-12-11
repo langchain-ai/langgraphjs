@@ -5,6 +5,7 @@ import {
   vi,
   beforeEach,
   afterEach,
+  onTestFinished,
   type Mock,
 } from "vitest";
 import {
@@ -13,7 +14,9 @@ import {
   type StreamOrchestratorOptions,
 } from "./orchestrator.js";
 import type { AnyStreamOptions } from "./types.js";
-import type { Client } from "../client.js";
+import { ThreadCache } from "./thread-cache.js";
+import { queueTask } from "./utils.js";
+import { Client } from "../client.js";
 import type { HeadlessToolImplementation } from "../headless-tools.js";
 import { HumanMessage } from "@langchain/core/messages";
 
@@ -30,8 +33,12 @@ async function flushMicrotasks(count = 4) {
   }
 }
 
+let mockClients = 0;
+
 function createMockClient(overrides?: Partial<Client>): Client {
   return {
+    // As on a real client: the engine shares /info reads by this hash.
+    "~configHash": `mock-${(mockClients += 1)}`,
     threads: {
       getState: vi.fn().mockResolvedValue({
         values: { messages: [] },
@@ -424,18 +431,15 @@ describe("StreamOrchestrator", () => {
         createOptions({ fetchStateHistory: true }),
         accessors
       );
+      onTestFinished(() => orch.dispose());
 
-      try {
-        orch.initThreadId("t1");
-        await vi.waitFor(() => expect(orch.historyData.data).toEqual(first));
+      orch.initThreadId("t1");
+      await vi.waitFor(() => expect(orch.historyData.data).toEqual(first));
 
-        const { mutate } = orch.historyData;
-        await expect(mutate()).resolves.toEqual(second);
-        expect(getHistory).toHaveBeenLastCalledWith("t1", expect.anything());
-        expect(orch.historyData.data).toEqual(second);
-      } finally {
-        orch.dispose();
-      }
+      const { mutate } = orch.historyData;
+      await expect(mutate()).resolves.toEqual(second);
+      expect(getHistory).toHaveBeenLastCalledWith("t1", expect.anything());
+      expect(orch.historyData.data).toEqual(second);
     });
 
     it("handles history fetch error", async () => {
@@ -547,10 +551,8 @@ describe("StreamOrchestrator", () => {
         accessors
       );
       let disposed = false;
-      let loaded = 0;
       orch.subscribe(() => {
-        if (orch.historyData.data != null) loaded += 1;
-        if (loaded === 2 && !disposed) {
+        if (orch.runsHeadlessTools && !disposed) {
           disposed = true;
           orch.dispose();
         }
@@ -561,6 +563,7 @@ describe("StreamOrchestrator", () => {
       await flushMicrotasks(20);
 
       expect(toolImpl.execute).not.toHaveBeenCalled();
+      expect(orch.runsHeadlessTools).toBe(false);
       expect(client.runs.stream).not.toHaveBeenCalled();
     });
 
@@ -1602,7 +1605,7 @@ describe("StreamOrchestrator", () => {
     };
 
     const openThread = async (
-      options?: Partial<AnyStreamOptions<TestState>>
+      options?: Partial<StreamOrchestratorOptions<TestState>>
     ) => {
       const orch = new StreamOrchestrator<TestState>(
         createOptions(options),
@@ -1654,21 +1657,85 @@ describe("StreamOrchestrator", () => {
       }
     );
 
-    it("a run on a thread with nothing pending reads no state", async () => {
-      serve(stateWith({ messages: [message("h0")] }));
-      const orch = await openThread();
+    it.each(answeringRuns)(
+      "a run on a thread with nothing pending reads no state ($via)",
+      async ({ run }) => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread();
 
-      mockRun([
-        {
-          event: "values",
-          data: { messages: [message("h0"), message("a0", "ai")] },
-        },
-      ]);
-      await orch.submit({ messages: [] });
+        await run(orch, [
+          {
+            event: "values",
+            data: { messages: [message("h0"), message("a0", "ai")] },
+          },
+        ]);
 
-      expect(getState()).toHaveBeenCalledTimes(1);
-      orch.dispose();
-    });
+        expect(getState()).toHaveBeenCalledTimes(1);
+        expect(orch.messages).toEqual([message("h0"), message("a0", "ai")]);
+        orch.dispose();
+      }
+    );
+
+    it.each(answeringRuns)(
+      "a run that streamed no values shows the head read after it, in its saved order, and a failed read keeps what streamed ($via)",
+      async ({ run }) => {
+        const onError = vi.fn();
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({ onError });
+        const streamed = (id: string) => ({
+          event: "messages",
+          data: [message(id, "ai"), {}],
+        });
+        serve(
+          stateWith({
+            messages: [message("h0"), message("a1", "ai"), message("a2", "ai")],
+          })
+        );
+
+        await run(orch, [streamed("a2"), streamed("a1")]);
+
+        expect(getState()).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() =>
+          expect(orch.messages.map((m) => m.id)).toEqual(["h0", "a1", "a2"])
+        );
+
+        getState().mockRejectedValue(new Error("offline"));
+        await run(orch, [streamed("a3")]);
+
+        expect(orch.messages.map((m) => m.id)).toEqual([
+          "h0",
+          "a1",
+          "a2",
+          "a3",
+        ]);
+        expect(orch.error).toBeUndefined();
+        expect(onError).not.toHaveBeenCalled();
+        orch.dispose();
+      }
+    );
+
+    it.each(answeringRuns)(
+      "a run that streamed no values shows the interrupt its updates sent, also when the read after it fails ($via)",
+      async ({ run }) => {
+        const onError = vi.fn();
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({ onError });
+        getState().mockRejectedValue(new Error("offline"));
+
+        await run(orch, [
+          { event: "messages", data: [message("a1", "ai"), {}] },
+          {
+            event: "updates",
+            data: { __interrupt__: [{ id: "int-1", value: "approve?" }] },
+          },
+        ]);
+
+        expect(orch.interrupts.map((i) => i.id)).toEqual(["int-1"]);
+        expect(orch.messages.map((m) => m.id)).toEqual(["h0", "a1"]);
+        expect(onError).not.toHaveBeenCalled();
+        orch.dispose();
+      }
+    );
 
     it.each([{ fetchStateHistory: false }, { fetchStateHistory: true }])(
       "a failed read after a run puts no error on the thread opened since (fetchStateHistory: $fetchStateHistory)",
@@ -1751,6 +1818,451 @@ describe("StreamOrchestrator", () => {
         orch.dispose();
       }
     );
+
+    describe("a read after a run that lands once the run is done", () => {
+      const chunk = (id: string) => ({
+        event: "messages",
+        data: [message(id, "ai"), {}],
+      });
+      const ids = (messages: Array<{ id?: string }>) =>
+        messages.map(({ id }) => id);
+      const holdRead = () => {
+        let resolve!: (state: unknown) => void;
+        getState().mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        return { resolve };
+      };
+
+      it.each(answeringRuns)(
+        "ends loading with the run's stream, then shows the head in its saved order ($via)",
+        async ({ run }) => {
+          serve(stateWith({ messages: [message("h0")] }));
+          const orch = await openThread();
+          const read = holdRead();
+
+          await run(orch, [chunk("a2"), chunk("a1")]);
+
+          expect(orch.isLoading).toBe(false);
+          expect(getState()).toHaveBeenCalledTimes(2);
+          expect(ids(orch.messages)).toEqual(["h0", "a2", "a1"]);
+          read.resolve(
+            stateWith({
+              messages: [message("h0"), message("a1", "ai"), message("a2", "ai")],
+            })
+          );
+          await vi.waitFor(() =>
+            expect(ids(orch.messages)).toEqual(["h0", "a1", "a2"])
+          );
+          expect(orch.streamValues).toBeNull();
+          orch.dispose();
+        }
+      );
+
+      it.each(answeringRuns)(
+        "keeps loading until the read lands when the head shown has an interrupt, which never shows again ($via)",
+        async ({ run }) => {
+          serve(interrupted());
+          const orch = await openThread();
+          const read = holdRead();
+
+          const running = run(orch, [chunk("a1")]);
+          await vi.waitFor(() => expect(getState()).toHaveBeenCalledTimes(2));
+          expect(orch.isLoading).toBe(true);
+          expect(orch.interrupts).toEqual([]);
+          read.resolve(stateWith({ messages: [message("h0"), message("a1", "ai")] }));
+          await running;
+
+          expect(orch.isLoading).toBe(false);
+          expect(orch.interrupts).toEqual([]);
+          orch.dispose();
+        }
+      );
+
+      it.each(answeringRuns)(
+        "shows an interrupt the run streamed as soon as its stream ends ($via)",
+        async ({ run }) => {
+          serve(stateWith({ messages: [message("h0")] }));
+          const orch = await openThread();
+          holdRead();
+
+          await run(orch, [
+            chunk("a1"),
+            {
+              event: "updates",
+              data: { __interrupt__: [{ id: "int-2", value: "ok?" }] },
+            },
+          ]);
+
+          expect(orch.isLoading).toBe(false);
+          expect(orch.interrupts.map((i) => i.id)).toEqual(["int-2"]);
+          orch.dispose();
+        }
+      );
+
+      it.each(answeringRuns)(
+        "shows a breakpoint only the head has once the read lands ($via)",
+        async ({ run }) => {
+          serve(stateWith({ messages: [message("h0")] }));
+          const orch = await openThread();
+          const read = holdRead();
+
+          await run(orch, [chunk("a1")]);
+          expect(orch.interrupts).toEqual([]);
+          read.resolve(
+            stateWith(
+              { messages: [message("h0"), message("a1", "ai")] },
+              { next: ["review"] }
+            )
+          );
+
+          await vi.waitFor(() =>
+            expect(orch.interrupts).toEqual([{ when: "breakpoint" }])
+          );
+          orch.dispose();
+        }
+      );
+
+      it("leaves the next run's state alone when it lands after that run's own read", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread();
+        const first = holdRead();
+        mockRun([chunk("a1")]);
+        await orch.submit({ messages: [message("h1")] });
+
+        const latest = [
+          message("h0"),
+          message("h1"),
+          message("a1", "ai"),
+          message("h2"),
+          message("a2", "ai"),
+        ];
+        serve(stateWith({ messages: latest }));
+        mockRun([chunk("a2")]);
+        await orch.submit({ messages: [message("h2")] });
+        await vi.waitFor(() => expect(orch.streamValues).toBeNull());
+        first.resolve(stateWith({ messages: latest.slice(0, 3) }));
+        await flushMicrotasks();
+
+        expect(orch.messages).toEqual(latest);
+        expect(orch.historyData.data?.[0]?.values.messages).toEqual(latest);
+        orch.dispose();
+      });
+
+      it("keeps what a stop changed while it was in flight", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({
+          onStop: ({ mutate }) => mutate({ count: 1 }),
+        });
+        const read = holdRead();
+        mockRun([chunk("a1")]);
+        await orch.submit({ messages: [message("h1")] });
+
+        await orch.stop();
+        read.resolve(
+          stateWith({ messages: [message("h0"), message("h1"), message("a1", "ai")] })
+        );
+        await flushMicrotasks();
+
+        expect(orch.values).toMatchObject({ count: 1 });
+        orch.dispose();
+      });
+
+      it("starts a run that an onFinish taking no state queued once it lands, without the interrupt the run before it streamed", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        let queuedOnce = false;
+        const orch: StreamOrchestrator<TestState> = await openThread({
+          queue: "local",
+          onFinish: () => {
+            if (queuedOnce) return;
+            queuedOnce = true;
+            void orch.submit({ messages: [message("h2")] });
+          },
+        });
+        const read = holdRead();
+        mockRun([
+          chunk("a1"),
+          {
+            event: "updates",
+            data: { __interrupt__: [{ id: "int-1", value: "ok?" }] },
+          },
+        ]);
+        let interruptsAtStart: unknown;
+        (client.runs.stream as Mock).mockImplementationOnce(() => {
+          interruptsAtStart = orch.interrupts.map((i) => i.id);
+          return eventsOf([]);
+        });
+
+        const first = orch.submit({ messages: [message("h1")] });
+        await vi.waitFor(() => expect(getState()).toHaveBeenCalledTimes(2));
+        await flushMicrotasks();
+        expect(orch.isLoading).toBe(true);
+        expect(client.runs.stream).toHaveBeenCalledOnce();
+        read.resolve(
+          stateWith(
+            { messages: [message("h0"), message("h1"), message("a1", "ai")] },
+            {
+              next: ["review"],
+              tasks: [
+                {
+                  id: "task-1",
+                  name: "review",
+                  error: null,
+                  interrupts: [{ id: "int-1", value: "ok?" }],
+                },
+              ],
+            }
+          )
+        );
+        await first;
+
+        await vi.waitFor(() =>
+          expect(client.runs.stream).toHaveBeenCalledTimes(2)
+        );
+        expect(interruptsAtStart).toEqual([]);
+        orch.dispose();
+      });
+
+      it("keeps what a stop called from onRunEnd changed", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const stops: Array<Promise<void>> = [];
+        const orch: StreamOrchestrator<TestState> = await openThread({
+          onStop: ({ mutate }) => mutate({ count: 1 }),
+          onRunEnd: () => {
+            stops.push(orch.stop());
+          },
+        });
+        const read = holdRead();
+        mockJoin([chunk("a1"), { event: "end", data: { status: "success" } }]);
+
+        await orch.joinStream("run-1");
+        await Promise.all(stops);
+        read.resolve(stateWith({ messages: [message("h0"), message("a1", "ai")] }));
+        await flushMicrotasks();
+
+        expect(stops).toHaveLength(1);
+        expect(orch.values).toMatchObject({ count: 1 });
+        orch.dispose();
+      });
+
+      it("starts a run queued here once it lands, without the interrupt the run before it streamed", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({ queue: "local" });
+        let endFirst!: () => void;
+        (client.runs.stream as Mock).mockImplementationOnce(() =>
+          (async function* () {
+            yield chunk("a1");
+            yield {
+              event: "updates",
+              data: { __interrupt__: [{ id: "int-1", value: "ok?" }] },
+            };
+            await new Promise<void>((done) => {
+              endFirst = done;
+            });
+          })()
+        );
+        let interruptsAtStart: unknown;
+        (client.runs.stream as Mock).mockImplementationOnce(() => {
+          interruptsAtStart = orch.interrupts.map((i) => i.id);
+          return eventsOf([]);
+        });
+        const first = orch.submit({ messages: [message("h1")] });
+        await vi.waitFor(() =>
+          expect(orch.interrupts.map((i) => i.id)).toEqual(["int-1"])
+        );
+        await orch.submit({ messages: [message("h2")] });
+        expect(orch.queueSize).toBe(1);
+        const read = holdRead();
+
+        endFirst();
+        await vi.waitFor(() => expect(getState()).toHaveBeenCalledTimes(2));
+        await flushMicrotasks();
+        expect(orch.isLoading).toBe(true);
+        expect(client.runs.stream).toHaveBeenCalledOnce();
+        read.resolve(
+          stateWith(
+            { messages: [message("h0"), message("h1"), message("a1", "ai")] },
+            {
+              next: ["review"],
+              tasks: [
+                {
+                  id: "task-1",
+                  name: "review",
+                  error: null,
+                  interrupts: [{ id: "int-1", value: "ok?" }],
+                },
+              ],
+            }
+          )
+        );
+        await first;
+
+        await vi.waitFor(() =>
+          expect(client.runs.stream).toHaveBeenCalledTimes(2)
+        );
+        expect(interruptsAtStart).toEqual([]);
+        orch.dispose();
+      });
+
+      it("shows the thread switched to meanwhile, and still fills the cache of the thread it read", async () => {
+        const threadCache = new ThreadCache();
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({ threadCache });
+        const read = holdRead();
+        mockRun([chunk("a1")]);
+        await orch.submit({ messages: [message("h1")] });
+
+        serve(stateWith({ messages: [message("other")] }));
+        orch.switchThread("t2");
+        await vi.waitFor(() =>
+          expect(orch.messages).toEqual([message("other")])
+        );
+        const after = [message("h0"), message("h1"), message("a1", "ai")];
+        read.resolve(stateWith({ messages: after }));
+        await flushMicrotasks();
+
+        expect(orch.messages).toEqual([message("other")]);
+        const reopened = new StreamOrchestrator<TestState>(
+          createOptions({ threadCache }),
+          accessors
+        );
+        reopened.initThreadId("t1");
+        expect(reopened.messages).toEqual(after);
+        reopened.dispose();
+        orch.dispose();
+      });
+
+      it.each([
+        { read: "lands", head: { count: 2 }, rest: { count: 2 } },
+        { read: "fails", head: undefined, rest: {} },
+      ])(
+        "shows the input's keys the head holds when it $read, after a run that sent no values",
+        async ({ head, rest }) => {
+          serve(stateWith({ messages: [message("h0")] }));
+          const orch = await openThread();
+          if (head == null) getState().mockRejectedValueOnce(new Error("offline"));
+          else {
+            getState().mockResolvedValueOnce(
+              stateWith({ messages: [message("h0"), message("h1")], ...head })
+            );
+          }
+          mockRun([chunk("a1")]);
+
+          await orch.submit({ messages: [message("h1")], count: 2 });
+          await flushMicrotasks();
+
+          const { messages: _messages, ...shown } = orch.values;
+          expect(shown).toStrictEqual(rest);
+          orch.dispose();
+        }
+      );
+
+      it.each(answeringRuns)(
+        "still reads the head when an onFinish that takes no state throws, and the run ends as an error ($via)",
+        async ({ run }) => {
+          const onError = vi.fn();
+          serve(interrupted());
+          const orch = await openThread({
+            onFinish: () => {
+              throw new Error("app bug");
+            },
+            onError,
+          });
+          serve(stateWith({ messages: [message("h0"), message("a1", "ai")] }));
+
+          await run(orch, [chunk("a1")]);
+          await vi.waitFor(() => expect(getState()).toHaveBeenCalledTimes(2));
+          await flushMicrotasks();
+
+          expect(orch.interrupts).toEqual([]);
+          expect(onError.mock.calls[0]?.[0]).toMatchObject({
+            message: "app bug",
+          });
+          orch.dispose();
+        }
+      );
+
+      it("keeps what the run streamed when the read finds no state", async () => {
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread();
+        const read = holdRead();
+        mockRun([chunk("a1")]);
+        await orch.submit({ messages: [message("h1")] });
+
+        read.resolve(stateWith({ messages: [] }, { checkpoint: null }));
+        await vi.waitFor(() => expect(orch.historyData.data).toEqual([]));
+
+        expect(ids(orch.messages)).toEqual(["h0", "h1", "a1"]);
+        orch.dispose();
+      });
+
+      it("calls an onFinish that takes no state when the stream ends, before onRunEnd and without the head", async () => {
+        const onFinish = vi.fn(() => {});
+        const onRunEnd = vi.fn();
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({ onFinish, onRunEnd });
+        holdRead();
+        mockJoin([chunk("a1"), { event: "end", data: { status: "success" } }]);
+
+        await orch.joinStream("run-1");
+        await vi.waitFor(() => expect(onRunEnd).toHaveBeenCalledOnce());
+
+        expect(onFinish).toHaveBeenCalledExactlyOnceWith(undefined, {
+          thread_id: "t1",
+          run_id: "run-1",
+        });
+        expect(onFinish.mock.invocationCallOrder[0]).toBeLessThan(
+          onRunEnd.mock.invocationCallOrder[0]
+        );
+        orch.dispose();
+      });
+
+      it("waits for the head to call an onFinish that takes the state", async () => {
+        const finished: unknown[] = [];
+        serve(stateWith({ messages: [message("h0")] }));
+        const orch = await openThread({
+          onFinish: (state) => {
+            finished.push(state);
+          },
+        });
+        const read = holdRead();
+        mockJoin([chunk("a1")]);
+
+        const joined = orch.joinStream("run-1");
+        await vi.waitFor(() => expect(getState()).toHaveBeenCalledTimes(2));
+        expect(orch.isLoading).toBe(true);
+        const head = stateWith({ messages: [message("h0"), message("a1", "ai")] });
+        read.resolve(head);
+        await joined;
+
+        expect(finished).toEqual([head]);
+        orch.dispose();
+      });
+
+      it("ends a subagent whose result only the head holds once it lands", async () => {
+        const open = createSubagentStateValues();
+        open.messages.pop();
+        serve(stateWith(open));
+        const orch = await openThread({ filterSubagentMessages: true });
+        orch.reconstructSubagentsIfNeeded();
+        const read = holdRead();
+        mockJoin([chunk("a1")]);
+
+        await orch.joinStream("run-1");
+        orch.reconstructSubagentsIfNeeded();
+        expect(orch.getSubagent("task-1")).toMatchObject({ status: "running" });
+        read.resolve(stateWith(createSubagentStateValues()));
+
+        await vi.waitFor(() =>
+          expect(orch.getSubagent("task-1")).toMatchObject({
+            status: "complete",
+          })
+        );
+        orch.dispose();
+      });
+    });
   });
 
   describe("thread state after stop", () => {
@@ -2463,6 +2975,97 @@ describe("StreamOrchestrator", () => {
       controller?.abort();
       orch.dispose();
     });
+
+    describe("a thread read again", () => {
+      const secondTask = [
+        {
+          id: "m4",
+          content: "",
+          type: "ai",
+          tool_calls: [
+            {
+              id: "task-2",
+              name: "task",
+              type: "tool_call",
+              args: { description: "Compare prices", subagent_type: "researcher" },
+            },
+          ],
+        },
+        { id: "m5", content: "compared", type: "tool", name: "task", tool_call_id: "task-2" },
+      ];
+
+      async function loaded(values: TestState) {
+        (client.threads.getState as Mock).mockResolvedValue(createThreadState(values));
+        const orch = new StreamOrchestrator<TestState>(
+          createOptions({ fetchStateHistory: false, filterSubagentMessages: true }),
+          accessors
+        );
+        orch.initThreadId("t1");
+        await orch.hydrationPromise;
+        orch.reconstructSubagentsIfNeeded();
+        return orch;
+      }
+
+      async function readAgain(orch: StreamOrchestrator<TestState>, values: TestState) {
+        (client.threads.getState as Mock).mockResolvedValue(createThreadState(values));
+        await orch.hydrate();
+        orch.reconstructSubagentsIfNeeded();
+      }
+
+      it("ends an open subagent whose result the thread now holds", async () => {
+        const open = createSubagentStateValues();
+        open.messages.pop();
+        const orch = await loaded(open);
+        expect(orch.getSubagent("task-1")).toMatchObject({ status: "running", result: null });
+
+        const answered = createSubagentStateValues();
+        answered.messages[2].artifact = { checkpoint_ns: "tools:stamped" };
+        await readAgain(orch, answered);
+
+        expect(orch.getSubagent("task-1")).toMatchObject({
+          status: "complete",
+          result: "completed",
+          error: null,
+          namespace: ["tools:stamped"],
+          completedAt: expect.any(Date),
+        });
+        expect(orch.activeSubagents).toHaveLength(0);
+        orch.dispose();
+      });
+
+      it("ends an open subagent with the error its tool message holds", async () => {
+        const open = createSubagentStateValues();
+        open.messages.pop();
+        const orch = await loaded(open);
+
+        const failed = createSubagentStateValues();
+        Object.assign(failed.messages[2], { content: "boom", status: "error" });
+        await readAgain(orch, failed);
+
+        expect(orch.getSubagent("task-1")).toMatchObject({
+          status: "error",
+          result: null,
+          error: "boom",
+          completedAt: expect.any(Date),
+        });
+        orch.dispose();
+      });
+
+      it("lists the subagents of a turn run elsewhere next to the ones it has", async () => {
+        const orch = await loaded(createSubagentStateValues());
+        expect([...orch.subagents.keys()]).toEqual(["task-1"]);
+        const first = orch.getSubagent("task-1");
+
+        const values = createSubagentStateValues();
+        values.messages.push(...secondTask);
+        await readAgain(orch, values);
+
+        expect([...orch.subagents.keys()]).toEqual(["task-1", "task-2"]);
+        expect(orch.getSubagent("task-2")).toMatchObject({ status: "complete", result: "compared" });
+        expect(orch.getSubagent("task-1")?.completedAt).toBe(first?.completedAt);
+        orch.dispose();
+      });
+    });
   });
 
   describe("getMessagesMetadata", () => {
@@ -2520,10 +3123,13 @@ describe("StreamOrchestrator runs", () => {
     client = createMockClient();
   });
 
-  function orchestrator(options?: Partial<StreamOrchestratorOptions<TestState>>) {
+  function orchestrator(
+    options?: Partial<StreamOrchestratorOptions<TestState>>,
+    on: Client = client
+  ) {
     const orch = new StreamOrchestrator<TestState>(
       createOptions(options),
-      createAccessors(client)
+      createAccessors(on)
     );
     orch.activate();
     return orch;
@@ -2591,7 +3197,21 @@ describe("StreamOrchestrator runs", () => {
       );
   }
 
+  const stateRead = (orch: StreamOrchestrator<TestState>) =>
+    vi.waitFor(() => expect(orch.historyData.data).toBeDefined());
+
   const message = (id: string) => ({ id, content: id, type: "human" });
+
+  const answeredElsewhere = (id: string) => ({
+    event: "error",
+    data: {
+      error: "UnknownInterruptError",
+      message: `Unknown or already-consumed interrupt: ${id}`,
+      reason: "not_pending",
+      interrupt_ids: [id],
+      pending_ids: [],
+    },
+  });
 
   const streamInput = (call = 0) =>
     (client.runs.stream as Mock).mock.calls[call][2].input;
@@ -2625,18 +3245,22 @@ describe("StreamOrchestrator runs", () => {
       { durableRuns: undefined, streamResumable: true, onDisconnect: "continue" },
       { durableRuns: false, streamResumable: false, onDisconnect: "cancel" },
     ])(
-      "durableRuns $durableRuns: creates a new thread, then its run with onDisconnect $onDisconnect",
+      "durableRuns $durableRuns: a new thread's run creates it, with onDisconnect $onDisconnect",
       async ({ durableRuns, streamResumable, onDisconnect }) => {
         mockRunStream(undefined, { ended: Promise.resolve() });
         const orch = orchestrator({ durableRuns });
 
         await orch.submit({ messages: [] });
 
-        expect(client.threads.create).toHaveBeenCalledOnce();
+        expect(client.threads.create).not.toHaveBeenCalled();
         expect(client.runs.stream).toHaveBeenCalledWith(
-          "new-thread-1",
+          orch.threadId,
           "test-assistant",
-          expect.objectContaining({ streamResumable, onDisconnect })
+          expect.objectContaining({
+            streamResumable,
+            onDisconnect,
+            ifNotExists: "create",
+          })
         );
         orch.dispose();
       }
@@ -2713,18 +3337,20 @@ describe("StreamOrchestrator runs", () => {
     );
 
     it("stop() before the run's request is sent sends none, also after a thread switch", async () => {
-      const thread = deferred();
-      (client.threads.create as Mock).mockReturnValueOnce(
-        thread.promise.then(() => ({ thread_id: "t-new" }))
-      );
+      const info = deferred();
+      const read = vi.fn(() => info.promise.then(() => ({ flags: {} })));
+      const waiting = createMockClient({ info: read } as Partial<Client>);
+      client = waiting;
       mockRunStream(undefined, { created: new Promise(() => {}) });
       const orch = orchestrator();
+      // A tracked `tools` mode waits for /info to pick the run's modes.
+      orch.trackStreamMode("tools");
 
       void orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
       orch.switchThread("t2");
       await orch.stop();
-      thread.resolve();
+      info.resolve();
       await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       const request: AbortSignal = (client.runs.stream as Mock).mock.calls[0][2]
@@ -3009,6 +3635,54 @@ describe("StreamOrchestrator runs", () => {
       }
     );
 
+    it.each([
+      {
+        name: "a thread switch",
+        whileWaiting: (orch: StreamOrchestrator<TestState>) =>
+          orch.switchThread("t2"),
+      },
+      {
+        name: "a stop",
+        whileWaiting: (orch: StreamOrchestrator<TestState>) => orch.stop(),
+      },
+    ])(
+      "doesn't show the input of a run it queued after $name while the run waits its turn",
+      async ({ whileWaiting }) => {
+        const firstEnded = deferred();
+        mockRunStream(undefined, { ended: firstEnded.promise });
+        mockJoinStream([], new Promise(() => {}));
+        const firstStatus = deferred();
+        (client.runs.get as Mock).mockImplementation(
+          async (_threadId: string, runId: string) => {
+            if (runId === "run-1") await firstStatus.promise;
+            return { status: "success" };
+          }
+        );
+        (client.runs.create as Mock).mockResolvedValueOnce({
+          run_id: "run-2",
+          created_at: "2026-01-01",
+        });
+        // The end of the run before it waits for its status.
+        const orch = orchestrator({ onRunEnd: () => {} });
+        orch.initThreadId("t1");
+        void orch.submit({ messages: [] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+        await orch.submit({
+          messages: [{ id: "q1", type: "human", content: "queued" }],
+        });
+
+        firstEnded.resolve();
+        await vi.waitFor(() => expect(orch.queueSize).toBe(0));
+        await flushMicrotasks(20);
+        await whileWaiting(orch);
+        firstStatus.resolve();
+        await flushMicrotasks(20);
+
+        expect(orch.messages.map(({ id }) => id)).not.toContain("q1");
+        orch.dispose();
+      }
+    );
+
     it("turns off the v3 marker on every run it creates", async () => {
       mockRunStream();
       const config = { configurable: { user_id: "u1" } };
@@ -3072,6 +3746,206 @@ describe("StreamOrchestrator runs", () => {
     });
   });
 
+  describe("newTurnAfter", () => {
+    const serveThread = (...ids: string[]) =>
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({ messages: ids.map(message) })
+      );
+
+    it("names the last message shown before a run with input, and nothing once it ends or for a resume", async () => {
+      serveThread("m1", "m2");
+      const ended = deferred();
+      mockRunStream([], { ended: ended.promise });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      void orch.submit({ messages: [message("m3")] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledOnce());
+      expect(orch.newTurnAfter).toBe("m2");
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      expect(orch.newTurnAfter).toBeUndefined();
+
+      mockRunStream([], { ended: deferred().promise });
+      void orch.submit({ messages: [] }, { command: { resume: "yes" } });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(2));
+      expect(orch.isLoading).toBe(true);
+      expect(orch.newTurnAfter).toBeUndefined();
+      await orch.stop({ cancel: false });
+      orch.dispose();
+    });
+
+    it("names the last message a thread's load shows to a submit waiting for that load", async () => {
+      const read = deferred();
+      (client.threads.getState as Mock).mockReturnValueOnce(
+        read.promise.then(() =>
+          createThreadState({ messages: [message("m1"), message("a1")] })
+        )
+      );
+      const lookup = deferred();
+      lookupUntil(lookup.promise);
+      mockRunStream([], { ended: deferred().promise });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+
+      void orch.submit({ messages: [message("m2")] });
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+      read.resolve();
+      await vi.waitFor(() => expect(orch.messages).toHaveLength(2));
+      expect(orch.headUnconfirmed).toBe(false);
+      expect(orch.newTurnAfter).toBe("a1");
+
+      lookup.resolve();
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+      expect(orch.newTurnAfter).toBe("a1");
+      await orch.stop({ cancel: false });
+      orch.dispose();
+    });
+
+    it("leaves the run after a submit stopped while it waited for its thread's load no newTurnAfter", async () => {
+      const head = createThreadState({
+        messages: [message("m1"), message("a1")],
+      });
+      const read = deferred();
+      (client.threads.getState as Mock)
+        .mockReturnValueOnce(read.promise.then(() => head))
+        .mockResolvedValue(head);
+      const lookup = deferred();
+      lookupUntil(lookup.promise);
+      mockJoinStream();
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      void orch.submit({ messages: [message("m2")] });
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+      read.resolve();
+      await vi.waitFor(() => expect(orch.messages).toHaveLength(2));
+      const stopped = orch.stop({ cancel: false });
+      lookup.resolve();
+      await stopped;
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      const seen: Array<string | undefined> = [];
+      orch.subscribe(() => seen.push(orch.newTurnAfter));
+
+      void orch.joinStream("run-9");
+      await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+
+      expect(client.runs.stream).not.toHaveBeenCalled();
+      expect(seen).not.toContain("a1");
+      expect(orch.newTurnAfter).toBeUndefined();
+      await orch.stop({ cancel: false });
+      orch.dispose();
+    });
+
+    it.each([
+      { head: ["m1", "a1"], shows: "doesn't show", newTurnAfter: "a1" },
+      { head: ["m1", "q1"], shows: "shows", newTurnAfter: undefined },
+    ])(
+      "names the last message before a server-queued run when the head read after the run before it $shows its input",
+      async ({ head, newTurnAfter }) => {
+        serveThread("m1");
+        const first = deferred();
+        mockRunStream([], { ended: first.promise });
+        (client.runs.create as Mock).mockResolvedValue({
+          run_id: "run-2",
+          created_at: "2026-01-01",
+        });
+        mockJoinStream();
+        const orch = orchestrator();
+        orch.initThreadId("t1");
+        await orch.hydrationPromise;
+        void orch.submit({ messages: [message("m2")] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+        await orch.submit({
+          messages: [{ type: "human", content: "q" }],
+        } as unknown as TestState);
+        const [queued] = (client.runs.create as Mock).mock.calls[0][2].input
+          .messages;
+
+        serveThread(...head.map((id) => (id === "q1" ? queued.id : id)));
+        const seen: Array<string | undefined> = [];
+        orch.subscribe(() => seen.push(orch.newTurnAfter));
+        first.resolve();
+        await vi.waitFor(() =>
+          expect(client.runs.joinStream).toHaveBeenCalledWith(
+            "t1",
+            "run-2",
+            expect.anything()
+          )
+        );
+
+        expect(orch.newTurnAfter).toBe(newTurnAfter);
+        expect(seen.at(-1), "what subscribers last heard").toBe(newTurnAfter);
+        await orch.stop({ cancel: false });
+        orch.dispose();
+      }
+    );
+
+    it.each([
+      { create: "answered", held: false },
+      { create: "still on its way", held: true },
+    ])(
+      "keeps a run loading until the read after it lands when a server-queued run is behind it, its create $create, then joins that run with its input shown",
+      async ({ held }) => {
+        serveThread("m1");
+        const first = deferred();
+        mockRunStream([], { ended: first.promise });
+        const created = deferred();
+        (client.runs.create as Mock).mockImplementation(async () => {
+          if (held) await created.promise;
+          return { run_id: "run-2", created_at: "2026-01-01" };
+        });
+        mockJoinStream();
+        const orch = orchestrator();
+        orch.initThreadId("t1");
+        await orch.hydrationPromise;
+        void orch.submit({ messages: [message("m2")] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+        const queuing = orch.submit({
+          messages: [{ type: "human", content: "q" }],
+        } as unknown as TestState);
+        await vi.waitFor(() => expect(client.runs.create).toHaveBeenCalled());
+        if (!held) await queuing;
+        const [queued] = (client.runs.create as Mock).mock.calls[0][2].input
+          .messages;
+        const read = deferred();
+        (client.threads.getState as Mock).mockReturnValueOnce(
+          read.promise.then(() =>
+            createThreadState({
+              messages: [message("m1"), message("m2"), message(queued.id)],
+            })
+          )
+        );
+
+        first.resolve();
+        await vi.waitFor(() =>
+          expect(client.threads.getState).toHaveBeenCalledTimes(2)
+        );
+        created.resolve();
+        await queuing;
+        await flushMicrotasks();
+        expect(orch.isLoading).toBe(true);
+        expect(client.runs.joinStream).not.toHaveBeenCalled();
+        read.resolve();
+
+        await vi.waitFor(() =>
+          expect(client.runs.joinStream).toHaveBeenCalledWith(
+            "t1",
+            "run-2",
+            expect.anything()
+          )
+        );
+        expect(orch.messages.map(({ id }) => id)).toEqual([
+          "m1",
+          "m2",
+          queued.id,
+        ]);
+        await orch.stop({ cancel: false });
+        orch.dispose();
+      }
+    );
+  });
+
   describe("onRunEnd", () => {
     const end = (status: string) => ({ event: "end", data: { status } });
     const error = (name: string) => ({
@@ -3090,7 +3964,6 @@ describe("StreamOrchestrator runs", () => {
       { name: "an error event", events: [error("ValueError")], reason: "error" },
       { name: "a cancel", events: [error("UserInterrupt")], reason: "stopped" },
     ])("says $reason after $name", async ({ events, reason }) => {
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       mockRunStream(events, { ended: Promise.resolve() });
       const onRunEnd = vi.fn();
       const orch = orchestrator({ onRunEnd });
@@ -3202,6 +4075,7 @@ describe("StreamOrchestrator runs", () => {
       expect(client.runs.list).toHaveBeenCalledWith("t1", {
         status: "running",
         limit: 1,
+        select: ["run_id", "kwargs"],
         signal: expect.any(AbortSignal),
       });
       expect(client.runs.joinStream).toHaveBeenCalledExactlyOnceWith(
@@ -3212,6 +4086,40 @@ describe("StreamOrchestrator runs", () => {
           checkpointId: "cp1",
           streamMode: undefined,
         })
+      );
+      orch.dispose();
+    });
+
+    it("doesn't show again the input of a running run whose step it read", async () => {
+      (client.threads.getState as Mock).mockResolvedValue({
+        ...createThreadState({
+          messages: [{ id: "h1", type: "human", content: "from slack" }],
+        }),
+        metadata: { run_id: "run-9" },
+      });
+      listRuns([
+        {
+          run_id: "run-9",
+          kwargs: {
+            input: { messages: [{ role: "user", content: "from slack" }] },
+          },
+        },
+      ]);
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        new Promise(() => {})
+      );
+      const orch = orchestrator();
+
+      orch.initThreadId("t1");
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
       );
       orch.dispose();
     });
@@ -3291,7 +4199,7 @@ describe("StreamOrchestrator runs", () => {
         const orch = orchestrator();
 
         orch.initThreadId("t1");
-        await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+        await stateRead(orch);
 
         expect(orch.interrupts).toEqual([]);
         expect(orch.interrupt).toBeUndefined();
@@ -3351,15 +4259,15 @@ describe("StreamOrchestrator runs", () => {
       lookupUntil(lookup.promise);
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
+      lookupUntil(lookup.promise);
 
       const reload = orch.hydrate();
       await vi.waitFor(() =>
-        expect(
-          (client.runs.list as Mock).mock.calls.filter(
-            ([, options]) => options.status === "running"
-          )
-        ).toHaveLength(2)
+        expect(client.runs.list).toHaveBeenCalledWith(
+          "t1",
+          expect.objectContaining({ status: "running" })
+        )
       );
       expect(orch.interrupts).toEqual([]);
 
@@ -3632,7 +4540,7 @@ describe("StreamOrchestrator runs", () => {
       const orch = orchestrator({ tools: [tool] });
 
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
       await flushMicrotasks(20);
       expect(tool.execute).not.toHaveBeenCalled();
 
@@ -3640,6 +4548,245 @@ describe("StreamOrchestrator runs", () => {
       await vi.waitFor(() => expect(tool.execute).toHaveBeenCalledTimes(1));
       orch.dispose();
     });
+
+    it("headUnconfirmed holds until the load's lookup finds no run going", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(interruptHead);
+      const lookup = deferred();
+      lookupUntil(lookup.promise);
+      const orch = orchestrator();
+
+      orch.initThreadId("t1");
+      await stateRead(orch);
+      expect(orch.headUnconfirmed).toBe(true);
+      lookup.resolve();
+      await orch.hydrationPromise;
+
+      expect(orch.headUnconfirmed).toBe(false);
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools holds while the page runs a load's headless tool, until the run resuming it starts", async () => {
+      let answer!: (result: string) => void;
+      const tool: HeadlessToolImplementation<{ city: string }, string> = {
+        tool: { name: "get_weather" },
+        execute: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              answer = resolve;
+            })
+        ),
+      };
+      (client.threads.getState as Mock).mockResolvedValue(toolHead);
+      const resumed = deferred();
+      mockRunStream([], { ended: resumed.promise });
+      const orch = orchestrator({ tools: [tool] });
+      orch.initThreadId("t1");
+      await vi.waitFor(() => expect(tool.execute).toHaveBeenCalled());
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      expect(orch.isLoading).toBe(false);
+      expect(orch.runsHeadlessTools).toBe(true);
+      answer("sunny");
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+
+      expect(orch.runsHeadlessTools).toBe(false);
+      expect(orch.isLoading).toBe(true);
+      expect(answerable).not.toContain(false);
+      resumed.resolve();
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools and isLoading are never both false while a headless resume interrupts a run still open", async () => {
+      let streams = 0;
+      (client.runs.stream as Mock).mockImplementation(
+        (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => {
+          streams += 1;
+          const first = streams === 1;
+          return {
+            async *[Symbol.asyncIterator]() {
+              payload.onRunCreated?.({ run_id: first ? "run-1" : "run-2" });
+              if (first) {
+                yield {
+                  event: "values",
+                  data: { __interrupt__: toolHead.tasks[0].interrupts },
+                };
+              }
+              await openUntil(payload.signal);
+            },
+          };
+        }
+      );
+      const orch = orchestrator({ tools: [weatherTool()] });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      void orch.submit({ messages: [message("m1")] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+
+      expect(orch.runsHeadlessTools).toBe(false);
+      expect(answerable).not.toContain(false);
+      await orch.stop({ cancel: false });
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools holds while a run queued ahead of the resume runs", async () => {
+      let answer!: (result: string) => void;
+      const tool: HeadlessToolImplementation<{ city: string }, string> = {
+        tool: { name: "get_weather" },
+        execute: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              answer = resolve;
+            })
+        ),
+      };
+      let streams = 0;
+      (client.runs.stream as Mock).mockImplementation(
+        (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => {
+          streams += 1;
+          const n = streams;
+          return {
+            async *[Symbol.asyncIterator]() {
+              payload.onRunCreated?.({ run_id: `run-${n}` });
+              if (n === 1) {
+                yield {
+                  event: "values",
+                  data: { __interrupt__: toolHead.tasks[0].interrupts },
+                };
+              }
+              if (n !== 2) await openUntil(payload.signal);
+            },
+          };
+        }
+      );
+      const orch = orchestrator({ tools: [tool] });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      void orch.submit({ messages: [message("m1")] });
+      await vi.waitFor(() => expect(tool.execute).toHaveBeenCalled());
+      void orch.submitDirect({ messages: [message("m2")] });
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      answer("sunny");
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+
+      expect(
+        (client.runs.stream as Mock).mock.calls[2][2].command
+      ).toBeDefined();
+      expect(answerable).not.toContain(false);
+      expect(orch.runsHeadlessTools).toBe(false);
+      await orch.stop({ cancel: false });
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools doesn't count a headless tool back on its thread once it answered after a switch", async () => {
+      let answer!: (result: string) => void;
+      const tool: HeadlessToolImplementation<{ city: string }, string> = {
+        tool: { name: "get_weather" },
+        execute: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              answer = resolve;
+            })
+        ),
+      };
+      (client.threads.getState as Mock)
+        .mockResolvedValueOnce(toolHead)
+        .mockResolvedValue(createThreadState({ messages: [] }));
+      const orch = orchestrator({ tools: [tool] });
+      orch.initThreadId("t1");
+      await vi.waitFor(() => expect(tool.execute).toHaveBeenCalled());
+      orch.switchThread("t2");
+      await orch.hydrationPromise;
+      answer("sunny");
+      await flushMicrotasks(20);
+
+      orch.switchThread("t1");
+      await orch.hydrationPromise;
+      expect(client.runs.stream).not.toHaveBeenCalled();
+      expect(orch.runsHeadlessTools).toBe(false);
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools counts the headless tools a load holds for activate()", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(toolHead);
+      const orch = inactive({
+        tools: [
+          {
+            tool: { name: "get_weather" },
+            execute: () => new Promise<never>(() => {}),
+          },
+        ],
+      });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(orch.isLoading).toBe(false);
+      expect(orch.runsHeadlessTools).toBe(true);
+      orch.dispose();
+    });
+
+    it("activate() tells subscribers it runs the headless tools a load held", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(toolHead);
+      const orch = inactive({
+        tools: [
+          {
+            tool: { name: "get_weather" },
+            execute: () => new Promise<never>(() => {}),
+          },
+        ],
+      });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      const seen: boolean[] = [];
+      orch.subscribe(() => seen.push(orch.runsHeadlessTools));
+
+      orch.activate();
+
+      expect(seen).toContain(true);
+      orch.dispose();
+    });
+
+    it.each([
+      { head: ["m1", "q1"], shows: "shows", newTurnAfter: undefined },
+      { head: ["m1"], shows: "doesn't show", newTurnAfter: "m1" },
+    ])(
+      "names the last message before a run a load joins when the head read $shows the run's input",
+      async ({ head, newTurnAfter }) => {
+        (client.threads.getState as Mock).mockResolvedValue(
+          createThreadState({ messages: head.map(message) })
+        );
+        listRuns([
+          {
+            run_id: "run-9",
+            kwargs: { input: { messages: [message("q1")] } },
+          },
+        ]);
+        mockJoinStream();
+        const orch = orchestrator();
+
+        orch.initThreadId("t1");
+        await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+
+        expect(orch.isLoading).toBe(true);
+        expect(orch.newTurnAfter).toBe(newTurnAfter);
+        await orch.stop({ cancel: false });
+        orch.dispose();
+      }
+    );
 
     it("runs no pending tool from a load begun while a run streamed", async () => {
       const tool = weatherTool();
@@ -3673,7 +4820,7 @@ describe("StreamOrchestrator runs", () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
 
       const answer = orch.respond("yes");
       lookup.resolve();
@@ -3692,7 +4839,7 @@ describe("StreamOrchestrator runs", () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
 
       const answer = orch.respond("yes");
       const second = deferred();
@@ -3718,7 +4865,7 @@ describe("StreamOrchestrator runs", () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
 
       const answer = orch.respond("yes");
       orch.dispose();
@@ -3737,7 +4884,7 @@ describe("StreamOrchestrator runs", () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
 
       const answer = orch.respond("yes");
       orch.switchThread("t2");
@@ -3757,7 +4904,7 @@ describe("StreamOrchestrator runs", () => {
       lookupUntil(lookup.promise);
       const orch = orchestrator();
       orch.initThreadId("t1");
-      await vi.waitFor(() => expect(client.runs.list).toHaveBeenCalled());
+      await stateRead(orch);
 
       mockRunStream(undefined, { ended: Promise.resolve() });
       await orch.submit({ messages: [] });
@@ -3789,6 +4936,518 @@ describe("StreamOrchestrator runs", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    describe("run lookups sent with the read and after it", () => {
+      const going = { run_id: "run-9" };
+      const queued = {
+        run_id: "run-p1",
+        created_at: "2026-11-11T10:00:01Z",
+        kwargs: { input: { messages: [message("next")] } },
+      };
+
+      function open({
+        head = createThreadState({ messages: [] }),
+        withRead,
+        afterRead,
+        pending = [],
+        fails = false,
+        active = true,
+      }: {
+        head?: unknown;
+        withRead: unknown[] | "hangs" | Promise<unknown[]>;
+        afterRead: unknown[];
+        pending?: unknown[];
+        fails?: boolean;
+        active?: boolean;
+      }) {
+        const landing = deferred();
+        const answer = deferred();
+        let landed = false;
+        (client.threads.getState as Mock).mockReturnValueOnce(
+          landing.promise.then(() => {
+            if (fails) throw new Error("unavailable");
+            return head;
+          })
+        );
+        (client.runs.list as Mock).mockImplementation(
+          (
+            threadId: string,
+            options: { status: string; signal: AbortSignal }
+          ) => {
+            if (threadId !== "t1") return Promise.resolve([]);
+            if (options.status !== "running") return Promise.resolve(pending);
+            if (landed) return answer.promise.then(() => afterRead);
+            return withRead === "hangs"
+              ? openUntil(options.signal)
+              : Promise.resolve(withRead);
+          }
+        );
+        const orch = active ? orchestrator() : inactive();
+        orch.initThreadId("t1");
+        return {
+          orch,
+          land: () => {
+            landed = true;
+            landing.resolve();
+          },
+          answer: answer.resolve,
+        };
+      }
+
+      const joined = () =>
+        (client.runs.joinStream as Mock).mock.calls.map(([, runId]) => runId);
+
+      it("joins a run going on the thread once the read and the lookup sent with it answer", async () => {
+        const ended = deferred();
+        mockJoinStream([], ended.promise);
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+        });
+
+        land();
+        await vi.waitFor(() =>
+          expect(client.runs.joinStream).toHaveBeenCalledExactlyOnceWith(
+            "t1",
+            "run-9",
+            expect.objectContaining({ lastEventId: "-1", checkpointId: "cp1" })
+          )
+        );
+        answer();
+        await orch.hydrationPromise;
+        ended.resolve();
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+        expect(joined()).toEqual(["run-9"]);
+        orch.dispose();
+      });
+
+      it("holds the join until activate() when both answer before it, without waiting for the lookup after the read", async () => {
+        mockJoinStream([], Promise.resolve());
+        const { orch, land } = open({
+          withRead: [going],
+          afterRead: [going],
+          active: false,
+        });
+        const loading: boolean[] = [];
+        orch.subscribe(() => loading.push(orch.isLoading));
+
+        land();
+        await vi.waitFor(() => expect(loading).toContain(true));
+        expect(joined()).toEqual([]);
+        orch.activate();
+
+        await vi.waitFor(() => expect(joined()).toEqual(["run-9"]));
+        orch.dispose();
+      });
+
+      it("drops the join it held before activate() once the lookup after the read finds no run going", async () => {
+        mockJoinStream([], Promise.resolve());
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [],
+          active: false,
+        });
+
+        land();
+        await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+        answer();
+        await orch.hydrationPromise;
+        orch.activate();
+        await flushMicrotasks(20);
+
+        expect(orch.isLoading).toBe(false);
+        expect(joined()).toEqual([]);
+        orch.dispose();
+      });
+
+      function reloadedBeforeActivate(afterReload: unknown[]) {
+        mockJoinStream([], Promise.resolve());
+        (client.threads.getState as Mock).mockResolvedValue(
+          createThreadState({ messages: [] })
+        );
+        const afterFirstRead = deferred();
+        const runningLists = [
+          () => Promise.resolve([going]),
+          () => afterFirstRead.promise.then(() => []),
+          () => Promise.resolve(afterReload),
+        ];
+        let listed = 0;
+        (client.runs.list as Mock).mockImplementation(
+          (_threadId: string, options: { status: string }) =>
+            options.status === "running"
+              ? runningLists[listed++]()
+              : Promise.resolve([])
+        );
+        const orch = inactive();
+        orch.initThreadId("t1");
+        return {
+          orch,
+          reload: async () => {
+            await vi.waitFor(() => expect(listed).toBe(2));
+            await orch.hydrate("t1");
+          },
+          firstLoadFindsNoRun: afterFirstRead.resolve,
+        };
+      }
+
+      it("keeps the join a reload holds when the first load's lookup after the read finds no run going", async () => {
+        const { orch, reload, firstLoadFindsNoRun } = reloadedBeforeActivate([
+          { run_id: "run-10" },
+        ]);
+
+        await reload();
+        firstLoadFindsNoRun();
+        await flushMicrotasks(20);
+        orch.activate();
+
+        await vi.waitFor(() => expect(joined()).toEqual(["run-10"]));
+        orch.dispose();
+      });
+
+      it("tells subscribers once the first load's lookup after the read drops its held join after a reload", async () => {
+        const { orch, reload, firstLoadFindsNoRun } = reloadedBeforeActivate([]);
+        await reload();
+        const loading: boolean[] = [];
+        orch.subscribe(() => loading.push(orch.isLoading));
+
+        firstLoadFindsNoRun();
+
+        await vi.waitFor(() => expect(loading.at(-1)).toBe(false));
+        orch.activate();
+        await flushMicrotasks(20);
+        expect(joined()).toEqual([]);
+        orch.dispose();
+      });
+
+      it.each([
+        { started: "after the read", head: createThreadState({ messages: [] }) },
+        { started: "while it was read", head: breakpointHead },
+      ])(
+        "joins a run started $started, which only the lookup after the read lists",
+        async ({ head }) => {
+          mockJoinStream([], Promise.resolve());
+          const { orch, land, answer } = open({
+            head,
+            withRead: [],
+            afterRead: [going],
+          });
+
+          land();
+          answer();
+          await orch.hydrationPromise;
+          await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+          expect(client.runs.joinStream).toHaveBeenCalledExactlyOnceWith(
+            "t1",
+            "run-9",
+            expect.objectContaining({ lastEventId: "-1", checkpointId: "cp1" })
+          );
+          orch.dispose();
+        }
+      );
+
+      it("shows no breakpoint from a read that caught a run the lookup sent with it listed, which ended before the lookup after it", async () => {
+        mockJoinStream([], Promise.resolve());
+        const { orch, land, answer } = open({
+          head: breakpointHead,
+          withRead: [going],
+          afterRead: [],
+        });
+        const seen = interruptsOnEveryNotify(orch);
+
+        land();
+        await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+        answer();
+        await orch.hydrationPromise;
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+        expect(seen.flat()).toEqual([]);
+        expect(orch.interrupts).toEqual([]);
+        orch.dispose();
+      });
+
+      it("joins no run again whose join ended before the lookup after the read listed it, and streams the queued run", async () => {
+        mockJoinStream([], Promise.resolve());
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+          pending: [queued],
+        });
+
+        land();
+        await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        await flushMicrotasks(20);
+        answer();
+        await orch.hydrationPromise;
+        await vi.waitFor(() => expect(joined()).toEqual(["run-9", "run-p1"]));
+        await flushMicrotasks(20);
+
+        expect(joined()).toEqual(["run-9", "run-p1"]);
+        orch.dispose();
+      });
+
+      it.each([
+        { going: "a run going", withRead: [going], expected: ["run-9", "run-p1"] },
+        { going: "no run going", withRead: [], expected: ["run-p1"] },
+      ])(
+        "with $going, streams the server's queued run once, after it",
+        async ({ withRead, expected }) => {
+          const ended = deferred();
+          mockJoinStream([], ended.promise);
+          const { orch, land, answer } = open({
+            withRead,
+            afterRead: withRead,
+            pending: [queued],
+          });
+
+          land();
+          answer();
+          await orch.hydrationPromise;
+          ended.resolve();
+          await vi.waitFor(() => expect(joined()).toEqual(expected));
+          await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+          await flushMicrotasks(20);
+
+          expect(joined()).toEqual(expected);
+          orch.dispose();
+        }
+      );
+
+      it("joins no run again that the lookup after the read joined, when the one sent with it lists it later", async () => {
+        mockJoinStream([], Promise.resolve());
+        const listed = deferred();
+        const { orch, land, answer } = open({
+          withRead: listed.promise.then(() => [going]),
+          afterRead: [going],
+        });
+
+        land();
+        answer();
+        await orch.hydrationPromise;
+        await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        listed.resolve();
+        await flushMicrotasks(20);
+
+        expect(joined()).toEqual(["run-9"]);
+        orch.dispose();
+      });
+
+      it("keeps a later run's messages, joining nothing, when the lookup sent with the read answers after the one after it", async () => {
+        mockJoinStream(
+          [{ event: "values", data: { messages: [message("old")] } }],
+          Promise.resolve()
+        );
+        mockRunStream(
+          [{ event: "values", data: { messages: [message("new")] } }],
+          { ended: Promise.resolve() }
+        );
+        const listed = deferred();
+        const { orch, land, answer } = open({
+          withRead: listed.promise.then(() => [going]),
+          afterRead: [],
+        });
+        land();
+        answer();
+        await orch.hydrationPromise;
+        await orch.submit({ messages: [] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+        listed.resolve();
+        await flushMicrotasks(20);
+
+        expect(client.runs.joinStream).not.toHaveBeenCalled();
+        expect(orch.messages).toEqual([message("new")]);
+        orch.dispose();
+      });
+
+      it("streams nothing of the thread it left from a run the lookup after the read found while the first join streamed", async () => {
+        mockJoinStream([
+          { event: "values", data: { messages: [message("from-t1")] } },
+        ]);
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [{ run_id: "run-10" }],
+        });
+        land();
+        await vi.waitFor(() => expect(joined()).toEqual(["run-9"]));
+        answer();
+        await orch.hydrationPromise;
+        await flushMicrotasks(20);
+
+        orch.switchThread("t2");
+        await orch.hydrationPromise;
+        await flushMicrotasks(50);
+
+        expect(orch.threadId).toBe("t2");
+        expect(joined()).toEqual(["run-9"]);
+        expect(orch.messages).toEqual([]);
+        expect(orch.isLoading).toBe(false);
+        orch.dispose();
+      });
+
+      it("keeps the server's queued run queued while the run the lookup after the read found waits for the first join to end", async () => {
+        const firstEnds = deferred();
+        (client.runs.joinStream as Mock).mockImplementation(
+          (_threadId: string, runId: string, payload: RunsStreamPayload) => ({
+            async *[Symbol.asyncIterator]() {
+              if (runId === "run-9") await firstEnds.promise;
+              else await openUntil(payload.signal);
+              yield* [];
+            },
+          })
+        );
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [{ run_id: "run-10" }],
+          pending: [queued],
+        });
+        land();
+        await vi.waitFor(() => expect(joined()).toEqual(["run-9"]));
+        answer();
+        await orch.hydrationPromise;
+
+        firstEnds.resolve();
+        await vi.waitFor(() => expect(joined()).toEqual(["run-9", "run-10"]));
+        await flushMicrotasks(50);
+
+        expect(orch.pendingRuns.entries.map((entry) => entry.id)).toEqual([
+          "run-p1",
+        ]);
+        orch.dispose();
+      });
+
+      it("asks for only the id and kwargs of the running run, in the lookup sent with the read and the one after it", async () => {
+        const ended = deferred();
+        mockJoinStream([], ended.promise);
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+        });
+        land();
+        answer();
+        await orch.hydrationPromise;
+
+        const running = (client.runs.list as Mock).mock.calls.filter(
+          ([, query]) => query.status === "running"
+        );
+        expect(running.map(([, query]) => query.select)).toEqual([
+          ["run_id", "kwargs"],
+          ["run_id", "kwargs"],
+        ]);
+        ended.resolve();
+        orch.dispose();
+      });
+
+      it("does not open and abort a thread watcher when the early lookup found a running run", async () => {
+        const ended = deferred();
+        mockJoinStream([], ended.promise);
+        const threadStreams = vi.fn(() => openUntil(new AbortController().signal));
+        (client.threads as unknown as Record<string, unknown>).joinStream =
+          threadStreams;
+
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+        });
+        await flushMicrotasks(10);
+        land();
+        answer();
+        await orch.hydrationPromise;
+        await flushMicrotasks(20);
+
+        expect(joined()).toEqual(["run-9"]);
+        expect(threadStreams).not.toHaveBeenCalled();
+        ended.resolve();
+        orch.dispose();
+      });
+
+      it("hydrate() joins again a run still going after its own stream failed", async () => {
+        (client.runs.stream as Mock).mockImplementation(
+          (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => ({
+            async *[Symbol.asyncIterator]() {
+              payload.onRunCreated?.({ run_id: "run-1" });
+              yield { event: "metadata", data: { run_id: "run-1" } };
+              throw new Error("network dropped");
+            },
+          })
+        );
+        mockJoinStream([], Promise.resolve());
+        const orch = orchestrator();
+        orch.initThreadId("t1");
+        await orch.hydrationPromise;
+        await orch.submit({ messages: [] }).catch(() => undefined);
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        listRuns([{ run_id: "run-1" }]);
+
+        await orch.hydrate();
+
+        await vi.waitFor(() =>
+          expect(client.runs.joinStream).toHaveBeenCalledWith(
+            "t1",
+            "run-1",
+            expect.objectContaining({ lastEventId: "-1" })
+          )
+        );
+        orch.dispose();
+      });
+
+      it("joins nothing a lookup of the thread it switched from found", async () => {
+        mockJoinStream([], Promise.resolve());
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+        });
+
+        orch.switchThread("t2");
+        land();
+        answer();
+        await orch.hydrationPromise;
+        await flushMicrotasks(20);
+
+        expect(orch.threadId).toBe("t2");
+        expect(client.runs.joinStream).not.toHaveBeenCalled();
+        orch.dispose();
+      });
+
+      it("joins nothing the lookup sent with a read that fails found", async () => {
+        const { orch, land, answer } = open({
+          withRead: [going],
+          afterRead: [going],
+          fails: true,
+        });
+
+        land();
+        answer();
+        await orch.hydrationPromise;
+        await flushMicrotasks(20);
+
+        expect(orch.error).toBeInstanceOf(Error);
+        expect(client.runs.joinStream).not.toHaveBeenCalled();
+        orch.dispose();
+      });
+
+      it("ends the load on the lookup after the read when the one sent with it hangs", async () => {
+        const { orch, land, answer } = open({
+          head: breakpointHead,
+          withRead: "hangs",
+          afterRead: [],
+        });
+        let settled = false;
+        void orch.hydrationPromise.then(() => {
+          settled = true;
+        });
+
+        land();
+        answer();
+
+        await vi.waitFor(() => expect(settled).toBe(true));
+        expect(client.runs.joinStream).not.toHaveBeenCalled();
+        orch.dispose();
+      });
     });
 
     it("a thread switch shows the new thread loading, with nothing of the last one", async () => {
@@ -3855,7 +5514,7 @@ describe("StreamOrchestrator runs", () => {
         expect.anything()
       );
 
-    it("loads empty with no error, and its first submit creates it with its id before the run", async () => {
+    it("loads empty with no error, and its first submit's run creates it with its id", async () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const onError = vi.fn();
       const onThreadId = vi.fn();
@@ -3864,26 +5523,32 @@ describe("StreamOrchestrator runs", () => {
       expect(orch.messages).toEqual([]);
       expect(orch.isThreadLoading).toBe(false);
       expect(orch.error).toBeUndefined();
-      expect(client.runs.list).not.toHaveBeenCalled();
+      expect(client.runs.list).toHaveBeenCalledExactlyOnceWith(
+        "t-new",
+        expect.objectContaining({ status: "running" })
+      );
 
       await orch.submit({ messages: [] }, { metadata: { from: "chat" } });
       await orch.submit({ messages: [] });
 
-      expect(client.threads.create).toHaveBeenCalledExactlyOnceWith({
-        threadId: "t-new",
-        metadata: { from: "chat" },
-        ifExists: "do_nothing",
-      });
-      streamedOn("t-new");
-      expect(
-        (client.threads.create as Mock).mock.invocationCallOrder[0]
-      ).toBeLessThan((client.runs.stream as Mock).mock.invocationCallOrder[0]);
+      expect(client.threads.create).not.toHaveBeenCalled();
+      const [first, second] = (client.runs.stream as Mock).mock.calls;
+      expect(first).toEqual([
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({
+          ifNotExists: "create",
+          metadata: { from: "chat" },
+        }),
+      ]);
+      expect(second[0]).toBe("t-new");
+      expect(second[2].ifNotExists).toBeUndefined();
       expect(onError).not.toHaveBeenCalled();
       expect(onThreadId).not.toHaveBeenCalled();
       orch.dispose();
     });
 
-    it("a submit right after switching to it waits for its load, then creates it", async () => {
+    it("a submit right after switching to it waits for its load, then its run creates it", async () => {
       let load!: (error: unknown) => void;
       (client.threads.getState as Mock)
         .mockResolvedValueOnce(createThreadState({ messages: [message("m1")] }))
@@ -3904,117 +5569,107 @@ describe("StreamOrchestrator runs", () => {
 
       load(notFound());
       await submitted;
-      expect(client.threads.create).toHaveBeenCalledExactlyOnceWith({
-        threadId: "t-new",
-        metadata: undefined,
-        ifExists: "do_nothing",
-      });
-      streamedOn("t-new");
+      expect(client.threads.create).not.toHaveBeenCalled();
+      expect(client.runs.stream).toHaveBeenCalledExactlyOnceWith(
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({ ifNotExists: "create" })
+      );
       orch.dispose();
     });
 
-    it("a submit made while the first one creates it is queued on the server once it exists", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("a submit made while the first one's run creates it is queued on the server once that run exists", async () => {
+      const created = deferred();
       (client.runs.create as Mock).mockResolvedValueOnce({
         run_id: "run-2",
         created_at: new Date().toISOString(),
       });
-      mockRunStream();
+      mockRunStream(undefined, { created: created.promise });
       mockJoinStream([], Promise.resolve());
       const orch = await loadMissing();
 
       void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       const queued = orch.submit({ messages: [] });
       await flushMicrotasks(10);
       expect(client.runs.create).not.toHaveBeenCalled();
 
-      create();
+      created.resolve();
       await queued;
-      expect(client.threads.create).toHaveBeenCalledOnce();
+      expect(client.threads.create).not.toHaveBeenCalled();
       expect(client.runs.create).toHaveBeenCalledWith(
         "t-new",
         "test-assistant",
-        expect.anything()
+        expect.objectContaining({ ifNotExists: undefined })
       );
       orch.dispose();
     });
 
-    it("a create the server refuses shows the error, and the next submit asks again", async () => {
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
-      const refused = Object.assign(
-        new Error("HTTP 409: Thread already exists"),
-        { status: 409 }
-      );
-      (client.threads.create as Mock).mockRejectedValueOnce(refused);
-      mockRunStream(undefined, { ended: Promise.resolve() });
+    it("a run the server refuses shows the error, and the next submit's run creates it", async () => {
+      const refused = Object.assign(new Error("HTTP 403: Forbidden"), {
+        status: 403,
+      });
+      (client.runs.stream as Mock).mockReturnValueOnce({
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(refused) }),
+      });
       const onError = vi.fn();
       const orch = await loadMissing({ onError });
+      (client.threads.getState as Mock).mockRejectedValueOnce(notFound());
 
       await orch.submit({ messages: [] });
       expect(orch.error).toBe(refused);
       expect(onError).toHaveBeenCalledWith(refused, undefined);
-      expect(client.runs.stream).not.toHaveBeenCalled();
 
+      mockRunStream(undefined, { ended: Promise.resolve() });
       await orch.submit({ messages: [] });
-      expect(client.threads.create).toHaveBeenCalledTimes(2);
-      streamedOn("t-new");
+      expect(client.threads.create).not.toHaveBeenCalled();
+      expect((client.runs.stream as Mock).mock.calls[1]).toEqual([
+        "t-new",
+        "test-assistant",
+        expect.objectContaining({ ifNotExists: "create" }),
+      ]);
       orch.dispose();
     });
 
-    it("shows its first submit's input before creating it", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
-      mockRunStream(undefined, { ended: Promise.resolve() });
+    it("shows its first submit's input before its run creates it", async () => {
+      const created = deferred();
+      mockRunStream(undefined, {
+        created: created.promise,
+        ended: Promise.resolve(),
+      });
       const orch = await loadMissing();
 
       const submitted = orch.submit({ messages: [message("hi")] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       expect(orch.messages.map(({ id }) => id)).toEqual(["hi"]);
-      create();
+      created.resolve();
       await submitted;
       orch.dispose();
     });
 
-    it("a switch away while it is created shows nothing of the submit that creates it", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("a switch away while its run creates it shows nothing of that submit", async () => {
+      const created = deferred();
+      mockRunStream(undefined, { created: created.promise });
       const orch = await loadMissing();
       const submitted = orch.submit({ messages: [message("hi")] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
       await orch.hydrate("t1");
-      create();
+      created.resolve();
       await submitted;
 
+      expect(orch.threadId).toBe("t1");
       expect(orch.messages).toEqual([]);
-      expect(client.runs.stream).not.toHaveBeenCalled();
       orch.dispose();
     });
 
-    it("switching back while it is created loads it again", async () => {
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+    it("switching back while its run creates it loads it again", async () => {
+      const created = deferred();
+      mockRunStream(undefined, { created: created.promise });
       const orch = await loadMissing();
       const submitted = orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       (client.threads.getState as Mock)
         .mockResolvedValueOnce(createThreadState({ messages: [message("m1")] }))
         .mockReturnValueOnce(new Promise(() => {}));
@@ -4025,20 +5680,22 @@ describe("StreamOrchestrator runs", () => {
       expect(orch.messages).toEqual([]);
       expect(orch.isThreadLoading).toBe(true);
       expect(client.threads.getState).toHaveBeenLastCalledWith("t-new");
-      create();
+      created.resolve();
       await submitted;
       orch.dispose();
     });
 
-    it("isn't created once a read finds it, as after another client created it", async () => {
+    it("isn't created by its run once a read finds it, as after another client created it", async () => {
       mockRunStream(undefined, { ended: Promise.resolve() });
       const orch = await loadMissing();
 
       await orch.hydrate();
       await orch.submit({ messages: [] });
 
-      expect(client.threads.create).not.toHaveBeenCalled();
       streamedOn("t-new");
+      expect(
+        (client.runs.stream as Mock).mock.calls[0][2].ifNotExists
+      ).toBeUndefined();
       orch.dispose();
     });
 
@@ -4060,6 +5717,377 @@ describe("StreamOrchestrator runs", () => {
       expect(orch.messages).toEqual([]);
       expect(orch.error).toBeUndefined();
       expect(client.runs.list).toHaveBeenCalledTimes(lookups);
+      orch.dispose();
+    });
+  });
+
+  describe("threadCache", () => {
+    const cache = new ThreadCache();
+    beforeEach(() => cache.clear());
+
+    const head = (checkpointId: string, ids: string[]) => ({
+      ...createThreadState({ messages: ids.map(message) }),
+      checkpoint: {
+        thread_id: "t1",
+        checkpoint_id: checkpointId,
+        checkpoint_ns: "",
+        checkpoint_map: null,
+      },
+    });
+
+    const paused = (
+      interrupts: Array<{ id: string; value: unknown }>,
+      error: string | null = null
+    ) => ({
+      ...head("cp1", ["m1"]),
+      next: ["tools"],
+      tasks: [{ id: "task-1", name: "tools", error, interrupts }],
+    });
+
+    /** Serves `server()` as the thread's state, each read held until `gate`. */
+    function serve(
+      server: () => Record<string, unknown> | Error,
+      gate?: Promise<void>
+    ) {
+      (client.threads.getState as Mock)
+        .mockClear()
+        .mockImplementation(async () => {
+          await gate;
+          const state = server();
+          if (state instanceof Error) throw state;
+          return state;
+        });
+    }
+
+    async function visit(
+      options?: Partial<StreamOrchestratorOptions<TestState>>
+    ) {
+      const orch = orchestrator({ threadCache: cache, ...options });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      orch.dispose();
+    }
+
+    it("shows a thread opened again at once, then what its read finds", async () => {
+      serve(() => head("cp1", ["m1", "m2"]));
+      await visit();
+      const read = deferred();
+      serve(() => head("cp2", ["m1", "m3"]), read.promise);
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+
+      expect(orch.isThreadLoading).toBe(false);
+      expect(orch.messages).toEqual([message("m1"), message("m2")]);
+      read.resolve();
+      await orch.hydrationPromise;
+      expect(orch.messages).toEqual([message("m1"), message("m3")]);
+      expect(client.threads.getState).toHaveBeenCalledTimes(1);
+      orch.dispose();
+    });
+
+    it("shows no interrupt and runs no tool call of the cached head, which a run elsewhere answered since", async () => {
+      const execute = vi.fn().mockResolvedValue("sunny");
+      serve(() =>
+        paused([
+          {
+            id: "int-1",
+            value: {
+              type: "tool",
+              toolCall: { id: "call-1", name: "get_weather", args: {} },
+            },
+          },
+          { id: "int-2", value: { question: "approve?" } },
+        ])
+      );
+      await visit({ tools: [] });
+      const read = deferred();
+      serve(() => head("cp2", ["m1", "m2"]), read.promise);
+
+      const orch = orchestrator({
+        threadCache: cache,
+        tools: [{ tool: { name: "get_weather" }, execute }],
+      });
+      orch.initThreadId("t1");
+      await flushMicrotasks(20);
+      expect(orch.messages).toEqual([message("m1")]);
+      expect(orch.interrupts).toEqual([]);
+      read.resolve();
+      await orch.hydrationPromise;
+      await flushMicrotasks(20);
+
+      expect(orch.messages).toEqual([message("m1"), message("m2")]);
+      expect(orch.interrupts).toEqual([]);
+      expect(execute).not.toHaveBeenCalled();
+      orch.dispose();
+    });
+
+    it("shows the cached head's interrupt once the load finds it still waiting and no run going", async () => {
+      const waiting = paused([{ id: "int-1", value: { question: "approve?" } }]);
+      serve(() => waiting);
+      await visit();
+      const lookup = deferred();
+      lookupUntil(lookup.promise);
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await stateRead(orch);
+      expect(orch.interrupts).toEqual([]);
+      lookup.resolve();
+      await orch.hydrationPromise;
+
+      expect(orch.interrupts.map((interrupt) => interrupt.id)).toEqual([
+        "int-1",
+      ]);
+      orch.dispose();
+    });
+
+    it("keeps the cached head unconfirmed when a stream begun during the load ends before its read", async () => {
+      serve(() => paused([{ id: "int-1", value: { question: "approve?" } }]));
+      await visit();
+      const read = deferred();
+      serve(() => head("cp2", ["m1", "m2"]), read.promise);
+      (client.runs.joinStream as Mock).mockImplementation(() => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            Promise.reject(Object.assign(new Error("HTTP 404"), { status: 404 })),
+        }),
+      }));
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await orch.joinStream("stale").catch(() => undefined);
+      await flushMicrotasks(20);
+      expect(orch.interrupts).toEqual([]);
+      read.resolve();
+      await orch.hydrationPromise;
+
+      expect(orch.interrupts).toEqual([]);
+      orch.dispose();
+    });
+
+    it("hides a task error of the cached head until the read shows it still failed", async () => {
+      const failed = paused([], "boom");
+      serve(() => failed);
+      await visit();
+      const read = deferred();
+      serve(() => failed, read.promise);
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      expect(orch.error).toBeUndefined();
+      read.resolve();
+      await orch.hydrationPromise;
+
+      expect(orch.error).toBe("boom");
+      orch.dispose();
+    });
+
+    it("joins a run started since from the checkpoint it read, not the cached one", async () => {
+      serve(() => head("cp1", ["m1"]));
+      await visit();
+      serve(() => head("cp2", ["m1", "m2"]));
+      listRuns([{ run_id: "run-9" }]);
+      mockJoinStream([], Promise.resolve());
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(client.runs.joinStream).toHaveBeenCalledExactlyOnceWith(
+        "t1",
+        "run-9",
+        expect.objectContaining({ checkpointId: "cp2" })
+      );
+      orch.dispose();
+    });
+
+    it("rebuilds the subagents of a cached thread once its read lands", async () => {
+      serve(() => ({
+        ...head("cp1", []),
+        values: createSubagentStateValues(),
+      }));
+      const options = {
+        threadCache: cache,
+        filterSubagentMessages: true,
+        subagentToolNames: ["task"],
+      };
+      await visit(options);
+
+      const orch = orchestrator(options);
+      orch.initThreadId("t1");
+      // As a binding does on its first render, while the load runs.
+      orch.reconstructSubagentsIfNeeded();
+      await orch.hydrationPromise;
+
+      expect([...orch.subagents.keys()]).toEqual(["task-1"]);
+      orch.dispose();
+    });
+
+    it.each([403, 404])(
+      "a read refused with %i takes the cached thread off the screen and out of the cache",
+      async (status) => {
+        serve(() => head("cp1", ["m1"]));
+        await visit();
+        serve(() => Object.assign(new Error(`HTTP ${status}`), { status }));
+
+        const orch = orchestrator({ threadCache: cache });
+        orch.initThreadId("t1");
+        expect(orch.messages).toEqual([message("m1")]);
+        await orch.hydrationPromise;
+
+        expect(orch.messages).toEqual([]);
+        expect(cache.bytes).toBe(0);
+        orch.dispose();
+      }
+    );
+
+    it("a failed hydrate() during a cached load takes the cached thread off the screen, running none of its tool calls", async () => {
+      const execute = vi.fn().mockResolvedValue("sunny");
+      serve(() =>
+        paused([
+          {
+            id: "int-1",
+            value: {
+              type: "tool",
+              toolCall: { id: "call-1", name: "get_weather", args: {} },
+            },
+          },
+        ])
+      );
+      await visit({ tools: [] });
+      const first = deferred();
+      (client.threads.getState as Mock)
+        .mockReset()
+        .mockImplementationOnce(() => first.promise.then(() => head("cp1", ["m1"])))
+        .mockRejectedValueOnce(Object.assign(new Error("HTTP 503"), { status: 503 }));
+
+      const orch = orchestrator({
+        threadCache: cache,
+        tools: [{ tool: { name: "get_weather" }, execute }],
+      });
+      orch.initThreadId("t1");
+      await orch.hydrate();
+      await flushMicrotasks(20);
+
+      expect(orch.messages).toEqual([]);
+      expect(execute).not.toHaveBeenCalled();
+      first.resolve();
+      await orch.hydrationPromise;
+      orch.dispose();
+    });
+
+    it("stores nothing a stream reads once it is disposed", async () => {
+      serve(() => head("cp1", ["m1"]));
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      cache.clear();
+      orch.dispose();
+
+      await orch.hydrate();
+
+      expect(cache.bytes).toBe(0);
+    });
+
+    it("keeps a read that lands after the cache was cleared out of it", async () => {
+      serve(() => head("cp1", ["m1"]));
+      await visit();
+      const read = deferred();
+      serve(() => head("cp2", ["m1", "m2"]), read.promise);
+
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      cache.clear();
+      read.resolve();
+      await orch.hydrationPromise;
+
+      expect(cache.bytes).toBe(0);
+      orch.dispose();
+    });
+
+    it("drops a thread from the cache while a run streams on it, and keeps the read after the run", async () => {
+      serve(() => head("cp1", ["m1"]));
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      const ended = deferred();
+      mockJoinStream([], ended.promise);
+
+      const joined = orch.joinStream("run-1");
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+      expect(cache.bytes).toBe(0);
+      serve(() => head("cp2", ["m1", "m2"]));
+      ended.resolve();
+      await joined;
+      await vi.waitFor(() => expect(cache.bytes).toBeGreaterThan(0));
+      orch.dispose();
+
+      const again = orchestrator({ threadCache: cache });
+      again.initThreadId("t1");
+      expect(again.messages).toEqual([message("m1"), message("m2")]);
+      again.dispose();
+    });
+
+    it("keeps a read out of the cache when a run began while it was in flight", async () => {
+      const read = deferred();
+      serve(() => head("cp1", ["m1"]), read.promise);
+      mockJoinStream([], new Promise(() => {}));
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+
+      void orch.joinStream("run-1");
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+      read.resolve();
+      await orch.hydrationPromise;
+
+      expect(cache.bytes).toBe(0);
+      orch.dispose();
+    });
+
+    it("keeps a read begun while a run streams out of the cache", async () => {
+      serve(() => head("cp1", ["m1"]));
+      const orch = orchestrator({ threadCache: cache });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      mockJoinStream([], new Promise(() => {}));
+      void orch.joinStream("run-1");
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+
+      await orch.hydrate();
+
+      expect(cache.bytes).toBe(0);
+      orch.dispose();
+    });
+
+    it("keeps the reads of engines that load other state keys or history apart", async () => {
+      serve(() => head("cp1", ["m1"]));
+      await visit({ stateKeys: [] });
+
+      for (const options of [{}, { stateKeys: [], fetchStateHistory: true }]) {
+        const orch = orchestrator({ threadCache: cache, ...options });
+        orch.initThreadId("t1");
+        expect(orch.isThreadLoading).toBe(true);
+        orch.dispose();
+      }
+    });
+
+    it("with history, shows the cached thread and reads the history again", async () => {
+      (client.threads.getHistory as Mock).mockResolvedValue([
+        head("cp1", ["m1"]),
+      ]);
+      await visit({ fetchStateHistory: true });
+      (client.threads.getHistory as Mock)
+        .mockClear()
+        .mockResolvedValue([head("cp2", ["m1", "m2"])]);
+
+      const orch = orchestrator({ threadCache: cache, fetchStateHistory: true });
+      orch.initThreadId("t1");
+      expect(orch.messages).toEqual([message("m1")]);
+      await orch.hydrationPromise;
+
+      expect(orch.messages).toEqual([message("m1"), message("m2")]);
+      expect(client.threads.getHistory).toHaveBeenCalledTimes(1);
       orch.dispose();
     });
   });
@@ -4198,7 +6226,6 @@ describe("StreamOrchestrator runs", () => {
     });
 
     it("hides an answered interrupt, and when the queued answer can't be sent, shows it again and rejects", async () => {
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       let reject!: (error: Error) => void;
       (client.runs.create as Mock).mockReturnValueOnce(
         new Promise((_resolve, fail) => {
@@ -4242,6 +6269,184 @@ describe("StreamOrchestrator runs", () => {
       expect(orch.interrupts.map((interrupt) => interrupt.id)).toEqual(["i1"]);
       orch.dispose();
     });
+
+    it("when another tab answered first, shows no error, keeps the interrupt hidden and reads the thread", async () => {
+      const onError = vi.fn();
+      (client.threads.getState as Mock).mockResolvedValue(pendingState("i1"));
+      mockRunStream([answeredElsewhere("i1")], { ended: Promise.resolve() });
+      const orch = orchestrator({ onError });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      let read!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          read = resolve;
+        })
+      );
+
+      await orch.respond("yes", { interruptId: "i1" });
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.error).toBeUndefined();
+      expect(orch.interrupts).toEqual([]);
+      expect(client.threads.getState).toHaveBeenCalledTimes(2);
+      read(createThreadState({ messages: [message("reply")] }));
+      await vi.waitFor(() => expect(orch.messages).toEqual([message("reply")]));
+      expect(orch.interrupts).toEqual([]);
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "UnknownInterruptError" }),
+        expect.objectContaining({ run_id: "run-1" })
+      );
+      orch.dispose();
+    });
+
+    it("when another tab answered first, an answer queued behind this tab's run shows no error, keeps the interrupt hidden and reads the thread", async () => {
+      const ended = deferred();
+      mockRunStream(
+        [{ event: "values", data: { messages: [], __interrupt__: [{ id: "i1" }] } }],
+        { ended: ended.promise }
+      );
+      (client.runs.create as Mock).mockResolvedValueOnce({
+        run_id: "run-2",
+        created_at: new Date().toISOString(),
+      });
+      mockJoinStream([answeredElsewhere("i1")], Promise.resolve());
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(orch.interrupts).toHaveLength(1));
+      await orch.respond("ok");
+      let read!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          read = resolve;
+        })
+      );
+
+      ended.resolve();
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledWith(
+          "t1",
+          "run-2",
+          expect.anything()
+        )
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.error).toBeUndefined();
+      expect(orch.interrupts).toEqual([]);
+      read(createThreadState({ messages: [message("reply")] }));
+      await vi.waitFor(() => expect(orch.messages).toEqual([message("reply")]));
+      expect(orch.interrupts).toEqual([]);
+      orch.dispose();
+    });
+
+    it("when another tab answered first, shows the interrupts the answer also named that the read finds still pending", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(pendingState("i1", "i2"));
+      mockRunStream([answeredElsewhere("i1")], { ended: Promise.resolve() });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      let read!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          read = resolve;
+        })
+      );
+
+      await orch.respondAll({ i1: "yes", i2: "yes" });
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      expect(orch.interrupts).toEqual([]);
+
+      read(pendingState("i2"));
+      await vi.waitFor(() =>
+        expect(orch.interrupts.map((interrupt) => interrupt.id)).toEqual(["i2"])
+      );
+      orch.dispose();
+    });
+
+    it("when another tab answered first and the read after it hangs, shows the answered interrupts again after 10 s", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(pendingState("i1", "i2"));
+      mockRunStream([answeredElsewhere("i1")], { ended: Promise.resolve() });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      (client.threads.getState as Mock).mockReturnValue(new Promise(() => {}));
+
+      vi.useFakeTimers();
+      try {
+        await orch.respondAll({ i1: "yes", i2: "yes" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(orch.isLoading).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(orch.interrupts).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(orch.interrupts.map((interrupt) => interrupt.id)).toEqual(["i1", "i2"]);
+        orch.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("when another tab answered first and the read after a queued answer hangs, joins the next queued run after 10 s", async () => {
+      const ended = deferred();
+      mockRunStream(
+        [{ event: "values", data: { messages: [], __interrupt__: [{ id: "i1" }] } }],
+        { ended: ended.promise }
+      );
+      (client.runs.create as Mock)
+        .mockResolvedValueOnce({ run_id: "run-2", created_at: new Date().toISOString() })
+        .mockResolvedValueOnce({ run_id: "run-3", created_at: new Date().toISOString() });
+      mockJoinStream([answeredElsewhere("i1")], Promise.resolve());
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(orch.interrupts).toHaveLength(1));
+      await orch.respond("ok");
+      (client.threads.getState as Mock).mockReturnValue(new Promise(() => {}));
+      const joined = (runId: string) =>
+        (client.runs.joinStream as Mock).mock.calls.some((call) => call[1] === runId);
+
+      vi.useFakeTimers();
+      try {
+        ended.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(joined("run-2")).toBe(true);
+        await orch.submit({ messages: [message("next")] });
+
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(joined("run-3")).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(joined("run-3")).toBe(true);
+        orch.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      { reason: "ambiguous", error: "UnknownInterruptError" },
+      { reason: "not_pending", error: "ValueError" },
+    ])(
+      "still shows $error with reason $reason as the error",
+      async ({ reason, error }) => {
+        const refusal = answeredElsewhere("i1");
+        mockRunStream([{ ...refusal, data: { ...refusal.data, reason, error } }], {
+          ended: Promise.resolve(),
+        });
+        const orch = orchestrator();
+        orch.initThreadId("t1");
+
+        await orch.respond("yes", { interruptId: "i1" });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+        expect(orch.error).toMatchObject({ name: error });
+        orch.dispose();
+      }
+    );
 
     it("stop() cancels a run respond() started", async () => {
       mockRunStream();
@@ -4397,28 +6602,51 @@ describe("StreamOrchestrator runs", () => {
     orch.dispose();
   });
 
-  it("shows a new thread's first input before the thread is created", async () => {
-    let create!: () => void;
-    (client.threads.create as Mock).mockReturnValueOnce(
-      new Promise((resolve) => {
-        create = () => resolve({ thread_id: "new-thread-1" });
-      })
+  it("sends a new thread's run first, on the id onThreadId got, and the run creates the thread", async () => {
+    const created = deferred();
+    mockRunStream(undefined, {
+      created: created.promise,
+      ended: Promise.resolve(),
+    });
+    const onThreadId = vi.fn();
+    const orch = orchestrator({ onThreadId });
+
+    const first = orch.submit(
+      { messages: [message("a")] },
+      { metadata: { from: "chat" } }
     );
-    mockRunStream(undefined, { ended: Promise.resolve() });
-    const orch = orchestrator();
+    await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
 
-    const submitted = orch.submit({ messages: [message("hi")] });
-    await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+    expect(client.threads.create).not.toHaveBeenCalled();
+    const [threadId, , payload] = (client.runs.stream as Mock).mock.calls[0];
+    expect(onThreadId).toHaveBeenCalledExactlyOnceWith(threadId);
+    expect(orch.threadId).toBe(threadId);
+    expect(payload).toMatchObject({
+      ifNotExists: "create",
+      metadata: { from: "chat" },
+    });
+    expect(orch.messages.map(({ id }) => id)).toEqual(["a"]);
 
-    expect(orch.messages.map(({ id }) => id)).toEqual(["hi"]);
-    create();
-    await submitted;
+    created.resolve();
+    await first;
+    await orch.submit({ messages: [message("b")] });
+    const [nextThreadId, , nextPayload] = (client.runs.stream as Mock).mock
+      .calls[1];
+    expect(nextThreadId).toBe(threadId);
+    expect(nextPayload.ifNotExists).toBeUndefined();
+    expect(client.threads.create).not.toHaveBeenCalled();
     orch.dispose();
   });
 
-  it("keeps a new thread's first input, marked failed, when its create fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    (client.threads.create as Mock).mockRejectedValueOnce(new Error("HTTP 500"));
+  it("keeps a new thread's first input, marked failed, when its run fails before creating the thread, and the next run creates it", async () => {
+    (client.runs.stream as Mock).mockReturnValueOnce({
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error("HTTP 500")),
+      }),
+    });
+    (client.threads.getState as Mock).mockRejectedValueOnce(
+      Object.assign(new Error("HTTP 404"), { status: 404 })
+    );
     const orch = orchestrator();
 
     await orch.submit({ messages: [message("hi")] });
@@ -4428,6 +6656,12 @@ describe("StreamOrchestrator runs", () => {
       orch.messageMetadataStore.getSnapshot().get("hi")?.optimisticStatus
     ).toBe("failed");
     expect(orch.error).toBeInstanceOf(Error);
+
+    mockRunStream(undefined, { ended: Promise.resolve() });
+    await orch.submit({ messages: [message("again")] });
+    const [failed, next] = (client.runs.stream as Mock).mock.calls;
+    expect(next[0]).toBe(failed[0]);
+    expect(next[2].ifNotExists).toBe("create");
     orch.dispose();
   });
 
@@ -4437,7 +6671,6 @@ describe("StreamOrchestrator runs", () => {
   ])(
     "a run that fails before sending values $name its input set, and keeps its message as failed",
     async ({ before }) => {
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       (client.threads.getState as Mock).mockResolvedValue(
         createThreadState({ messages: [], ...before })
       );
@@ -4462,26 +6695,33 @@ describe("StreamOrchestrator runs", () => {
     }
   );
 
-  it("a submit made while a new thread's create fails creates a thread itself", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let fail!: () => void;
-    (client.threads.create as Mock).mockReturnValueOnce(
-      new Promise((_, reject) => {
-        fail = () => reject(new Error("HTTP 500"));
-      })
-    );
-    mockRunStream(undefined, { ended: Promise.resolve() });
+  it("a submit made while a new thread's first run fails before creating it creates the thread with its own run", async () => {
+    const fail = deferred();
+    (client.runs.stream as Mock).mockReturnValueOnce({
+      [Symbol.asyncIterator]: () => ({
+        next: () =>
+          fail.promise.then(() => Promise.reject(new Error("HTTP 500"))),
+      }),
+    });
+    mockJoinStream([], Promise.resolve());
     const orch = orchestrator();
     const first = orch.submit({ messages: [message("a")] });
-    await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+    await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+    const threadId = orch.threadId;
 
     const second = orch.submit({ messages: [message("b")] });
-    fail();
+    await flushMicrotasks(10);
+    expect(client.runs.create).not.toHaveBeenCalled();
+    fail.resolve();
     await first;
     await second;
 
-    expect(client.threads.create).toHaveBeenCalledTimes(2);
-    expect(client.runs.stream).toHaveBeenCalledOnce();
+    expect(client.threads.create).not.toHaveBeenCalled();
+    expect(client.runs.create).toHaveBeenCalledExactlyOnceWith(
+      threadId,
+      "test-assistant",
+      expect.objectContaining({ ifNotExists: "create" })
+    );
     orch.dispose();
   });
 
@@ -4633,6 +6873,169 @@ describe("StreamOrchestrator runs", () => {
       expect(metadata(orch, "h2")?.parentCheckpointId).toBe("c3");
       expect(client.threads.getHistory).toHaveBeenCalledTimes(2);
       release();
+      orch.dispose();
+    });
+
+    async function loadedBeforeRunWithoutValues() {
+      const history = [
+        step("c2", "c1", []),
+        step("c1", "c0", ["a1"]),
+        step("c0", null, ["h1"]),
+      ];
+      serveHistory({ t1: history });
+      showState({ t1: ["c2", "h1", "a1"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      orch.trackMessageMetadata();
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a1")?.parentCheckpointId).toBe("c1")
+      );
+
+      history.unshift(
+        step("c5", "c4", []),
+        step("c4", "c3", ["a2"]),
+        step("c3", "c2", ["h2"])
+      );
+      showState({ t1: ["c5", "h1", "a1", "h2", "a2"] });
+      const events = [
+        {
+          event: "messages",
+          data: [{ ...message("lc_run--a2"), type: "ai" }, {}],
+        },
+      ];
+      mockRunStream(events, { ended: Promise.resolve() });
+      mockJoinStream(events, Promise.resolve());
+      return orch;
+    }
+
+    const messageReads = () =>
+      (client.threads.getHistory as Mock).mock.calls.filter(([, options]) =>
+        options.select?.includes("values.messages")
+      );
+
+    it.each([
+      [
+        "submitted",
+        (orch: StreamOrchestrator<TestState>) =>
+          orch.submit({ messages: [message("h2")] }),
+      ],
+      [
+        "joined",
+        (orch: StreamOrchestrator<TestState>) => orch.joinStream("run-1"),
+      ],
+    ])(
+      "places the fork points of a %s run that streamed no values once the read after it lands, from what the server saved",
+      async (_, run) => {
+        const orch = await loadedBeforeRunWithoutValues();
+        await run(orch);
+
+        await vi.waitFor(() =>
+          expect(metadata(orch, "h2")?.parentCheckpointId).toBe("c3")
+        );
+        expect(messageReads()).toEqual([]);
+        expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c4");
+        orch.dispose();
+      }
+    );
+
+    it.each([
+      ["fails", () => Promise.reject(new Error("read failed"))],
+      ["hangs", () => new Promise(() => {})],
+    ])(
+      "places a run's fork points from what shows when the read after it %s",
+      async (_, read) => {
+        const orch = await loadedBeforeRunWithoutValues();
+        (client.threads.getState as Mock).mockImplementation(read);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          await orch.submit({ messages: [message("h2")] });
+          await vi.advanceTimersByTimeAsync(10_000);
+        } finally {
+          vi.useRealTimers();
+        }
+
+        await vi.waitFor(() =>
+          expect(metadata(orch, "h2")?.parentCheckpointId).toBe("c3")
+        );
+        orch.dispose();
+      }
+    );
+
+    it("places the fork points of a thread switched to while the read after a run hangs", async () => {
+      const orch = await loadedBeforeRunWithoutValues();
+      (client.threads.getState as Mock).mockImplementation(
+        () => new Promise(() => {})
+      );
+      await orch.submit({ messages: [message("h2")] });
+
+      serveHistory({ t2: [step("d0", null, ["x1"])] });
+      showState({ t2: ["d0", "x1"] });
+      orch.switchThread("t2");
+
+      await vi.waitFor(() =>
+        expect(metadata(orch, "x1")?.parentCheckpointId).toBe("d0")
+      );
+      orch.dispose();
+    });
+
+    it("reads back only as far as the messages tracked by id need", async () => {
+      const wrote: Record<number, string[]> = {
+        0: ["h1"],
+        1: ["a1"],
+        27: ["h2"],
+        28: ["a2"],
+      };
+      serveHistory({
+        t1: Array.from({ length: 30 }, (_, index) => {
+          const n = 29 - index;
+          return step(`c${n}`, n === 0 ? null : `c${n - 1}`, wrote[n] ?? []);
+        }),
+      });
+      showState({ t1: ["c29", "h1", "a1", "h2", "a2"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      orch.trackMessageMetadata("a2");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c28")
+      );
+      expect(client.threads.getHistory).toHaveBeenCalledTimes(1);
+      expect(metadata(orch, "h1")?.parentCheckpointId).toBeUndefined();
+
+      orch.trackMessageMetadata("h1");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "h1")?.parentCheckpointId).toBe("c0")
+      );
+      orch.dispose();
+    });
+
+    it("reads fork points in one walk for trackers that start together", async () => {
+      const wrote: Record<number, string[]> = {
+        0: ["h1"],
+        1: ["a1"],
+        27: ["h2"],
+        28: ["a2"],
+      };
+      serveHistory({
+        t1: Array.from({ length: 30 }, (_, index) => {
+          const n = 29 - index;
+          return step(`c${n}`, n === 0 ? null : `c${n - 1}`, wrote[n] ?? []);
+        }),
+      });
+      showState({ t1: ["c29", "h1", "a1", "h2", "a2"] });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      orch.trackMessageMetadata("a2");
+      orch.trackMessageMetadata("a1");
+      await vi.waitFor(() =>
+        expect(metadata(orch, "a1")?.parentCheckpointId).toBe("c1")
+      );
+      expect(metadata(orch, "a2")?.parentCheckpointId).toBe("c28");
+      expect(client.threads.getHistory).toHaveBeenCalledTimes(2);
       orch.dispose();
     });
 
@@ -4833,7 +7236,6 @@ describe("StreamOrchestrator runs", () => {
     });
 
     it("an optimistic message is failed when its run fails before that, until a reload that shows it saved", async () => {
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       serveHistory({ t1: [step("c0", null, ["h1"])] });
       mockRunStream(
         [{ event: "error", data: { error: "ValueError", message: "boom" } }],
@@ -4863,26 +7265,38 @@ describe("StreamOrchestrator runs", () => {
   });
 
   describe("activate()", () => {
-    it("survives StrictMode's remount, and the last release disposes", () => {
-      vi.useFakeTimers();
-      try {
-        const orch = orchestrator();
-        const listener = vi.fn();
-        orch.subscribe(listener);
+    const nextTask = () => new Promise<void>((resolve) => queueTask(resolve));
 
-        orch.activate()();
-        const release = orch.activate();
-        vi.runAllTimers();
-        orch.setBranch("a");
-        expect(listener).toHaveBeenCalledOnce();
+    it("survives StrictMode's remount, and the last release disposes", async () => {
+      const orch = orchestrator();
+      const listener = vi.fn();
+      orch.subscribe(listener);
 
-        release();
-        vi.runAllTimers();
-        orch.setBranch("b");
-        expect(listener).toHaveBeenCalledOnce();
-      } finally {
-        vi.useRealTimers();
-      }
+      orch.activate()();
+      const release = orch.activate();
+      await nextTask();
+      orch.setBranch("a");
+      expect(listener).toHaveBeenCalledOnce();
+
+      release();
+      await nextTask();
+      orch.setBranch("b");
+      expect(listener).toHaveBeenCalledOnce();
+    });
+
+    it("disposes on release even when other code clears every pending timer", async () => {
+      const orch = orchestrator();
+      const listener = vi.fn();
+      orch.subscribe(listener);
+
+      const release = orch.activate();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      release();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      await nextTask();
+      orch.setBranch("a");
+      expect(listener).not.toHaveBeenCalled();
     });
   });
 
@@ -4921,6 +7335,61 @@ describe("StreamOrchestrator runs", () => {
       await flushMicrotasks();
 
       expect(read).toHaveBeenCalledOnce();
+    });
+
+    it("clients built with one config read /info once, and a client with other headers reads its own", async () => {
+      const read = vi
+        .spyOn(Client.prototype, "info")
+        .mockResolvedValue({ flags: { stream_lifecycle: true } });
+      onTestFinished(() => read.mockRestore());
+      const config = { apiUrl: "http://one-server.test", apiKey: null };
+      for (const each of [
+        new Client(config),
+        new Client(config),
+        new Client({ ...config, defaultHeaders: { "x-tenant": "other" } }),
+      ]) {
+        orchestrator({ onToolEvent: vi.fn() }, each).dispose();
+      }
+      await flushMicrotasks();
+
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("a client reads /info again when another client's read of that server failed", async () => {
+      const read = vi
+        .spyOn(Client.prototype, "info")
+        .mockRejectedValueOnce(
+          Object.assign(new Error("unavailable"), { status: 503 })
+        )
+        .mockResolvedValue({ flags: { stream_lifecycle: true } });
+      onTestFinished(() => read.mockRestore());
+      const config = { apiUrl: "http://flaky-server.test", apiKey: null };
+      for (const each of [new Client(config), new Client(config), new Client(config)]) {
+        orchestrator({ onToolEvent: vi.fn() }, each).dispose();
+        await flushMicrotasks();
+      }
+
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("clients of one server read /info again once the shared read is 5 minutes old", async () => {
+      const read = vi
+        .spyOn(Client.prototype, "info")
+        .mockResolvedValue({ flags: { stream_lifecycle: true } });
+      const start = Date.now();
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      onTestFinished(() => {
+        read.mockRestore();
+        now.mockRestore();
+      });
+      const config = { apiUrl: "http://aging-server.test", apiKey: null };
+      for (const age of [0, 5 * 60_000 - 1, 5 * 60_000]) {
+        now.mockReturnValue(start + age);
+        orchestrator({ onToolEvent: vi.fn() }, new Client(config)).dispose();
+        await flushMicrotasks();
+      }
+
+      expect(read).toHaveBeenCalledTimes(2);
     });
 
     it.each([
@@ -5041,13 +7510,36 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it.each(["not_pending", "ambiguous"])(
+      "an answer refused as %s leaves the subagents still open running",
+      async (reason) => {
+        lifecycleServer();
+        mockRunStream([withTask, started], { ended: Promise.resolve() });
+        const orch = orchestrator({ filterSubagentMessages: true });
+        orch.initThreadId("t1");
+        await orch.submit({ messages: [] });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        expect(orch.getSubagent("call_1")?.status).toBe("running");
+
+        const refusal = answeredElsewhere("i1");
+        mockRunStream([{ ...refusal, data: { ...refusal.data, reason } }], {
+          ended: Promise.resolve(),
+        });
+        await orch.respond("yes", { interruptId: "i1" });
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        await flushMicrotasks();
+
+        expect(orch.getSubagent("call_1")?.status).toBe("running");
+        orch.dispose();
+      }
+    );
+
     it("a run cancelled mid-subagent closes it with an error", async () => {
       lifecycleServer();
       mockRunStream(
         [withTask, started, { event: "error", data: { error: "UserInterrupt", message: "" } }],
         { ended: Promise.resolve() }
       );
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       const orch = orchestrator({ filterSubagentMessages: true });
       orch.initThreadId("t1");
 
@@ -5064,7 +7556,6 @@ describe("StreamOrchestrator runs", () => {
       { name: "a dropped connection", drop: true },
     ])("$name leaves the run's subagents running", async ({ stop, drop }) => {
       lifecycleServer();
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
       (client.runs.stream as Mock).mockImplementation(
         (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => ({
           async *[Symbol.asyncIterator]() {
@@ -5290,6 +7781,32 @@ describe("StreamOrchestrator runs", () => {
       }
     );
 
+    it.each([
+      { server: "a filtering server", serverFlags: flags, kwargs: { stream_mode: ["values"] }, values: true },
+      { server: "a filtering server", serverFlags: flags, kwargs: { stream_mode: ["updates"] }, values: false },
+      { server: "a server that can't filter", serverFlags: { stream_lifecycle: true }, kwargs: { stream_mode: ["updates"] }, values: false },
+      { server: "a server that can't filter", serverFlags: { stream_lifecycle: true }, kwargs: { stream_mode: ["values"] }, values: true },
+      { server: "a filtering server", serverFlags: flags, kwargs: undefined, values: false },
+    ])(
+      "a joined run on $server with options $kwargs tells its panels values: $values",
+      async ({ serverFlags, kwargs, values }) => {
+        withFlags(serverFlags);
+        listRuns([{ run_id: "run-9", ...(kwargs && { kwargs }) }]);
+        mockJoinStream([], Promise.resolve());
+        const orch = orchestrator({ scopedSubagents: true });
+        const setRun = vi.spyOn(orch.scopes, "setRun");
+
+        orch.initThreadId("t1");
+        await orch.hydrationPromise;
+
+        await vi.waitFor(() =>
+          expect(setRun).toHaveBeenCalledWith("run-9", expect.objectContaining({ values }))
+        );
+        expect(client.runs.get).not.toHaveBeenCalled();
+        orch.dispose();
+      }
+    );
+
     it("keeps subagent tokens out of the main conversation on a server that can't filter", async () => {
       withFlags({ stream_lifecycle: true });
       mockRunStream(
@@ -5392,6 +7909,41 @@ describe("StreamOrchestrator runs", () => {
       await orch.stop({ cancel: false });
 
       expect(joined().signal.aborted).toBe(true);
+      scope.release();
+      orch.dispose();
+    });
+
+    it("a run joined from its loaded head lists the subagents the head started, and a panel joins its namespace", async () => {
+      withFlags(flags);
+      const [ask, delegate] = createSubagentStateValues().messages;
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({ messages: [ask, delegate] })
+      );
+      listRuns([{ run_id: "run-9", kwargs: { stream_mode: ["lifecycle"], subgraphs: true } }]);
+      mockJoinStream([
+        {
+          event: "lifecycle|tools:ns-1",
+          data: { event: "started", tool_call_id: "task-1", namespace: ["tools:ns-1"] },
+        },
+      ]);
+      const orch = orchestrator({ scopedSubagents: true });
+      orch.initThreadId("t1");
+
+      await vi.waitFor(() =>
+        expect(orch.getSubagent("task-1")).toMatchObject({
+          status: "running",
+          namespace: ["tools:ns-1"],
+        })
+      );
+      const scope = orch.scopes.acquire((await orch.resolveSubagentNamespace("task-1"))!);
+
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledWith(
+          "t1",
+          "run-9",
+          expect.objectContaining({ streamNamespaces: ["tools:ns-1"] })
+        )
+      );
       scope.release();
       orch.dispose();
     });
@@ -5588,6 +8140,64 @@ describe("StreamOrchestrator runs", () => {
 
       await expect(orch.resolveSubagentNamespace("task-1")).resolves.toEqual(["tools:pregel-1"]);
       expect(client.threads.getHistory).toHaveBeenCalledWith("t1", expect.objectContaining({ limit: 20 }));
+      orch.dispose();
+    });
+
+    it("shows a reloaded subagent's own messages when its task is 45 checkpoints back and its tool message has no stamp", async () => {
+      withFlags(flags);
+      const values = createSubagentStateValues();
+      const toolMessage = values.messages[2];
+      (client.threads.getState as Mock).mockResolvedValue(createThreadState(values));
+      const history = Array.from({ length: 60 }, (_, i) => ({
+        checkpoint: { checkpoint_id: `cp-${i}` },
+        tasks:
+          i === 45
+            ? [
+                {
+                  id: "pregel-1",
+                  name: "tools",
+                  path: ["__pregel_push", 0, false],
+                  result: { messages: [toolMessage] },
+                },
+              ]
+            : [],
+      }));
+      (client.threads.getHistory as Mock).mockImplementation(
+        async (
+          _threadId: string,
+          options: {
+            limit: number;
+            before?: { configurable: { checkpoint_id: string } };
+            checkpoint?: { checkpoint_ns: string };
+          }
+        ) => {
+          if (options.checkpoint?.checkpoint_ns === "tools:pregel-1") {
+            return [
+              createThreadState({
+                messages: [{ id: "s1", content: "sized the tires", type: "ai" }],
+              }),
+            ];
+          }
+          const start =
+            history.findIndex(
+              ({ checkpoint }) => checkpoint.checkpoint_id === options.before?.configurable.checkpoint_id
+            ) + 1;
+          return history.slice(start, start + options.limit);
+        }
+      );
+      const orch = orchestrator({ filterSubagentMessages: true, scopedSubagents: true });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      orch.reconstructSubagentsIfNeeded();
+
+      const namespace = await orch.resolveSubagentNamespace("task-1");
+      expect(namespace).toEqual(["tools:pregel-1"]);
+      const scope = orch.scopes.acquire(namespace!);
+
+      await vi.waitFor(() =>
+        expect(scope.getSnapshot().messages.map((m) => m.content)).toEqual(["sized the tires"])
+      );
+      scope.release();
       orch.dispose();
     });
 
@@ -5887,6 +8497,380 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    it("shows the input of a run started elsewhere until the read after it", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: { messages: [{ role: "user", content: "from slack" }] },
+        },
+      });
+      const ended = deferred();
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        ended.promise
+      );
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(
+          orch.messageInstances.map((m) => [m.getType(), m.content])
+        ).toEqual([
+          ["human", "from slack"],
+          ["ai", "On it"],
+        ])
+      );
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [
+            { id: "h1", type: "human", content: "from slack" },
+            { id: "a1", type: "ai", content: "On it" },
+          ],
+        })
+      );
+      ended.resolve();
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
+      );
+      orch.dispose();
+    });
+
+    it("shows a joined run's values in place of its input", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: { messages: [{ role: "user", content: "from slack" }] },
+        },
+      });
+      mockJoinStream([
+        {
+          event: "values",
+          data: {
+            messages: [{ id: "h1", type: "human", content: "from slack" }],
+          },
+        },
+      ]);
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1"])
+      );
+      orch.dispose();
+    });
+
+    it.each([
+      {
+        name: "fails",
+        error: "ValueError",
+        head: [{ id: "h1", type: "human", content: "from slack" }],
+      },
+      { name: "is rolled back", error: "UserRollback", head: [] },
+    ])(
+      "shows the head in place of the input of a joined run that $name",
+      async ({ error, head }) => {
+        (client.runs.get as Mock).mockResolvedValue({
+          run_id: "run-b",
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: "from slack" }] },
+          },
+        });
+        const failed = deferred();
+        (client.runs.joinStream as Mock).mockImplementation(
+          async function* () {
+            await failed.promise;
+            yield { event: "error", data: { error, message: error } };
+          }
+        );
+        const orch = await watching();
+
+        open()!.send(started("run-b", "1-0"));
+        await vi.waitFor(() =>
+          expect(orch.messageInstances.map((m) => m.content)).toEqual([
+            "from slack",
+          ])
+        );
+        (client.threads.getState as Mock).mockResolvedValue(
+          createThreadState({ messages: head })
+        );
+        failed.resolve();
+
+        await vi.waitFor(() =>
+          expect(orch.messages.map(({ id }) => id)).toEqual(
+            head.map(({ id }) => id)
+          )
+        );
+        orch.dispose();
+      }
+    );
+
+    it.each([
+      {
+        name: "keeps a failed run's input",
+        error: "ValueError",
+        head: [{ id: "h1", type: "human", content: "in-run-b" }],
+        shown: ["in-run-b", "in-run-c"],
+      },
+      {
+        name: "drops a rolled back run's input",
+        error: "UserRollback",
+        head: [],
+        shown: ["in-run-c"],
+      },
+      {
+        name: "drops the input of a run rolled back with no event",
+        error: undefined,
+        head: [],
+        shown: ["in-run-c"],
+      },
+    ])("$name under the next joined run's", async ({ error, head, shown }) => {
+      (client.runs.get as Mock).mockImplementation(
+        async (_threadId: string, runId: string) => ({
+          run_id: runId,
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: `in-${runId}` }] },
+          },
+        })
+      );
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        if (runId === "run-b") {
+          await ended.promise;
+          if (error != null) {
+            yield { event: "error", data: { error, message: error } };
+          }
+          return;
+        }
+        await openUntil(payload.signal);
+      });
+      const headRead = deferred();
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual([
+          "in-run-b",
+        ])
+      );
+      (client.threads.getState as Mock).mockImplementation(async () => {
+        await headRead.promise;
+        return createThreadState({ messages: head });
+      });
+
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      open()!.send(started("run-c", "2-0"));
+      await vi.waitFor(() =>
+        expect(client.runs.get).toHaveBeenCalledWith("t1", "run-c")
+      );
+      await flushMicrotasks(20);
+      headRead.resolve();
+
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual(shown)
+      );
+      orch.dispose();
+    });
+
+    it("doesn't show a joined run's input after a thread switch while it waits for the read after the run before", async () => {
+      (client.runs.get as Mock).mockImplementation(
+        async (_threadId: string, runId: string) => ({
+          run_id: runId,
+          status: "running",
+          kwargs: {
+            input: { messages: [{ role: "user", content: `in-${runId}` }] },
+          },
+        })
+      );
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        yield { event: "metadata", data: { run_id: runId, attempt: 1 } };
+        if (runId === "run-b") {
+          await ended.promise;
+          return;
+        }
+        await openUntil(payload.signal);
+      });
+      const headRead = deferred();
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messageInstances.map((m) => m.content)).toEqual([
+          "in-run-b",
+        ])
+      );
+      (client.threads.getState as Mock).mockImplementation(async () => {
+        await headRead.promise;
+        return createThreadState({ messages: [] });
+      });
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      open()!.send(started("run-c", "2-0"));
+      await vi.waitFor(() =>
+        expect(client.runs.get).toHaveBeenCalledWith("t1", "run-c")
+      );
+      await flushMicrotasks(20);
+
+      orch.switchThread("t2");
+      headRead.resolve();
+      await flushMicrotasks(20);
+
+      expect(orch.messageInstances.map((m) => m.content)).not.toContain(
+        "in-run-c"
+      );
+      orch.dispose();
+    });
+
+    it("shows the head in place of the values of a joined run that is rolled back", async () => {
+      (client.runs.get as Mock).mockResolvedValue({ status: "running" });
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* () {
+        yield { event: "values", data: { messages: [message("in-run-b")] } };
+        await ended.promise;
+        yield {
+          event: "error",
+          data: { error: "UserRollback", message: "rolled back" },
+        };
+      });
+      const orch = await watching();
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages).toEqual([message("in-run-b")])
+      );
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({ messages: [] })
+      );
+
+      ended.resolve();
+
+      await vi.waitFor(() => expect(orch.messages).toEqual([]));
+      orch.dispose();
+    });
+
+    it("keeps the run before a rolled back joined run while the read after it lands", async () => {
+      (client.runs.get as Mock).mockResolvedValue({ status: "running" });
+      const ended = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string
+      ) {
+        if (runId === "run-a") {
+          yield { event: "values", data: { messages: [message("a1")] } };
+          return;
+        }
+        yield {
+          event: "values",
+          data: { messages: [message("a1"), message("b1")] },
+        };
+        await ended.promise;
+        yield {
+          event: "error",
+          data: { error: "UserRollback", message: "rolled back" },
+        };
+      });
+      const orch = await watching();
+      open()!.send(started("run-a", "1-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["a1"])
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      await vi.waitFor(() => expect(open()).toBeDefined());
+      open()!.send(started("run-b", "2-0"));
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["a1", "b1"])
+      );
+      (client.threads.getState as Mock).mockImplementation(
+        () => new Promise(() => {})
+      );
+
+      ended.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.messages.map(({ id }) => id)).toEqual(["a1"]);
+      orch.dispose();
+    });
+
+    it("doesn't show the input of a joined run 1.x started", async () => {
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          __protocol_stream_run: true,
+          input: { messages: [{ role: "user", content: "from 1.x" }] },
+        },
+      });
+      (client.runs.joinStream as Mock).mockImplementation(async function* (
+        _threadId: string,
+        runId: string,
+        payload: RunsStreamPayload
+      ) {
+        yield { event: "metadata", data: { run_id: runId, attempt: 1 } };
+        await openUntil(payload.signal);
+      });
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+      await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalled());
+      await flushMicrotasks(20);
+
+      expect(orch.isLoading).toBe(true);
+      expect(orch.messages).toEqual([]);
+      orch.dispose();
+    });
+
+    it("doesn't show again the input of a joined run whose message is shown", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [{ id: "h1", type: "human", content: "from slack" }],
+        })
+      );
+      (client.runs.get as Mock).mockResolvedValue({
+        run_id: "run-b",
+        status: "running",
+        kwargs: {
+          input: {
+            messages: [{ id: "h1", role: "user", content: "from slack" }],
+          },
+        },
+      });
+      mockJoinStream(
+        [
+          {
+            event: "messages",
+            data: [{ id: "a1", type: "ai", content: "On it" }, {}],
+          },
+        ],
+        new Promise(() => {})
+      );
+      const orch = await watching();
+
+      open()!.send(started("run-b", "1-0"));
+
+      await vi.waitFor(() =>
+        expect(orch.messages.map(({ id }) => id)).toEqual(["h1", "a1"])
+      );
+      orch.dispose();
+    });
+
     it("pauses while this tab's own run streams, then resumes from its last event and joins a run started meanwhile", async () => {
       const ended = deferred();
       mockRunStream(undefined, { ended: ended.promise });
@@ -5982,6 +8966,29 @@ describe("StreamOrchestrator runs", () => {
 
       expect(open()!.lastEventId).toBeUndefined();
       expect(client.threads.getState).toHaveBeenCalledTimes(reads);
+      orch.dispose();
+    });
+
+    it("opens again when this tab's run ends, before the read after a run that streamed no values lands, and reads nothing more", async () => {
+      const ended = deferred();
+      mockRunStream([], { ended: ended.promise });
+      const orch = await watching();
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(open()).toBeUndefined());
+      const reads = (client.threads.getState as Mock).mock.calls.length;
+      const read = deferred();
+      (client.threads.getState as Mock).mockReturnValueOnce(
+        read.promise.then(() => createThreadState({ messages: [] }))
+      );
+
+      ended.resolve();
+      await vi.waitFor(() => expect(open()).toBeDefined());
+      expect(client.threads.getState).toHaveBeenCalledTimes(reads + 1);
+      read.resolve();
+      await flushMicrotasks(10);
+
+      expect(client.threads.getState).toHaveBeenCalledTimes(reads + 1);
+      expect(open()).toBeDefined();
       orch.dispose();
     });
 
@@ -6167,6 +9174,218 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
+    const awaitingApproval = {
+      ...createThreadState({ messages: [] }),
+      next: ["review"],
+      tasks: [
+        {
+          id: "task-1",
+          name: "review",
+          interrupts: [{ id: "int-1", value: "approve?" }],
+        },
+      ],
+    };
+
+    it.each(["end event", "run lookup"])(
+      "keeps an interrupt answered in another tab hidden while the thread is read after the answering run, which the %s reports ended",
+      async (reportedBy) => {
+        (client.threads.getState as Mock).mockResolvedValue(awaitingApproval);
+        let lookedUp!: (run: unknown) => void;
+        (client.runs.get as Mock).mockReturnValue(
+          new Promise((resolve) => {
+            lookedUp = resolve;
+          })
+        );
+        const orch = await watching();
+        open()!.send(started("run-f", "1-0"), {
+          id: "2-0",
+          event: "interrupts",
+          data: { run_id: "run-f", answered: ["int-1"] },
+        });
+        await vi.waitFor(() => expect(orch.interrupts).toEqual([]));
+
+        const reads = (client.threads.getState as Mock).mock.calls.length;
+        let readAfterRun!: (state: unknown) => void;
+        (client.threads.getState as Mock).mockReturnValue(
+          new Promise((resolve) => {
+            readAfterRun = resolve;
+          })
+        );
+        if (reportedBy === "end event") open()!.send(done("run-f", "3-0"));
+        else lookedUp({ status: "success" });
+        await vi.waitFor(() =>
+          expect(client.threads.getState).toHaveBeenCalledTimes(reads + 1)
+        );
+        await flushMicrotasks();
+        expect(orch.interrupts).toEqual([]);
+
+        readAfterRun(createThreadState({ messages: [message("approved")] }));
+        await vi.waitFor(() =>
+          expect(orch.messages).toEqual([message("approved")])
+        );
+        expect(orch.interrupts).toEqual([]);
+        orch.dispose();
+      }
+    );
+
+    it("shows an interrupt answered in another tab again after 10 s when the read after the answering run hangs", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(awaitingApproval);
+      (client.runs.get as Mock).mockReturnValue(new Promise(() => {}));
+      const orch = await watching();
+      open()!.send(started("run-f", "1-0"), {
+        id: "2-0",
+        event: "interrupts",
+        data: { run_id: "run-f", answered: ["int-1"] },
+      });
+      await vi.waitFor(() => expect(orch.interrupts).toEqual([]));
+
+      vi.useFakeTimers();
+      try {
+        const reads = (client.threads.getState as Mock).mock.calls.length;
+        (client.threads.getState as Mock).mockReturnValue(new Promise(() => {}));
+        open()!.send(done("run-f", "3-0"));
+        await flushMicrotasks(20);
+        expect(client.threads.getState).toHaveBeenCalledTimes(reads + 1);
+
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(orch.interrupts).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(orch.interrupts.map((i) => i.id)).toEqual(["int-1"]);
+        orch.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("joins another tab's answer refused as answered already, shows no error, and keeps what it answered hidden until the thread is read again", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(awaitingApproval);
+      (client.runs.get as Mock).mockResolvedValue({ status: "pending" });
+      mockJoinStream([answeredElsewhere("int-1")], Promise.resolve());
+      const orch = await watching();
+      let read!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          read = resolve;
+        })
+      );
+
+      open()!.send(started("run-b", "1-0"), {
+        id: "2-0",
+        event: "interrupts",
+        data: { run_id: "run-b", answered: ["int-1"] },
+      });
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledWith(
+          "t1",
+          "run-b",
+          expect.anything()
+        )
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.error).toBeUndefined();
+      expect(orch.interrupts).toEqual([]);
+      read(createThreadState({ messages: [message("approved")] }));
+      await vi.waitFor(() =>
+        expect(orch.messages).toEqual([message("approved")])
+      );
+      expect(orch.interrupts).toEqual([]);
+      orch.dispose();
+    });
+
+    it("keeps what a joined refused answer named hidden until the thread is read again, when a throttled engine's thread stream ends the run first", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(awaitingApproval);
+      let lookedUp!: (run: unknown) => void;
+      (client.runs.get as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          lookedUp = resolve;
+        })
+      );
+      const refused = deferred();
+      (client.runs.joinStream as Mock).mockImplementation(() => {
+        open()?.send(done("run-b", "3-0"));
+        return {
+          async *[Symbol.asyncIterator]() {
+            await refused.promise;
+            yield answeredElsewhere("int-1");
+          },
+        };
+      });
+      const orch = await watching({ throttle: true });
+      let read!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          read = resolve;
+        })
+      );
+
+      open()!.send(started("run-b", "1-0"), {
+        id: "2-0",
+        event: "interrupts",
+        data: { run_id: "run-b", answered: ["int-1"] },
+      });
+      await vi.waitFor(() => expect(orch.interrupts).toEqual([]));
+      lookedUp({ status: "pending" });
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledWith(
+          "t1",
+          "run-b",
+          expect.anything()
+        )
+      );
+      await vi.waitFor(() => expect(open()).toBeUndefined());
+      refused.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(orch.error).toBeUndefined();
+      expect(orch.interrupts).toEqual([]);
+      read(createThreadState({ messages: [message("approved")] }));
+      await vi.waitFor(() =>
+        expect(orch.messages).toEqual([message("approved")])
+      );
+      expect(orch.interrupts).toEqual([]);
+      orch.dispose();
+    });
+
+    it("keeps an interrupt a second run answers again hidden when the read after the first run lands", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(awaitingApproval);
+      (client.runs.get as Mock).mockReturnValue(new Promise(() => {}));
+      const orch = await watching();
+      open()!.send(started("run-f", "1-0"), {
+        id: "2-0",
+        event: "interrupts",
+        data: { run_id: "run-f", answered: ["int-1"] },
+      });
+      await vi.waitFor(() => expect(orch.interrupts).toEqual([]));
+
+      let readAfterRun!: (state: unknown) => void;
+      (client.threads.getState as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          readAfterRun = resolve;
+        })
+      );
+      open()!.send(done("run-f", "3-0"), started("run-g", "4-0"), {
+        id: "5-0",
+        event: "interrupts",
+        data: { run_id: "run-g", answered: ["int-1"] },
+      });
+      await vi.waitFor(() =>
+        expect(client.runs.get).toHaveBeenCalledWith("t1", "run-g")
+      );
+      await flushMicrotasks(20);
+
+      readAfterRun({
+        ...awaitingApproval,
+        values: { messages: [message("answered again")] },
+      });
+      await vi.waitFor(() =>
+        expect(orch.messages).toEqual([message("answered again")])
+      );
+      await flushMicrotasks();
+      expect(orch.interrupts).toEqual([]);
+      orch.dispose();
+    });
+
     it("joins nothing when the thread switches during the run lookup", async () => {
       let found!: (run: unknown) => void;
       (client.runs.get as Mock).mockReturnValue(
@@ -6257,24 +9476,38 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
-    it("keeps watching the thread switched to while a missing one was created", async () => {
+    it("opens on a new thread the server created though its run's connection dropped before any answer", async () => {
+      (client.runs.stream as Mock).mockReturnValueOnce({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new TypeError("network error")),
+        }),
+      });
+      const orch = orchestrator();
+      orch.activate();
+
+      await orch.submit({ messages: [message("a")] });
+
+      await vi.waitFor(() => expect(open()?.threadId).toBe(orch.threadId));
+      orch.dispose();
+    });
+
+    it("keeps watching the thread switched to while a missing one's run created it", async () => {
       (client.threads.getState as Mock).mockRejectedValueOnce(httpError(404));
-      let create!: () => void;
-      (client.threads.create as Mock).mockReturnValueOnce(
-        new Promise((resolve) => {
-          create = () => resolve({ thread_id: "t-new" });
-        })
-      );
+      const created = deferred();
+      mockRunStream(undefined, {
+        created: created.promise,
+        ended: Promise.resolve(),
+      });
       const orch = orchestrator();
       orch.initThreadId("t-new");
       orch.activate();
       await orch.hydrationPromise;
       const submitted = orch.submit({ messages: [] });
-      await vi.waitFor(() => expect(client.threads.create).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
       await orch.hydrate("t1");
       await vi.waitFor(() => expect(open()?.threadId).toBe("t1"));
 
-      create();
+      created.resolve();
       await submitted;
       await flushMicrotasks(10);
 
@@ -6552,6 +9785,301 @@ describe("StreamOrchestrator runs", () => {
         "t1",
         expect.objectContaining({ status: "pending" })
       );
+      orch.dispose();
+    });
+  });
+
+  describe("stateKeys", () => {
+    const fixedFields = [
+      "next",
+      "tasks",
+      "checkpoint",
+      "parent_checkpoint",
+      "created_at",
+      "metadata",
+    ];
+
+    const selectOf = (mock: unknown, call = 0) =>
+      new Set((mock as Mock).mock.calls[call].at(-1)?.select);
+
+    it("asks getState for its own fields, the listed keys and messages", async () => {
+      const orch = orchestrator({ stateKeys: ["count"] });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect((client.threads.getState as Mock).mock.calls[0][0]).toBe("t1");
+      expect(selectOf(client.threads.getState)).toEqual(
+        new Set([...fixedFields, "values.count", "values.messages"])
+      );
+      orch.dispose();
+    });
+
+    it("asks getHistory for the same fields with fetchStateHistory", async () => {
+      const orch = orchestrator({
+        stateKeys: ["count"],
+        fetchStateHistory: { limit: 3 },
+      });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect((client.threads.getHistory as Mock).mock.calls[0][1].limit).toBe(3);
+      expect(selectOf(client.threads.getHistory)).toEqual(
+        new Set([...fixedFields, "values.count", "values.messages"])
+      );
+      orch.dispose();
+    });
+
+    it("asks for a custom messagesKey, and only it with []", async () => {
+      const orch = new StreamOrchestrator<TestState>(
+        createOptions({ stateKeys: [] }),
+        { ...createAccessors(client), getMessagesKey: () => "chat" }
+      );
+      orch.activate();
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(selectOf(client.threads.getState)).toEqual(
+        new Set([...fixedFields, "values.chat"])
+      );
+      orch.dispose();
+    });
+
+    it("sends no select when unset", async () => {
+      const orch = orchestrator({ fetchStateHistory: true });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      orch.setThreadId("t2");
+      orch.dispose();
+
+      const fresh = orchestrator();
+      fresh.initThreadId("t3");
+      await fresh.hydrationPromise;
+
+      expect(client.threads.getHistory).toHaveBeenCalledWith("t1", { limit: 10 });
+      expect(client.threads.getState).toHaveBeenCalledWith("t3");
+      fresh.dispose();
+    });
+
+    it("shows every key when unset", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [message("m1")],
+          count: 1,
+          files: ["a.txt"],
+        } as TestState)
+      );
+      const orch = orchestrator();
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(orch.values).toEqual({
+        messages: [message("m1")],
+        count: 1,
+        files: ["a.txt"],
+      });
+      orch.dispose();
+    });
+
+    it("shows only the listed keys and messages from a server that ignores select", async () => {
+      (client.threads.getState as Mock).mockResolvedValue(
+        createThreadState({
+          messages: [message("m1")],
+          count: 1,
+          files: ["a.txt"],
+        } as TestState)
+      );
+      const orch = orchestrator({ stateKeys: ["count"] });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(orch.values).toEqual({ messages: [message("m1")], count: 1 });
+      orch.dispose();
+    });
+
+    it("narrows each history entry the same way", async () => {
+      const full = (id: string) => ({
+        ...createThreadState({
+          messages: [message(id)],
+          count: 1,
+          files: ["a.txt"],
+        } as TestState),
+        checkpoint: {
+          thread_id: "t1",
+          checkpoint_id: id,
+          checkpoint_ns: "",
+          checkpoint_map: null,
+        },
+      });
+      (client.threads.getHistory as Mock).mockResolvedValue([
+        full("cp-2"),
+        { ...full("cp-1"), checkpoint: { ...full("cp-1").checkpoint } },
+      ]);
+      const orch = orchestrator({
+        stateKeys: ["count"],
+        fetchStateHistory: true,
+      });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(
+        orch.historyData.data?.map((state) => Object.keys(state.values).sort())
+      ).toEqual([
+        ["count", "messages"],
+        ["count", "messages"],
+      ]);
+      orch.dispose();
+    });
+
+    it("narrows a run's streamed values, keeping its interrupts", async () => {
+      const ended = deferred();
+      mockRunStream(
+        [
+          {
+            event: "values",
+            data: { messages: [message("m1")], count: 2, files: ["a.txt"] },
+          },
+          // As langgraph sends it when the graph pauses.
+          {
+            event: "values",
+            data: { __interrupt__: [{ id: "int-1", value: "approve?" }] },
+          },
+        ],
+        { ended: ended.promise }
+      );
+      const orch = orchestrator({ stateKeys: ["count"] });
+      orch.initThreadId("t1");
+
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(orch.interrupts).toHaveLength(1));
+
+      expect(Object.keys(orch.values).sort()).toEqual([
+        "__interrupt__",
+        "count",
+        "messages",
+      ]);
+      expect(orch.interrupts.map((interrupt) => interrupt.id)).toEqual([
+        "int-1",
+      ]);
+      ended.resolve();
+      orch.dispose();
+    });
+
+    it.each([
+      { stateKeys: [], asked: ["messages-tuple"], values: false },
+      { stateKeys: ["messages"], asked: ["messages-tuple"], values: false },
+      { stateKeys: [], asked: [], values: true },
+      { stateKeys: [], asked: ["messages-tuple", "values"], values: true },
+      { stateKeys: ["count"], asked: ["messages-tuple"], values: true },
+      { stateKeys: undefined, asked: ["messages-tuple"], values: true },
+    ] as const)(
+      "stateKeys $stateKeys, asking for $asked: a run streams values: $values",
+      async ({ stateKeys, asked, values }) => {
+        mockRunStream([], { ended: Promise.resolve() });
+        const orch = orchestrator({
+          stateKeys: stateKeys && [...stateKeys],
+        });
+        orch.initThreadId("t1");
+
+        await orch.submit({ messages: [] }, { streamMode: [...asked] });
+
+        const streamMode = (client.runs.stream as Mock).mock.calls[0][2]
+          .streamMode as string[];
+        expect(streamMode.includes("values")).toBe(values);
+        expect(streamMode).toEqual(expect.arrayContaining(["updates", ...asked]));
+        orch.dispose();
+      }
+    );
+
+    it("without values, an optimistic message is sent once its run's first step streams", async () => {
+      const ended = deferred();
+      mockRunStream(
+        [{ event: "messages", data: [{ id: "a1", type: "ai", content: "Hi" }, {}] }],
+        { ended: ended.promise }
+      );
+      const orch = orchestrator({ stateKeys: [] });
+      orch.trackStreamMode("messages-tuple");
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      const sent = orch.submit({ messages: [message("h1")] });
+      const status = () =>
+        orch.messageMetadataStore.getSnapshot().get("h1")?.optimisticStatus;
+      expect(status()).toBe("pending");
+
+      await vi.waitFor(() => expect(status()).toBe("sent"));
+      expect(orch.isLoading).toBe(true);
+      ended.resolve();
+      await sent;
+      orch.dispose();
+    });
+
+    it("sends an unlisted input key to the run without showing it", async () => {
+      const created = deferred();
+      mockRunStream([], { created: created.promise });
+      const orch = orchestrator({ stateKeys: ["count"] });
+      orch.initThreadId("t1");
+
+      void orch.submit({
+        messages: [message("h1")],
+        count: 1,
+        files: ["a.txt"],
+      } as TestState);
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+
+      expect(streamInput()).toMatchObject({ files: ["a.txt"] });
+      expect(Object.keys(orch.values).sort()).toEqual(["count", "messages"]);
+      created.resolve();
+      orch.dispose();
+    });
+
+    it("narrows initialValues", () => {
+      const orch = orchestrator({
+        stateKeys: ["count"],
+        initialValues: { messages: [], count: 0, files: [] } as TestState,
+      });
+
+      expect(orch.values).toEqual({ messages: [], count: 0 });
+      orch.dispose();
+    });
+
+    it("builds the branch tree from a narrowed history", async () => {
+      const checkpoint = (id: string) => ({
+        thread_id: "t1",
+        checkpoint_id: id,
+        checkpoint_ns: "",
+        checkpoint_map: null,
+      });
+      const state = (id: string, parent: string | null, text: string) => ({
+        ...createThreadState({
+          messages: [message(text)],
+          files: [text],
+        } as TestState),
+        checkpoint: checkpoint(id),
+        parent_checkpoint: parent == null ? null : checkpoint(parent),
+      });
+      // Two edits of the same message: two branches off cp-0.
+      (client.threads.getHistory as Mock).mockResolvedValue([
+        state("cp-2", "cp-0", "second"),
+        state("cp-1", "cp-0", "first"),
+        state("cp-0", null, "root"),
+      ]);
+      const orch = orchestrator({ stateKeys: [], fetchStateHistory: true });
+
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      expect(orch.values).toEqual({ messages: [message("second")] });
+
+      const head = orch.branchContext.branchByCheckpoint["cp-2"];
+      expect(head.branchOptions).toHaveLength(2);
+      orch.setBranch(head.branchOptions!.find((b) => b !== head.branch)!);
+      expect(orch.values).toEqual({ messages: [message("first")] });
       orch.dispose();
     });
   });

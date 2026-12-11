@@ -30,6 +30,9 @@ import {
   isSubagentNamespace,
 } from "./subagents.js";
 import type { SubagentStreamInterface } from "./types.js";
+import { pickKeys } from "./state-keys.js";
+import { batchCalls } from "./utils.js";
+import { messageNamespace } from "../client/runs/namespaces.js";
 
 /**
  * Special ID used by LangGraph's messagesStateReducer to signal
@@ -43,6 +46,40 @@ const TOOL_EVENT_KINDS = new Set<string>([
   "on_tool_end",
   "on_tool_error",
 ]);
+
+function withoutInterrupts<V extends Record<string, unknown>>(
+  values: V | null
+): V | null {
+  if (values == null || !("__interrupt__" in values)) return values;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { __interrupt__, ...rest } = values;
+  return rest as V;
+}
+
+/**
+ * `incoming` interrupts added to `current`. Parallel branches that each raise
+ * one may send them in separate events, so none is lost or added twice, and
+ * an empty list clears them.
+ */
+function addInterrupts(current: unknown, incoming: unknown): unknown {
+  if (
+    !Array.isArray(incoming) ||
+    incoming.length === 0 ||
+    !Array.isArray(current)
+  ) {
+    return incoming;
+  }
+  const merged: Array<{ id?: string }> = [...current];
+  const ids = new Set(merged.map(({ id }) => id).filter((id) => id != null));
+  for (const interrupt of incoming as Array<{ id?: string }>) {
+    if (interrupt.id != null) {
+      if (ids.has(interrupt.id)) continue;
+      ids.add(interrupt.id);
+    }
+    merged.push(interrupt);
+  }
+  return merged;
+}
 
 type GetUpdateType<
   Bag extends BagTemplate,
@@ -197,6 +234,15 @@ export interface StreamManagerOptions {
    * Framework SDKs pass `toMessageClass` (identity) to keep class instances.
    */
   toMessage?: (chunk: BaseMessage) => Message | BaseMessage;
+
+  /**
+   * The only root values keys shown. Every write of the stream's values
+   * keeps only these, whether from a `values` event, a `messages` event, a
+   * callback's `mutate` or a stop. Unset shows every key.
+   *
+   * @internal The engines' `stateKeys`.
+   */
+  keepKeys?: ReadonlySet<string>;
 }
 
 export class StreamManager<
@@ -216,6 +262,8 @@ export class StreamManager<
   private filterSubagentMessages: boolean;
 
   private toMessage: (chunk: BaseMessage) => Message | BaseMessage;
+
+  private keepKeys: ReadonlySet<string> | undefined;
 
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -242,6 +290,7 @@ export class StreamManager<
     this.throttle = options.throttle;
     this.filterSubagentMessages = options.filterSubagentMessages ?? false;
     this.toMessage = options.toMessage ?? toMessageDict;
+    this.keepKeys = options.keepKeys;
     this.subagentManager = new SubagentManager({
       subagentToolNames: options.subagentToolNames,
       onSubagentChange: () => this.bumpVersion(),
@@ -301,16 +350,16 @@ export class StreamManager<
    * - Page refresh (when stream has already completed)
    * - Loading thread history
    * - Navigating between threads
+   * - Reading a thread again, after runs this page didn't stream
+   *
+   * A subagent already tracked is only ended, when it has no result yet, with
+   * its tool message's result or error. See
+   * `SubagentManager.reconstructFromMessages`.
    *
    * @param messages - Array of messages from thread history
-   * @param options - Optional configuration
-   * @param options.skipIfPopulated - If true, skip reconstruction if subagents already exist
    */
-  reconstructSubagents(
-    messages: Message[],
-    options?: { skipIfPopulated?: boolean }
-  ): void {
-    this.subagentManager.reconstructFromMessages(messages, options);
+  reconstructSubagents(messages: Message[]): void {
+    this.subagentManager.reconstructFromMessages(messages);
   }
 
   /**
@@ -531,21 +580,14 @@ export class StreamManager<
       return () => this.listeners.delete(listener);
     }
 
-    const timeoutMs = this.throttle === true ? 0 : this.throttle;
-    let timeoutId: NodeJS.Timeout | number | undefined;
-
-    const throttledListener = () => {
-      if (timeoutId !== undefined) return;
-      timeoutId = setTimeout(() => {
-        timeoutId = undefined;
-        listener();
-      }, timeoutMs);
-    };
-
-    this.listeners.add(throttledListener);
+    const throttled = batchCalls(
+      listener,
+      this.throttle === true ? 0 : this.throttle
+    );
+    this.listeners.add(throttled.schedule);
     return () => {
-      clearTimeout(timeoutId);
-      this.listeners.delete(throttledListener);
+      throttled.cancel();
+      this.listeners.delete(throttled.schedule);
     };
   };
 
@@ -577,14 +619,13 @@ export class StreamManager<
       | ((prev: StateType | null, kind: "stream" | "stop") => StateType | null),
     kind: "stream" | "stop" = "stream"
   ) => {
-    if (typeof values === "function") {
-      const [prevValues, prevKind] = this.state.values ?? [null, "stream"];
-      const nextValues = values(prevValues, prevKind);
-      this.setState({ values: nextValues != null ? [nextValues, kind] : null });
-    } else {
-      const nextValues = values != null ? [values, kind] : null;
-      this.setState({ values: nextValues as [StateType, "stream" | "stop"] });
-    }
+    const [prevValues, prevKind] = this.state.values ?? [null, "stream"];
+    const nextValues =
+      typeof values === "function" ? values(prevValues, prevKind) : values;
+    this.setState({
+      values:
+        nextValues != null ? [pickKeys(nextValues, this.keepKeys), kind] : null,
+    });
   };
 
   private getMutateFn = (kind: "stream" | "stop", historyValues: StateType) => {
@@ -677,6 +718,14 @@ export class StreamManager<
 
       /** Called with each event, before it is applied. */
       onEvent?: (event: string, data: unknown) => void;
+
+      /**
+       * Whether an error the stream ends with shows as its `error`. `onError`
+       * gets it either way.
+       *
+       * @internal The engines' late answers.
+       */
+      showsError?: (error: unknown) => boolean;
     },
     abort = new AbortController()
   ) => {
@@ -690,19 +739,49 @@ export class StreamManager<
         this.messages.startReplay();
         this.subagentManager.startReplay();
       }
+      // A replay can resend the chunks of a message the page shows as it read
+      // it, not as it streamed it. That copy is complete, so while it is
+      // shown, those chunks would only restart it, from an empty first chunk.
+      const shownMessages = () =>
+        options.getMessages({ ...options.initialValues, ...this.values });
+      const readCopies = new Map<string, Message>();
+      if (options.isReplaying) {
+        const read = new Set(options.getMessages(options.initialValues));
+        for (const message of shownMessages()) {
+          if (message.id != null && read.has(message)) {
+            readCopies.set(message.id, message);
+          }
+        }
+      }
 
       const run = await action(abort.signal);
-      let clearedPreviousInterrupts = false;
       // A run sends `metadata` once per attempt, so one after other events
       // starts a new attempt: what the cut one streamed since its last root
       // `values` goes, and messages it sends again start over.
       let attemptValues = this.values;
       let sawEvent = false;
+      let sawRootValues = false;
+      // The first main output of the stream (root values, updates or
+      // messages) drops the interrupts an earlier run left, so a resumed one
+      // isn't carried forward, while a stream that fails before any keeps them.
+      let clearedPreviousInterrupts = false;
+      const dropInterrupts = () => {
+        clearedPreviousInterrupts = true;
+        this.setStreamValues(withoutInterrupts);
+        attemptValues = withoutInterrupts(attemptValues);
+      };
 
       // Subagent messages kept in the main stream (`filterSubagentMessages` off)
       const subagentMessageIds = new Set<string>();
 
       const applyMessage = (messageId: string, { updateOnly = false } = {}) => {
+        const readCopy = readCopies.get(messageId);
+        if (readCopy != null) {
+          // Once it is gone, as after a replayed removal of all messages, its
+          // chunks build it again.
+          if (shownMessages().includes(readCopy)) return;
+          readCopies.delete(messageId);
+        }
         const isFromSubagent = subagentMessageIds.has(messageId);
 
         this.setStreamValues((streamValues) => {
@@ -824,6 +903,26 @@ export class StreamManager<
 
         if (this.matchEventType("updates", event, data)) {
           options.callbacks.onUpdateEvent?.(data, { namespace, mutate });
+
+          if (namespace == null) {
+            if (!clearedPreviousInterrupts) dropInterrupts();
+            // A run that sends no root `values` sends its interrupts only here.
+            const interrupts = (data as { __interrupt__?: unknown } | null)
+              ?.__interrupt__;
+            if (!sawRootValues && Array.isArray(interrupts)) {
+              this.setStreamValues(
+                (prev) =>
+                  ({
+                    ...options.initialValues,
+                    ...prev,
+                    __interrupt__: addInterrupts(
+                      prev?.__interrupt__,
+                      interrupts
+                    ),
+                  }) as StateType
+              );
+            }
+          }
 
           // Track subagent streaming updates from subgraph namespaces
           // Mark the subagent as running when we receive updates
@@ -957,63 +1056,22 @@ export class StreamManager<
             // the messages in these values
             this.messages.flush();
 
-            if (!clearedPreviousInterrupts) {
-              // Clear stale __interrupt__ from the previous run once the new
-              // stream starts delivering main values. This avoids carrying
-              // resumed interrupts forward while still preserving the previous
-              // interrupt state if the new stream fails before any values
-              // arrive.
-              this.setStreamValues((prev) => {
-                if (prev && "__interrupt__" in prev) {
-                  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                  const { __interrupt__, ...rest } = prev;
-                  return rest as StateType;
-                }
-                return prev;
-              });
-              clearedPreviousInterrupts = true;
-            }
+            // A run's `values` carry its interrupts too, so the ones its
+            // `updates` sent before them go with an earlier run's.
+            if (!sawRootValues) dropInterrupts();
+            sawRootValues = true;
 
             if (data && typeof data === "object" && "__interrupt__" in data) {
-              // When parallel branches each raise an interrupt, the backend
-              // may stream separate values events per branch. We accumulate
-              // the __interrupt__ arrays so none are lost, but still honor an
-              // explicit empty array as "clear interrupts".
-              const interruptData = data as Partial<StateType> & {
-                __interrupt__?: Array<{ id?: string }>;
-              };
-              this.setStreamValues((prev) => {
-                const prevInterrupts = (
-                  prev as
-                    | (StateType & { __interrupt__?: Array<{ id?: string }> })
-                    | null
-                )?.__interrupt__;
-
-                let interrupts = interruptData.__interrupt__;
-                if (Array.isArray(interrupts)) {
-                  if (interrupts.length === 0) {
-                    interrupts = [];
-                  } else if (Array.isArray(prevInterrupts)) {
-                    const mergedInterrupts = [...prevInterrupts];
-                    const existingIds = new Set(
-                      prevInterrupts.map((i) => i.id).filter((id) => id != null)
-                    );
-                    for (const interrupt of interrupts) {
-                      if (interrupt.id != null) {
-                        if (existingIds.has(interrupt.id)) continue;
-                        existingIds.add(interrupt.id);
-                      }
-                      mergedInterrupts.push(interrupt);
-                    }
-                    interrupts = mergedInterrupts;
-                  }
-                }
-
-                return {
-                  ...prev,
-                  __interrupt__: interrupts,
-                } as unknown as StateType;
-              });
+              this.setStreamValues(
+                (prev) =>
+                  ({
+                    ...prev,
+                    __interrupt__: addInterrupts(
+                      prev?.__interrupt__,
+                      data.__interrupt__
+                    ),
+                  }) as unknown as StateType
+              );
             } else {
               // Non-interrupt values events must not wipe accumulated
               // __interrupt__ state. Preserve it when the incoming data
@@ -1039,18 +1097,9 @@ export class StreamManager<
 
         if (this.matchEventType("messages", event, data)) {
           const [serialized, metadata] = data;
+          if (namespace == null && !clearedPreviousInterrupts) dropInterrupts();
 
-          // Check if this message is from a subagent namespace
-          const eventCheckpointNs =
-            namespace && isSubagentNamespace(namespace) ? namespace : undefined;
-          const rawCheckpointNs =
-            (metadata?.langgraph_checkpoint_ns as string | undefined) ||
-            (metadata?.checkpoint_ns as string | undefined);
-          const checkpointNs: string[] | undefined =
-            eventCheckpointNs ??
-            (typeof rawCheckpointNs === "string"
-              ? rawCheckpointNs.split("|")
-              : undefined);
+          const checkpointNs = messageNamespace(namespace, metadata);
           const isFromSubagent = isSubagentNamespace(checkpointNs);
           const toolCallId = isFromSubagent
             ? extractToolCallIdFromNamespace(checkpointNs)
@@ -1065,7 +1114,6 @@ export class StreamManager<
             const taskCallId = metadata?.lc_subagent_tool_call_id;
             if (
               typeof taskCallId === "string" &&
-              checkpointNs != null &&
               this.subagentManager.hasSubagent(taskCallId)
             ) {
               this.subagentManager.bindNamespace(
@@ -1085,6 +1133,8 @@ export class StreamManager<
             continue;
           }
 
+          // Before `add`, which renames a chunk's type.
+          const isChunk = serialized.type.endsWith("MessageChunk");
           const messageId = this.messages.add(serialized, metadata);
           if (!messageId) {
             console.warn(
@@ -1093,6 +1143,8 @@ export class StreamManager<
             continue;
           }
 
+          // A whole message, unlike a chunk, can change a read one.
+          if (!isChunk) readCopies.delete(messageId);
           if (isFromSubagent) subagentMessageIds.add(messageId);
           applyMessage(messageId);
         }
@@ -1118,8 +1170,9 @@ export class StreamManager<
           (error.name === "AbortError" || error.name === "TimeoutError")
         )
       ) {
-        console.error(error);
-        this.setState({ error });
+        if (options.showsError?.(error) !== false) {
+          this.setState({ error });
+        }
         await options.onError?.(error);
       }
     } finally {
@@ -1179,6 +1232,14 @@ export class StreamManager<
 
       /** Called with each event, before it is applied. */
       onEvent?: (event: string, data: unknown) => void;
+
+      /**
+       * Whether an error the stream ends with shows as its `error`. `onError`
+       * gets it either way.
+       *
+       * @internal The engines' late answers.
+       */
+      showsError?: (error: unknown) => boolean;
     },
     startOptions?: {
       /**
@@ -1187,6 +1248,12 @@ export class StreamManager<
        * the queue so the new run request can proceed immediately.
        */
       abortPrevious?: boolean;
+      /**
+       * Asked when a stream queued behind another gets its turn. `false`
+       * skips it before it changes any state, as for a run of a thread the
+       * view has left since.
+       */
+      stillWanted?: () => boolean;
     }
   ): Promise<void> => {
     if (startOptions?.abortPrevious) {
@@ -1198,7 +1265,13 @@ export class StreamManager<
       this.isLoading || this.queueSize > 0 ? undefined : new AbortController();
     if (abort != null) this.abortRef = abort;
     this.queueSize += 1;
-    const queued = this.queue.then(() => this.enqueue(action, options, abort));
+    const queued = this.queue.then(() => {
+      if (startOptions?.stillWanted?.() === false) {
+        this.queueSize = Math.max(0, this.queueSize - 1);
+        return undefined;
+      }
+      return this.enqueue(action, options, abort);
+    });
     // What a stream's callbacks throw rejects its own start, not the ones
     // queued behind it.
     this.queue = queued.catch(() => undefined);

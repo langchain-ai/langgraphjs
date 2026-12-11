@@ -1,5 +1,6 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { CustomStreamOrchestrator } from "./orchestrator-custom.js";
+import { queueTask } from "./utils.js";
 import type { AnyStreamCustomOptions } from "./types.js";
 
 type TestState = {
@@ -595,6 +596,268 @@ describe("CustomStreamOrchestrator", () => {
       await done;
       orch.dispose();
     });
+
+    it("names the last message shown before a run with input as newTurnAfter, and nothing for a resume", async () => {
+      const { transport, open } = gatedTransport();
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({
+          transport,
+          threadId: "t1",
+          initialValues: { messages: [human("h1", "hi")] },
+        })
+      );
+
+      const first = orch.submit({ messages: [human("h2", "again")] });
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(1));
+      expect(orch.newTurnAfter).toBe("h1");
+      open();
+      await first;
+      expect(orch.newTurnAfter).toBeUndefined();
+
+      const resume = orch.submit(
+        { messages: [] },
+        { command: { resume: "yes" } }
+      );
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(2));
+      expect(orch.newTurnAfter).toBeUndefined();
+      open();
+      await resume;
+      orch.dispose();
+    });
+
+    /** Its first run pauses on a headless tool and stays open until `close()`. */
+    function pausingTransport() {
+      let close!: () => void;
+      const closed = new Promise<void>((resolve) => {
+        close = resolve;
+      });
+      const transport = {
+        stream: vi
+          .fn()
+          .mockImplementation(async ({ signal }: { signal: AbortSignal }) => {
+            if (transport.stream.mock.calls.length > 1) {
+              return createMockStream([]);
+            }
+            return (async function* () {
+              yield {
+                event: "values",
+                data: {
+                  messages: [],
+                  __interrupt__: [
+                    {
+                      id: "i1",
+                      value: {
+                        type: "tool",
+                        toolCall: { id: "call-1", name: "get_weather", args: {} },
+                      },
+                    },
+                  ],
+                },
+              };
+              await new Promise<void>((resolve, reject) => {
+                void closed.then(resolve);
+                signal.addEventListener("abort", () =>
+                  reject(
+                    Object.assign(new Error("aborted"), { name: "AbortError" })
+                  )
+                );
+              });
+            })();
+          }),
+      };
+      return { transport, close };
+    }
+    const weather = [
+      { tool: { name: "get_weather" }, execute: async () => "sunny" },
+    ];
+
+    it("runsHeadlessTools and isLoading are never both false while the resume waits behind the run still open", async () => {
+      const { transport, close } = pausingTransport();
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({ transport, threadId: "t1", tools: weather })
+      );
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      void orch.submit({ messages: [human("h1", "weather?")] });
+      await vi.waitFor(() => expect(orch.queueEntries).toHaveLength(1));
+      close();
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(
+        answerable.slice(0, answerable.lastIndexOf(true) + 1)
+      ).not.toContain(false);
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools holds while a submit queued ahead of the resume runs", async () => {
+      let answer!: (result: string) => void;
+      const { transport, close } = pausingTransport();
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({
+          transport,
+          threadId: "t1",
+          tools: [
+            {
+              tool: { name: "get_weather" },
+              execute: () =>
+                new Promise<string>((resolve) => {
+                  answer = resolve;
+                }),
+            },
+          ],
+        })
+      );
+      void orch.submit({ messages: [human("h1", "weather?")] });
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      void orch.submit({ messages: [human("h2", "also")] });
+      answer("sunny");
+      await vi.waitFor(() => expect(orch.queueEntries).toHaveLength(2));
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      close();
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(transport.stream.mock.calls[2][0].command).toBeDefined();
+      expect(
+        answerable.slice(0, answerable.lastIndexOf(true) + 1)
+      ).not.toContain(false);
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools turns false when a stop drops the resume waiting behind the run", async () => {
+      const { transport } = pausingTransport();
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({ transport, threadId: "t1", tools: weather })
+      );
+      void orch.submit({ messages: [human("h1", "weather?")] });
+      await vi.waitFor(() => expect(orch.queueEntries).toHaveLength(1));
+
+      await orch.stop();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      await vi.waitFor(() => expect(orch.runsHeadlessTools).toBe(false));
+      expect(transport.stream).toHaveBeenCalledTimes(1);
+      orch.dispose();
+    });
+
+    it("runsHeadlessTools holds while the page runs a headless tool, until the run resuming it starts", async () => {
+      let answer!: (result: string) => void;
+      const { transport, open } = gatedTransport([
+        {
+          event: "values",
+          data: {
+            messages: [],
+            __interrupt__: [
+              {
+                id: "i1",
+                value: {
+                  type: "tool",
+                  toolCall: { id: "call-1", name: "get_weather", args: {} },
+                },
+              },
+            ],
+          },
+        },
+      ]);
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({
+          transport,
+          threadId: "t1",
+          tools: [
+            {
+              tool: { name: "get_weather" },
+              execute: () =>
+                new Promise<string>((resolve) => {
+                  answer = resolve;
+                }),
+            },
+          ],
+        })
+      );
+      void orch.submit({ messages: [human("h1", "weather?")] });
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(1));
+      open();
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      const answerable: boolean[] = [];
+      orch.subscribe(() =>
+        answerable.push(orch.isLoading || orch.runsHeadlessTools)
+      );
+
+      expect(orch.runsHeadlessTools).toBe(true);
+      answer("sunny");
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(2));
+
+      expect(orch.runsHeadlessTools).toBe(false);
+      expect(orch.isLoading).toBe(true);
+      expect(answerable).not.toContain(false);
+      open();
+      orch.dispose();
+    });
+
+    it("drops a headless tool result that lands after a switch to another thread", async () => {
+      let answer!: (result: string) => void;
+      const { transport, open } = gatedTransport([
+        {
+          event: "values",
+          data: {
+            messages: [],
+            __interrupt__: [
+              {
+                id: "i1",
+                value: {
+                  type: "tool",
+                  toolCall: { id: "call-1", name: "get_weather", args: {} },
+                },
+              },
+            ],
+          },
+        },
+      ]);
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({
+          transport,
+          threadId: "t1",
+          tools: [
+            {
+              tool: { name: "get_weather" },
+              execute: () =>
+                new Promise<string>((resolve) => {
+                  answer = resolve;
+                }),
+            },
+          ],
+        })
+      );
+      void orch.submit({ messages: [human("h1", "weather?")] });
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalledTimes(1));
+      open();
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      orch.switchThread("t2");
+      answer("sunny");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(
+        sentThreads(transport),
+        "the result resumed the thread the page switched to"
+      ).toEqual(["t1"]);
+      orch.switchThread("t1");
+      expect(
+        orch.runsHeadlessTools,
+        "the dropped result still counts as a headless tool running on its thread"
+      ).toBe(false);
+      orch.dispose();
+    });
   });
 
   describe("respond", () => {
@@ -1065,7 +1328,7 @@ describe("CustomStreamOrchestrator", () => {
     it("disposes a tick after activate()'s cleanup, unless activated again", async () => {
       const orch = new CustomStreamOrchestrator<TestState>(createOptions());
       const stop = vi.spyOn(orch.stream, "stop").mockResolvedValue(undefined);
-      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const tick = () => new Promise<void>((resolve) => queueTask(resolve));
 
       orch.activate()();
       orch.activate();
@@ -1074,6 +1337,20 @@ describe("CustomStreamOrchestrator", () => {
 
       orch.activate()();
       await tick();
+      expect(stop).toHaveBeenCalled();
+    });
+
+    it("disposes after activate()'s cleanup even when other code clears every pending timer", async () => {
+      const orch = new CustomStreamOrchestrator<TestState>(createOptions());
+      const stop = vi.spyOn(orch.stream, "stop").mockResolvedValue(undefined);
+
+      const release = orch.activate();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      release();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => queueTask(resolve));
+
       expect(stop).toHaveBeenCalled();
     });
   });
@@ -1173,6 +1450,40 @@ describe("CustomStreamOrchestrator", () => {
 
       orch.setBranch("should-not-notify");
       expect(listener).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("stateKeys", () => {
+    it("narrows initialValues, optimistic values and a run's streamed values", async () => {
+      const { transport, open } = gatedTransport([
+        {
+          event: "values",
+          data: { messages: [human("h1", "hi")], count: 2, files: ["a.txt"] },
+        },
+      ]);
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({
+          transport,
+          stateKeys: ["count"],
+          initialValues: { messages: [], count: 0, files: [] } as TestState,
+        })
+      );
+      expect(orch.values).toEqual({ messages: [], count: 0 });
+
+      const run = orch.submit({
+        messages: [human("h1", "hi")],
+        files: ["b.txt"],
+      } as TestState);
+      await vi.waitFor(() => expect(transport.stream).toHaveBeenCalled());
+      expect(transport.stream.mock.calls[0][0].input).toMatchObject({
+        files: ["b.txt"],
+      });
+      expect(Object.keys(orch.values).sort()).toEqual(["count", "messages"]);
+
+      open();
+      await run;
+      expect(orch.values).toEqual({ messages: [human("h1", "hi")], count: 2 });
+      orch.dispose();
     });
   });
 });

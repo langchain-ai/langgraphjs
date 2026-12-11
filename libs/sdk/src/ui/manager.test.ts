@@ -1,4 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  onTestFinished,
+} from "vitest";
 import type { BaseMessage as CoreBaseMessage } from "@langchain/core/messages";
 
 import { StreamManager } from "./manager.js";
@@ -573,7 +580,74 @@ describe("StreamManager", () => {
     });
   });
 
+  describe("interrupts sent in root updates", () => {
+    const run = (events: Array<{ event: string; data: unknown }>) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (streamManager as any).enqueue(async () => createMockStream(events), {
+        getMessages: (values: TestState) => values.messages ?? [],
+        setMessages: (current: TestState, messages: TestState["messages"]) => ({
+          ...current,
+          messages,
+        }),
+        initialValues: { messages: [{ id: "h0", type: "human", content: "hi" }] },
+        callbacks: {},
+        onSuccess: () => undefined,
+        onError: (error: unknown) => {
+          throw error;
+        },
+      });
+    const interrupts = () =>
+      (streamManager.values as unknown as { __interrupt__?: { id?: string }[] })
+        .__interrupt__;
+    const interruptIds = () => interrupts()?.map(({ id }) => id);
+    const token = (id: string) => ({
+      event: "messages",
+      data: [{ id, type: "ai", content: id }, {}],
+    });
+
+    it("a stream without values shows them, and its first output drops an earlier run's", async () => {
+      await run([
+        { event: "updates", data: { __interrupt__: [{ id: "int-1", value: "a?" }] } },
+        { event: "updates|tools:t1", data: { __interrupt__: [{ id: "int-1", value: "a?" }] } },
+      ]);
+      expect(interruptIds()).toEqual(["int-1"]);
+      expect(streamManager.values?.messages.map((m) => m.id)).toEqual(["h0"]);
+
+      await run([
+        token("a1"),
+        { event: "updates", data: { __interrupt__: [{ id: "int-2", value: "b?" }] } },
+      ]);
+      expect(interruptIds()).toEqual(["int-2"]);
+    });
+
+    it("a restarted attempt doesn't bring back an earlier run's interrupt its first output dropped", async () => {
+      await run([
+        { event: "updates", data: { __interrupt__: [{ id: "int-1", value: "a?" }] } },
+      ]);
+
+      await run([
+        { event: "metadata", data: { run_id: "r2" } },
+        token("a1"),
+        { event: "metadata", data: { run_id: "r2" } },
+        token("a2"),
+      ]);
+
+      expect(interrupts()).toBeUndefined();
+    });
+
+    it("an interrupt without an id that root updates and then values send shows once", async () => {
+      const interrupt = { __interrupt__: [{ value: "x?" }] };
+      await run([
+        { event: "updates", data: interrupt },
+        { event: "values", data: { ...interrupt, messages: [] } },
+      ]);
+
+      expect(interrupts()).toEqual([{ value: "x?" }]);
+    });
+  });
+
   describe("parallel interrupt accumulation", () => {
+
     it("should accumulate interrupts from separate values events", async () => {
       // Simulates parallel branches each raising an interrupt in separate
       // values events during a single stream.
@@ -1209,6 +1283,45 @@ describe("StreamManager", () => {
       onFinish: vi.fn(),
     });
 
+    it.each([
+      { wanted: true, starts: true },
+      { wanted: false, starts: false },
+    ])(
+      "with stillWanted answering $wanted at its turn, starts: $starts, and otherwise changes no state",
+      async ({ wanted, starts }) => {
+        const manager = new StreamManager<State>(new MessageTupleManager(), {
+          throttle: false,
+        });
+        let endFirst!: () => void;
+        const firstEnds = new Promise<void>((resolve) => {
+          endFirst = resolve;
+        });
+        const first = manager.start(async () => {
+          async function* gen() {
+            yield { event: "values" as const, data: { messages: [] } };
+            await firstEnds;
+          }
+          return gen();
+        }, options());
+        await vi.waitFor(() => expect(manager.isLoading).toBe(true));
+        const epoch = manager.epoch;
+        const second = options();
+        const action = vi.fn(async () => createMockStream([]));
+        const queued = manager.start(action as never, second, {
+          stillWanted: () => wanted,
+        });
+
+        endFirst();
+        await first;
+        await queued;
+
+        expect(action).toHaveBeenCalledTimes(starts ? 1 : 0);
+        expect(second.onFinish).toHaveBeenCalledTimes(starts ? 1 : 0);
+        expect(manager.epoch).toBe(starts ? epoch + 1 : epoch);
+        expect(manager.isLoading).toBe(false);
+      }
+    );
+
     it.each(["onError", "onFinish"] as const)(
       "still starts when the stream before it had an %s that threw",
       async (callback) => {
@@ -1588,6 +1701,73 @@ describe("StreamManager", () => {
         vi.useRealTimers();
       }
     });
+
+    it("still notifies after other code clears its pending timer", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.clearAllTimers();
+        vi.advanceTimersByTime(2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("notifies once when its pending timer runs more than a second late", () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        manager.setStreamValues({ messages: [], count: 1 });
+        vi.setSystemTime(Date.now() + 2_000);
+        manager.setStreamValues({ messages: [], count: 2 });
+        vi.runAllTimers();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps notifying while every timer runs seconds late", () => {
+      vi.useFakeTimers();
+      const onTime = globalThis.setTimeout;
+      const late = vi
+        .spyOn(globalThis, "setTimeout")
+        .mockImplementation(((fn: () => void, ms = 0) =>
+          onTime(fn, ms + 3_000)) as unknown as typeof setTimeout);
+      try {
+        const manager = new StreamManager<TestState>(messageManager, {
+          throttle: true,
+        });
+        const listener = vi.fn();
+        manager.subscribe(listener);
+
+        for (let i = 0; i < 100; i += 1) {
+          manager.setStreamValues({ messages: [], count: i });
+          vi.advanceTimersByTime(100);
+        }
+
+        expect(listener).toHaveBeenCalledTimes(3);
+      } finally {
+        late.mockRestore();
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("onError callback", () => {
@@ -1642,7 +1822,9 @@ describe("StreamManager", () => {
       ).toEqual([{ id: "int-A", value: "approve?" }]);
     });
 
-    it("should call onError when the stream action throws", async () => {
+    it("reports a stream action's throw in error and onError, without logging it", async () => {
+      const logged = vi.spyOn(console, "error");
+      onTestFinished(() => logged.mockRestore());
       const streamError = new Error("Stream failed");
       const action = async () => {
         throw streamError;
@@ -1660,7 +1842,9 @@ describe("StreamManager", () => {
         onError,
       });
 
+      expect(streamManager.error).toBe(streamError);
       expect(onError).toHaveBeenCalledWith(streamError);
+      expect(logged).not.toHaveBeenCalled();
       expect(onSuccess).not.toHaveBeenCalled();
     });
 
@@ -1823,6 +2007,113 @@ describe("StreamManager", () => {
         expect(typeof (msg as CoreBaseMessage).getType).toBe("undefined");
         expect(msg.type).toBeDefined();
       }
+    });
+
+    describe("messages read again", () => {
+      const unanswered = historyMessages.slice(0, 1);
+
+      it("ends a streamed subagent with its tool message, keeping its messages and bound namespace", () => {
+        const mgr = createSubagentManager();
+        mgr.reconstructFromMessages(unanswered);
+        mgr.bindNamespace("call_1", ["tools:live"]);
+        mgr.addMessageToSubagent("live", {
+          type: "ai",
+          id: "sub-ai-1",
+          content: "Researching...",
+        });
+        mgr.updateSubagentValues("live", { topic: "AI trends" });
+
+        mgr.reconstructFromMessages([
+          ...unanswered,
+          {
+            type: "tool",
+            id: "tool-1",
+            content: "Done researching",
+            tool_call_id: "call_1",
+            artifact: { checkpoint_ns: "tools:stamped" },
+          },
+        ]);
+
+        const subagent = mgr.getSubagent("call_1");
+        expect(subagent).toMatchObject({
+          status: "complete",
+          result: "Done researching",
+          namespace: ["tools:live"],
+          values: { topic: "AI trends" },
+        });
+        expect(subagent?.messages.map((message) => message.id)).toEqual([
+          "sub-ai-1",
+        ]);
+      });
+
+      it("shows the result of a subagent that was closed when its run ended without one", () => {
+        const mgr = createSubagentManager();
+        mgr.reconstructFromMessages(unanswered);
+        mgr.closeOpenSubagents("The run ended: error");
+
+        mgr.reconstructFromMessages(historyMessages);
+
+        expect(mgr.getSubagent("call_1")).toMatchObject({
+          status: "complete",
+          result: "Done researching",
+          error: null,
+        });
+      });
+
+      it.each(["success", "error"] as const)(
+        "keeps the result a fork's run streamed when an older read holds a first answer with status %s",
+        (status) => {
+          const mgr = createSubagentManager();
+          mgr.reconstructFromMessages(unanswered);
+          mgr.processToolMessage("call_1", "From the fork");
+
+          mgr.reconstructFromMessages([
+            ...unanswered,
+            {
+              type: "tool",
+              id: "tool-1",
+              content: "First answer",
+              tool_call_id: "call_1",
+              status,
+            },
+          ]);
+
+          expect(mgr.getSubagent("call_1")).toMatchObject({
+            status: "complete",
+            result: "From the fork",
+          });
+        }
+      );
+
+      it.each(["success", "error"] as const)(
+        "changes nothing and notifies no one when a subagent already shows its %s tool message",
+        (status) => {
+          const answered = [
+            ...unanswered,
+            {
+              type: "tool" as const,
+              id: "tool-1",
+              content: "Done researching",
+              tool_call_id: "call_1",
+              status,
+            },
+          ];
+          const onSubagentChange = vi.fn();
+          const mgr = new SubagentManager({ onSubagentChange });
+          mgr.reconstructFromMessages(answered);
+          const before = mgr.getSubagent("call_1");
+          onSubagentChange.mockClear();
+
+          mgr.reconstructFromMessages(answered);
+          mgr.reconstructFromMessages(unanswered);
+
+          expect(onSubagentChange).not.toHaveBeenCalled();
+          expect(mgr.getSubagent("call_1")).toMatchObject({
+            status: status === "error" ? "error" : "complete",
+            completedAt: before?.completedAt,
+          });
+        }
+      );
     });
   });
 
@@ -2536,6 +2827,163 @@ describe("StreamManager", () => {
       expect(manager.getSubagent("call_1")?.messages).toEqual([]);
     });
 
+    it("a message named only by its metadata is a subagent's below the tools node, and the tools node's own stays in the main conversation", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages",
+          data: [
+            {
+              ...ai("ai-1", ""),
+              tool_calls: [
+                { id: "call_read", name: "read_file", args: {} },
+                task("call_1", "Research"),
+              ],
+            },
+            { langgraph_checkpoint_ns: "model:m" },
+          ],
+        },
+        {
+          event: "messages",
+          data: [
+            ai("sub-1", "looking"),
+            { langgraph_checkpoint_ns: "tools:b", lc_subagent_tool_call_id: "call_1" },
+          ],
+        },
+        {
+          event: "messages",
+          data: [ai("sub-2", "found it"), { langgraph_checkpoint_ns: "tools:b|model:m2" }],
+        },
+        {
+          event: "messages",
+          data: [
+            { id: "tool-read", type: "tool", content: "file", tool_call_id: "call_read" },
+            { langgraph_checkpoint_ns: "tools:a" },
+          ],
+        },
+        {
+          event: "messages",
+          data: [
+            { id: "tool-task", type: "tool", content: "found it", tool_call_id: "call_1" },
+            { langgraph_checkpoint_ns: "tools:b" },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual([
+        "ai-1",
+        "tool-read",
+        "tool-task",
+      ]);
+      expect(manager.getSubagent("call_1")).toMatchObject({ status: "complete" });
+      expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual([
+        "sub-1",
+        "sub-2",
+      ]);
+    });
+
+    it("a JS graph's tools node's ToolMessage, named by the node's task, stays in the main conversation", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages|model_request:m1",
+          data: [
+            {
+              ...ai("ai-1", ""),
+              tool_calls: [{ id: "call_1", name: "get_weather", args: {} }],
+            },
+            { langgraph_checkpoint_ns: "model_request:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:x1",
+          data: [
+            { id: "tool-1", type: "tool", content: "foggy", tool_call_id: "call_1" },
+            { langgraph_checkpoint_ns: "tools:x1" },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1", "tool-1"]);
+      expect(manager.getSubagents().size).toBe(0);
+    });
+
+    it("a JS deep agent's subagent keeps its messages, and the task's ToolMessage is the main conversation's", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages|model_request:m1",
+          data: [
+            { ...ai("ai-1", ""), tool_calls: [task("call_1", "Research")] },
+            { langgraph_checkpoint_ns: "model_request:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:x1|model_request:m2",
+          data: [
+            ai("sub-1", "found it"),
+            {
+              langgraph_checkpoint_ns: "tools:x1|model_request:m2",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+        {
+          event: "messages|tools:x1",
+          data: [
+            { id: "tool-task", type: "tool", content: "found it", tool_call_id: "call_1" },
+            { langgraph_checkpoint_ns: "tools:x1" },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1", "tool-task"]);
+      expect(manager.getSubagent("call_1")).toMatchObject({ status: "complete" });
+      expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual(["sub-1"]);
+    });
+
+    it("a Python deep agent's subagent keeps its own tool result", async () => {
+      const manager = subagentManager();
+      await run(manager, [
+        {
+          event: "messages",
+          data: [
+            { ...ai("ai-1", ""), tool_calls: [task("call_1", "Research")] },
+            { langgraph_checkpoint_ns: "model:m1" },
+          ],
+        },
+        {
+          event: "messages|tools:a",
+          data: [
+            {
+              ...ai("sub-1", ""),
+              tool_calls: [{ id: "call_s", name: "search", args: {} }],
+            },
+            {
+              langgraph_checkpoint_ns: "tools:a|model:m2",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+        {
+          event: "messages|tools:a",
+          data: [
+            { id: "sub-tool", type: "tool", content: "found", tool_call_id: "call_s" },
+            {
+              langgraph_checkpoint_ns: "tools:a|tools:s",
+              lc_subagent_tool_call_id: "call_1",
+            },
+          ],
+        },
+      ]);
+
+      expect(manager.values?.messages.map((m) => m.id)).toEqual(["ai-1"]);
+      expect(manager.getSubagent("call_1")?.messages.map((m) => m.id)).toEqual([
+        "sub-1",
+        "sub-tool",
+      ]);
+    });
+
     it("a graph a tool runs inside a subagent leaves the subagent's namespace alone", async () => {
       const manager = subagentManager();
       await run(manager, [
@@ -2692,6 +3140,139 @@ describe("StreamManager", () => {
       expect(streamManager.values?.messages).toEqual([
         finished,
         expect.objectContaining({ id: "again", content: "Hello" }),
+      ]);
+    });
+  });
+
+  describe("a model call's chunks", () => {
+    type State = { messages: Message[] };
+    const chunk = (id: string, content: unknown) => ({
+      event: "messages",
+      data: [{ type: "AIMessageChunk", id, content }, {}],
+    });
+    const anthropicRun = "lc_run--01a2139a-8a81-7cd1-8d55-97c957639a85";
+    // One reply of ChatOpenAI on the Responses API and one of ChatAnthropic,
+    // each streamed under one id.
+    const openAI = [
+      chunk("resp_0274b1", []),
+      chunk("resp_0274b1", [{ type: "text", text: "Hel", index: 0 }]),
+      chunk("resp_0274b1", [{ type: "text", text: "lo", index: 0 }]),
+      chunk("resp_0274b1", [{ type: "text", text: "", id: "msg_1", index: 0 }]),
+      chunk("resp_0274b1", []),
+    ];
+    const anthropic = [
+      chunk(anthropicRun, ""),
+      chunk(anthropicRun, "Hel"),
+      chunk(anthropicRun, "lo"),
+      chunk(anthropicRun, ""),
+    ];
+    const human = { type: "human", id: "h1", content: "hi" } as Message;
+    const savedOpenAI = {
+      type: "ai",
+      id: "resp_0274b1",
+      content: [{ type: "text", text: "Hello" }],
+    } as Message;
+    const savedAnthropic = {
+      type: "ai",
+      id: anthropicRun,
+      content: "Hello",
+    } as Message;
+    let manager: StreamManager<State>;
+
+    const stream = (
+      events: Array<{ event: string; data: unknown }>,
+      options: { initialValues: State; isReplaying?: boolean }
+    ) => {
+      const sent = structuredClone(events);
+      return manager.start(async () => createMockStream(sent) as never, {
+        getMessages: (state) => state.messages ?? [],
+        setMessages: (current, messages) => ({ ...current, messages }),
+        callbacks: {},
+        onSuccess: () => undefined,
+        onError: vi.fn(),
+        ...options,
+      });
+    };
+
+    beforeEach(() => {
+      manager = new StreamManager<State>(new MessageTupleManager(), {
+        throttle: false,
+      });
+    });
+
+    const recordShown = (read: State) => {
+      const shown: Message[][] = [];
+      manager.subscribe(() =>
+        shown.push(manager.values?.messages ?? read.messages)
+      );
+      return shown;
+    };
+
+    it.each([
+      ["OpenAI", openAI, savedOpenAI],
+      ["Anthropic", anthropic, savedAnthropic],
+    ])(
+      "leave a read %s reply as it is each time a replay resends them",
+      async (_, events, saved) => {
+        const read = { messages: [human, saved] };
+        const shown = recordShown(read);
+
+        await stream(events, { initialValues: read, isReplaying: true });
+        await stream(events, { initialValues: read, isReplaying: true });
+
+        expect(shown.length).toBeGreaterThan(0);
+        expect(shown).toEqual(shown.map(() => read.messages));
+      }
+    );
+
+    it("leave a reply the page streamed as it is once it was read again", async () => {
+      await stream(openAI, { initialValues: { messages: [human] } });
+      manager.setStreamValues(null);
+      const read = { messages: [human, savedOpenAI] };
+      const shown = recordShown(read);
+
+      await stream(openAI, { initialValues: read, isReplaying: true });
+
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown).toEqual(shown.map(() => read.messages));
+    });
+
+    it("still let a whole message a replay sends change a read one", async () => {
+      const draft = { type: "ai", id: "a1", content: "draft" } as Message;
+      const edited = {
+        event: "messages",
+        data: [{ ...draft, content: "edited" }, {}],
+      };
+
+      await stream([edited], {
+        initialValues: { messages: [human, draft] },
+        isReplaying: true,
+      });
+
+      expect(manager.values?.messages).toEqual([
+        human,
+        expect.objectContaining({ id: "a1", content: "edited" }),
+      ]);
+    });
+
+    it("build a read reply again when a replay removed it", async () => {
+      const whole = (message: object) => ({
+        event: "messages",
+        data: [message, {}],
+      });
+      const removeAll = whole({ type: "remove", id: "__remove_all__" });
+
+      await stream([removeAll, whole(human), ...openAI], {
+        initialValues: { messages: [human, savedOpenAI] },
+        isReplaying: true,
+      });
+
+      expect(manager.values?.messages).toEqual([
+        expect.objectContaining({ id: "h1" }),
+        expect.objectContaining({
+          id: "resp_0274b1",
+          content: [expect.objectContaining({ type: "text", text: "Hello" })],
+        }),
       ]);
     });
   });
