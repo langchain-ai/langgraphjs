@@ -182,6 +182,11 @@ export interface ClientConfig {
    * Streaming protocol used by stream-capable endpoints.
    *
    * Defaults to `"legacy"` for backwards compatibility.
+   *
+   * @deprecated Only `client.threads.stream()` reads it, and both are
+   * removed in the next major. `client.runs.stream()` needs no protocol
+   * setting. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   streamProtocol?: StreamProtocol;
 }

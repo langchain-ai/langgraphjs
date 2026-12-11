@@ -1,211 +1,229 @@
 # Streaming
 
-`client.threads.stream(...)` is **the recommended way to stream a run**.
-It returns a `ThreadStream` — a high-level handle around a thread-centric
-v2 protocol connection — that mirrors the in-process
-`graph.streamEvents(..., { version: "v3" })` API from `@langchain/langgraph`.
+`client.runs.stream(...)` starts a run and yields its events as they
+happen. To join a run that is already going, use
+`client.runs.joinStream(...)`, and to follow every run on a thread,
+`client.threads.joinStream(...)`.
 
-> **Deprecation notice.** The legacy generators on `client.runs.*`
-> (`runs.stream`, `runs.joinStream`, `runs.wait`) and
-> `client.threads.joinStream(...)` remain functional but are no longer
-> the recommended path for new code. See [Runs (legacy)](./runs.md)
-> for migration guidance.
+> **Deprecated:** `client.threads.stream(...)` and the `ThreadStream`
+> it returns are removed in the next major. Use the calls on this page
+> instead, and see the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+> [Thread streams](./thread-stream.md) documents them until then.
 
-## Opening a stream
+## Stream a run
 
 ```ts
 import { Client } from "@langchain/langgraph-sdk";
 
 const client = new Client({ apiUrl: "http://localhost:2024" });
+const thread = await client.threads.create();
 
-// New thread — uuidv7 is generated client-side.
-const thread = client.threads.stream({ assistantId: "my-agent" });
+const stream = client.runs.stream(thread.thread_id, "my-agent", {
+  input: { messages: [{ role: "user", content: "What is 42 * 17?" }] },
+  streamMode: ["messages-tuple", "values"],
+});
 
-// Attach to an existing thread.
-const reattached = client.threads.stream("8f4a…", { assistantId: "my-agent" });
-```
-
-The `ThreadStream` is alive from construction — but the underlying
-wire connection is opened lazily (on the first command or the first
-projection access). This means you can safely configure subscriptions
-before any network I/O happens.
-
-### Options
-
-```ts
-interface ThreadStreamOptions {
-  assistantId: string;
-  transport?: "sse" | "websocket" | AgentServerAdapter;
-  fetch?: typeof fetch;
-  webSocketFactory?: (url: string) => WebSocket;
-  startingCommandId?: number;
+for await (const chunk of stream) {
+  if (chunk.event === "messages") {
+    const [message] = chunk.data;
+    if (typeof message.content === "string") {
+      process.stdout.write(message.content);
+    }
+  } else if (chunk.event === "values") {
+    console.log("\nstate:", chunk.data);
+  }
 }
 ```
 
-| Option              | Description                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `assistantId`       | **Required.** Assistant bound to the thread for its lifetime.                                              |
-| `transport`         | `"sse"` (default), `"websocket"`, or a full [`AgentServerAdapter`](./transports.md) for a custom backend.  |
-| `fetch`             | `fetch` override for the SSE transport (proxies, mocks). Ignored for WebSocket and custom adapters.        |
-| `webSocketFactory`  | Factory used to construct the `WebSocket` (custom subprotocols, auth). Ignored for SSE / custom adapters.  |
-| `startingCommandId` | Low-level: starting value for the internal command counter. Tests only.                                    |
+`client.runs.stream(threadId, assistantId, payload)` creates the run
+and yields `{ id, event, data }` chunks until the run ends.
+`assistantId` takes an assistant id or a graph name. Pass `null` as
+`threadId` for a run without a thread.
 
-See [Transports](./transports.md) for details and tradeoffs.
+The payload's main options:
 
-## Submitting work
+| Option            | Description                                                           |
+| ----------------- | --------------------------------------------------------------------- |
+| `input`           | The graph's input.                                                    |
+| `command`         | `{ resume, update, goto }`, for example to answer an interrupt.       |
+| `streamMode`      | One [stream mode](#stream-modes) or a list of them.                   |
+| `streamSubgraphs` | Also stream the events of subgraphs. See [Subgraphs](#subgraphs).     |
+| `config`          | The run's config, such as `configurable` values.                      |
+| `context`         | The run's context.                                                    |
+| `metadata`        | Metadata stored on the run.                                           |
+| `onRunCreated`    | Called with `{ run_id, thread_id }` once the server creates the run.  |
+| `signal`          | An `AbortSignal` that stops reading the stream.                       |
+
+`RunsStreamPayload` lists the rest, including the
+[reconnect options](#reconnects).
+
+## Stream modes
+
+Each chunk's `event` names the stream mode it comes from, so a loop
+can branch on it:
+
+| `streamMode`       | `event`       | `data`                                                   |
+| ------------------ | ------------- | -------------------------------------------------------- |
+| `"values"`         | `values`      | The full state after each step.                          |
+| `"updates"`        | `updates`     | What each node returned, keyed by node name.             |
+| `"messages-tuple"` | `messages`    | `[message, metadata]` for each chunk an LLM streams.     |
+| `"custom"`         | `custom`      | What the graph writes to its custom stream.              |
+| `"events"`         | `events`      | LangChain callback events, such as `on_chat_model_end`.  |
+| `"tasks"`          | `tasks`       | Each task as it starts and finishes.                     |
+| `"checkpoints"`    | `checkpoints` | Each checkpoint as it is saved.                          |
+| `"debug"`          | `debug`       | Detailed execution events.                               |
+
+A stream can also carry `metadata` (first, with the run's `run_id`),
+`error` and `end` events. A run that fails sends an `error` event,
+and the loop then ends without throwing.
+
+The `Client` type parameters type the `data` of `values`, `updates`
+and `custom` chunks:
 
 ```ts
-await thread.run.start({
-  input: { messages: [{ role: "user", content: "hello" }] },
-  config: { configurable: { ... } },
-  metadata: { source: "ui" },
-});
+import { Client, type Message } from "@langchain/langgraph-sdk";
+
+type State = { messages: Message[]; summary?: string };
+
+const client = new Client<State>({ apiUrl: "http://localhost:2024" });
+
+for await (const chunk of client.runs.stream(threadId, "my-agent", {
+  input,
+  streamMode: "values",
+})) {
+  if (chunk.event === "values") console.log(chunk.data.summary);
+}
 ```
 
-`thread.run.start(params)` starts a run, or resumes an interrupted one
-(server-side checkpoint state is always honored on the bound thread).
-The assistant is fixed at construction time and is forwarded for you.
+## Subgraphs
 
-For human-in-the-loop flows, use `thread.input.respond(...)` instead —
-see [Interrupts](./streaming-interrupts.md).
-
-## The lazy projection pattern
-
-Instead of consuming a firehose of protocol events, a `ThreadStream`
-exposes **typed, lazy projections**. Each getter opens a scoped
-subscription on first access and is cached thereafter:
-
-| Getter                     | Type                                                    | Channel                   |
-| -------------------------- | ------------------------------------------------------- | ------------------------- |
-| `thread.messages`          | `AsyncIterable<StreamingMessage>`                       | `messages`                |
-| `thread.values`            | `AsyncIterable<State> & PromiseLike<State>`             | `values`                  |
-| `thread.output`            | `Promise<State>`                                        | `values`                  |
-| `thread.toolCalls`         | `AsyncIterable<AssembledToolCall>`                      | `tools`                   |
-| `thread.subgraphs`         | `AsyncIterable<SubgraphHandle>`                         | `lifecycle` + `tools`     |
-| `thread.subagents`         | `AsyncIterable<SubagentHandle>` *(deepagents-specific)* | `lifecycle` + `tools`     |
-| `thread.extensions.<name>` | `AsyncIterable<T> & PromiseLike<T>`                     | `custom:<name>`           |
-| `thread.audio`             | `AsyncIterable<AudioMedia>`                             | `messages` (audio blocks) |
-| `thread.images`            | `AsyncIterable<ImageMedia>`                             | `messages` (image blocks) |
-| `thread.video`             | `AsyncIterable<VideoMedia>`                             | `messages` (video blocks) |
-| `thread.files`             | `AsyncIterable<FileMedia>`                              | `messages` (file blocks)  |
-| `thread.interrupts`        | `InterruptPayload[]` (synchronous)                      | `input`                   |
-| `thread.interrupted`       | `boolean` (synchronous)                                 | `lifecycle`               |
-
-Two concrete payoffs:
-
-1. **Zero wire cost for data you don't consume.** A client that only
-   reads `thread.values` doesn't open a `messages` subscription.
-2. **Consistent access across time.** Read `thread.output` *before* you
-   call `thread.run.start(...)` and it still resolves correctly —
-   critical subscriptions (`values`, lifecycle) are eagerly bootstrapped
-   from `run.start` / `input.respond`.
-
-Each getter returns a **`MultiCursorBuffer`**: every `for await` loop
-gets an independent cursor, so late consumers replay every item
-previously emitted to the buffer.
+With `streamSubgraphs: true`, the events of subgraphs come through
+too. Their `event` adds the subgraph's namespace after a `|`, such as
+`values|researcher:3f2a…`, while the root graph's events keep the plain
+name.
 
 ```ts
-// Two independent loops both see every message, past and future:
-const showText = async () => {
-  for await (const msg of thread.messages) console.log(await msg.text);
-};
-const countMessages = async () => {
-  let n = 0;
-  for await (const _ of thread.messages) n += 1;
-  console.log("total:", n);
-};
-await Promise.all([showText(), countMessages()]);
+for await (const chunk of client.runs.stream(threadId, "my-agent", {
+  input,
+  streamMode: "updates",
+  streamSubgraphs: true,
+})) {
+  const [mode, ...namespace] = chunk.event.split("|");
+  console.log(mode, namespace.join("|") || "(root)", chunk.data);
+}
 ```
 
-## Example: end-to-end run
+## Interrupts
+
+When a run stops at `interrupt()`, its `values` events carry the
+interrupts under `__interrupt__`. Answer them with a new run on the
+same thread that passes `command.resume`:
 
 ```ts
-import { Client } from "@langchain/langgraph-sdk";
+let interrupted = false;
 
-const client = new Client({ apiUrl: "http://localhost:2024" });
-const thread = client.threads.stream({ assistantId: "simple-tool-graph" });
+for await (const chunk of client.runs.stream(threadId, "my-agent", {
+  input,
+  streamMode: "values",
+})) {
+  if (chunk.event === "values" && "__interrupt__" in chunk.data) {
+    interrupted = true;
+    console.log("waiting for:", chunk.data.__interrupt__);
+  }
+}
 
-await thread.run.start({
-  input: {
-    messages: [{ role: "user", content: "What is 42 * 17?" }],
+if (interrupted) {
+  for await (const chunk of client.runs.stream(threadId, "my-agent", {
+    command: { resume: "approved" },
+    streamMode: "values",
+  })) {
+    console.log(chunk.event, chunk.data);
+  }
+}
+```
+
+`client.threads.getState(threadId)` also lists the interrupts a thread
+waits on, under each task's `interrupts`.
+
+## Join a run
+
+`client.runs.joinStream(threadId, runId, options)` streams a run that
+is already going, for example after a page reload. Pass the `id` of the
+last chunk you read as `lastEventId` to pick up after it:
+
+```ts
+let runId: string | undefined;
+let lastEventId: string | undefined;
+
+for await (const chunk of client.runs.stream(threadId, "my-agent", {
+  input,
+  streamMode: "values",
+  onRunCreated: ({ run_id }) => {
+    runId = run_id;
   },
-});
+})) {
+  lastEventId = chunk.id ?? lastEventId;
+}
 
-// Consume several projections concurrently.
-await Promise.all([
-  (async () => {
-    for await (const msg of thread.messages) {
-      for await (const token of msg.text) process.stdout.write(token);
-      process.stdout.write("\n");
-    }
-  })(),
-  (async () => {
-    for await (const tc of thread.toolCalls) {
-      console.log(`tool ${tc.name}(${JSON.stringify(tc.input)})`);
-      console.log(`  → ${await tc.status}: ${await tc.output}`);
-    }
-  })(),
-]);
-
-const finalState = (await thread.output) as { messages: { content: unknown }[] };
-console.log("final answer:", finalState.messages.at(-1)?.content);
-
-await thread.close();
+// Later, from another process or after a reload:
+for await (const chunk of client.runs.joinStream(threadId, runId!, {
+  lastEventId,
+  streamMode: "values",
+})) {
+  console.log(chunk.event, chunk.data);
+}
 ```
 
-## Lifecycle & interrupt state
+The server replays the events it kept after `lastEventId`, then the
+rest of the run.
 
-Two always-on fields mirror the in-process API and require no opt-in:
+## Follow a thread
+
+`client.threads.joinStream(threadId, options)` streams the runs on a
+thread, including runs that other clients start:
 
 ```ts
-thread.interrupted; // boolean — true after a `lifecycle: interrupted` event
-thread.interrupts;  // InterruptPayload[] — populated on input.requested events
+for await (const chunk of client.threads.joinStream(threadId, {
+  streamMode: ["run_modes", "lifecycle"],
+})) {
+  console.log(chunk.event, chunk.data);
+}
 ```
 
-Lifecycle + interrupt tracking is bootstrapped from the first call to
-`thread.run.start(...)` / `thread.input.respond(...)`. Use the
-dedicated guide for details: [Interrupts](./streaming-interrupts.md).
+| `streamMode`     | What it sends                                                     |
+| ---------------- | ----------------------------------------------------------------- |
+| `"run_modes"`    | Each run's events, in the stream modes the run was started with.  |
+| `"lifecycle"`    | Only runs starting and ending.                                    |
+| `"state_update"` | Updates to the thread's state.                                    |
 
-## Ordering and replay
+## Reconnects
 
-Every `ThreadStream` carries an `ordering` object:
+When a connection drops while the run is still going,
+`client.runs.stream(...)` and `client.runs.joinStream(...)` reconnect
+and resume after the last event they read. `runs.stream` can do that
+when the server names the run's stream in its response, as the Agent
+Server does, or when you pass `streamResumable: true`, which the
+`langgraph dev` server needs.
 
-```ts
-thread.ordering.lastSeenSeq;           // monotonic seq of the last event observed
-thread.ordering.lastEventId;           // last protocol event id
-thread.ordering.lastAppliedThroughSeq; // last ack'd command cursor
-```
+| Option                 | Description                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `maxReconnectAttempts` | Attempts in a row without an event before the stream throws. `0` turns reconnects off.            |
+| `reconnectDelayMs`     | `(attempt) => ms`, the wait before each attempt. Defaults to exponential backoff with jitter.     |
+| `onReconnect`          | Called before each attempt.                                                                       |
+| `onConnected`          | Called each time a connection opens, with `kind: "initial"` or `kind: "reconnected"`.             |
+| `streamIdleReconnect`  | Reconnects a stream that goes quiet: `"auto"` (default), a window in ms, or `0` to turn it off.   |
 
-These are primarily diagnostic — the SDK handles reconnects, replay,
-and dedup internally. The server replays buffered events on every
-new SSE connection; the SDK deduplicates by `event_id` per
-subscription and globally for thread-level side effects.
+## Stop a stream
 
-## Closing
-
-Always close the stream when you're done:
-
-```ts
-await thread.close();
-```
-
-`close()` is idempotent and tears down:
-
-- All open subscriptions.
-- The shared SSE stream / WebSocket connection.
-- Any live media object URLs minted by audio / image / video / file
-  handles (safety net — consumers should also call `revoke()`).
-- Pending command promises (rejected so dangling awaits settle).
+Abort the `signal` you passed to stop reading. Whether the run goes on
+depends on the payload's `onDisconnect`: `"cancel"` cancels it when the
+stream disconnects, and `"continue"` lets it finish.
+`client.runs.cancel(threadId, runId)` cancels a run at any time.
 
 ## What to read next
 
-- **Common flows**
-  - [Messages & tokens](./streaming-messages.md)
-  - [Human-in-the-loop / interrupts](./streaming-interrupts.md)
-- [Subgraphs](./streaming-subgraphs.md)
-- [Subagents](./streaming-subagents.md)
-  - [Custom transformer projections](./streaming-extensions.md)
-  - [Media blocks](./streaming-media.md)
-- **Advanced**
-  - [Raw subscriptions & channels](./streaming-advanced.md)
-  - [Transports (SSE, WebSocket, custom)](./transports.md)
+- [Runs](./runs.md): create, wait for, join and cancel runs.
+- [Threads](./threads.md): thread state, history and checkpoints.
+- [Configuration](./configuration.md): `apiUrl`, keys, headers and
+  retries.

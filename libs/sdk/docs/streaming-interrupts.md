@@ -1,5 +1,10 @@
 # Interrupts & human-in-the-loop
 
+> **Deprecated:** this page covers `client.threads.stream(...)` and the
+> [`ThreadStream`](./thread-stream.md) it returns, which are removed in the next major. Use
+> [`client.runs.stream(...)`](./streaming.md) instead. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 LangGraph graphs can pause mid-execution to request input from a human
 (or any external actor). The SDK surfaces these as **interrupts** on
 the `ThreadStream` and lets you resume them with

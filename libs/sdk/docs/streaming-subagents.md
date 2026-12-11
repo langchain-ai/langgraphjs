@@ -1,5 +1,10 @@
 # Subagents
 
+> **Deprecated:** this page covers `client.threads.stream(...)` and the
+> [`ThreadStream`](./thread-stream.md) it returns, which are removed in the next major. Use
+> [`client.runs.stream(...)`](./streaming.md) instead. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 ## `thread.subagents` *(deepagents-only)*
 
 It yields `SubagentHandle`s — a subset of `SubgraphHandle` with extra

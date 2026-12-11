@@ -1,5 +1,11 @@
 # In-Process Streaming Examples
 
+> **Deprecated:** these examples use the v3 streaming APIs,
+> `graph.streamEvents(..., { version: "v3" })` in process and
+> `client.threads.stream(...)` against a server. Both are deprecated and
+> will be removed. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 Runnable examples demonstrating `graph.streamEvents(..., { version: "v3" })` — the ergonomic in-process
 streaming API for LangGraph.
 

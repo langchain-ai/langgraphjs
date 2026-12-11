@@ -117,7 +117,7 @@ assistant id (no explicit version) then target that version.
 
 ## See also
 
-- [Runs (legacy)](./runs.md) — how to launch and manage runs on an
-  assistant outside the streaming path.
+- [Runs](./runs.md): how to launch, stream and manage runs on an
+  assistant.
 - [Threads](./threads.md) — threads are the durable carrier of an
   assistant's state.

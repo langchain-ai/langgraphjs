@@ -525,6 +525,12 @@ export class SubscriptionHandle<TEvent extends Event = Event, TYield = TEvent>
  *   describing the transformer projections the bound assistant exposes
  *   on `custom:<name>` channels. Narrows `thread.extensions.<name>` to
  *   `ThreadExtension<payload>`. Defaults to `Record<string, unknown>`.
+ *
+ * @deprecated Returned by `client.threads.stream()`, and removed with it in
+ * the next major. Use `client.runs.stream()` to start a run and stream it,
+ * `client.runs.joinStream()` to join a run's stream, and
+ * `client.threads.joinStream()` to follow a thread. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class ThreadStream<
   TExtensions extends Record<string, unknown> = Record<string, unknown>,

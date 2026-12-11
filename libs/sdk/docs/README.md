@@ -23,10 +23,15 @@ adapter.
 1. [Getting started](./getting-started.md) — install, create a `Client`,
    make your first request.
 2. [Configuration](./configuration.md) — `apiUrl`, `apiKey`, headers,
-   timeouts, retries, request hooks, and the `streamProtocol` flag.
-3. **Streaming (recommended)**
-   - [Overview](./streaming.md) — the `ThreadStream` primitive returned
-     by `client.threads.stream(...)`.
+   timeouts, retries, request hooks, and the deprecated `streamProtocol`
+   flag.
+3. [Streaming](./streaming.md): `client.runs.stream(...)`, stream
+   modes, interrupts, and joining a run or a thread.
+4. **Thread streams (deprecated)**: `client.threads.stream(...)` and the
+   `ThreadStream` it returns are removed in the next major. See the
+   [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+   - [Thread streams](./thread-stream.md): open a `ThreadStream`, start
+     runs on it and close it.
    - [Messages & tokens](./streaming-messages.md) — stream text and
      reasoning deltas from chat models.
    - [Interrupts & human-in-the-loop](./streaming-interrupts.md) —
@@ -43,30 +48,21 @@ adapter.
      `subscribe()`, `onEvent()`, `state.*`, channel filters.
    - [Transports](./transports.md) — SSE, WebSocket, and custom
      `AgentServerAdapter`s.
-4. **Sub-clients**
+5. **Sub-clients**
    - [Assistants](./assistants.md) — `client.assistants`.
    - [Threads](./threads.md) — `client.threads` (CRUD, state, history).
-   - [Runs (legacy)](./runs.md) — `client.runs` **(deprecated for
-     streaming; use [`client.threads.stream`](./streaming.md)
-     instead)**.
+   - [Runs](./runs.md): `client.runs`.
    - [Cron jobs](./crons.md) — `client.crons`.
    - [KV store](./store.md) — `client.store`.
 
 ## Which API do I use for streaming?
 
-The SDK ships with two generations of streaming APIs. **New code should
-always use the v2 `client.threads.stream(...)` primitive.** The legacy
-generators on `client.runs.*` are preserved for backwards compatibility
-only.
-
-- **Stream a run with typed projections:** [`client.threads.stream(...)`](./streaming.md) ✅ **recommended**
-- **Stream messages token-by-token:** [`thread.messages`](./streaming-messages.md) ✅
-- **Human-in-the-loop:** [`thread.interrupts` + `thread.input.respond(...)`](./streaming-interrupts.md) ✅
-- **Subgraph tree:** [`thread.subgraphs`](./streaming-subgraphs.md) ✅
-- **Deep-agent subagents:** [`thread.subagents`](./streaming-subagents.md) ✅
-- **Custom server-side projections:** [`thread.extensions.<name>`](./streaming-extensions.md) ✅
-- **Re-attach to an in-flight run:** `client.threads.stream(threadId, { assistantId })` ✅
-- **`client.runs.stream(...)` / `runs.joinStream()`:** ⚠️ Legacy — see [Runs (legacy)](./runs.md) for migration guidance
+- **Stream a run:** [`client.runs.stream(...)`](./streaming.md#stream-a-run)
+- **Stream tokens:** `streamMode: "messages-tuple"`, see [Stream modes](./streaming.md#stream-modes)
+- **Human-in-the-loop:** [`__interrupt__` and `command.resume`](./streaming.md#interrupts)
+- **Subgraphs:** [`streamSubgraphs: true`](./streaming.md#subgraphs)
+- **Join a run that is already going:** [`client.runs.joinStream(...)`](./streaming.md#join-a-run)
+- **Follow every run on a thread:** [`client.threads.joinStream(...)`](./streaming.md#follow-a-thread)
 
 ## Quick peek
 
@@ -74,21 +70,23 @@ only.
 import { Client } from "@langchain/langgraph-sdk";
 
 const client = new Client({ apiUrl: "http://localhost:2024" });
+const thread = await client.threads.create();
 
-const thread = client.threads.stream({ assistantId: "my-agent" });
-
-await thread.run.start({
+const stream = client.runs.stream(thread.thread_id, "my-agent", {
   input: { messages: [{ role: "user", content: "hello" }] },
+  streamMode: ["messages-tuple", "values"],
 });
 
-for await (const message of thread.messages) {
-  for await (const token of message.text) {
-    process.stdout.write(token);
+for await (const chunk of stream) {
+  if (chunk.event === "messages") {
+    const [message] = chunk.data;
+    if (typeof message.content === "string") {
+      process.stdout.write(message.content);
+    }
+  } else if (chunk.event === "values") {
+    console.log("\nstate:", chunk.data);
   }
 }
-
-console.log(await thread.output);
-await thread.close();
 ```
 
 Continue with [Getting started](./getting-started.md).

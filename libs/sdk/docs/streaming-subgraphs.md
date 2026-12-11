@@ -1,5 +1,10 @@
 # Subgraphs
 
+> **Deprecated:** this page covers `client.threads.stream(...)` and the
+> [`ThreadStream`](./thread-stream.md) it returns, which are removed in the next major. Use
+> [`client.runs.stream(...)`](./streaming.md) instead. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 Complex agents often delegate work to **subgraphs** (nested graphs
 compiled into the parent). `ThreadStream` exposes `thread.subgraphs`
 so you can observe this tree in real time:
