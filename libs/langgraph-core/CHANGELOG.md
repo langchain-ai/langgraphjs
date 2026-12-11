@@ -1,5 +1,15 @@
 # @langchain/langgraph
 
+## 1.7.9
+
+### Patch Changes
+
+- [#3571](https://github.com/langchain-ai/langgraphjs/pull/3571) [`b7c4f82`](https://github.com/langchain-ai/langgraphjs/commit/b7c4f82fe3ab1a4390ac5ff3f13f91ef19279022) Thanks [@richardscarrott](https://github.com/richardscarrott)! - When one task in a step stops at an interrupt and another drains, the step now ends as the interrupt, whichever finishes first. Before, it could end as drained, and resuming it would skip an `interruptBefore` / `interruptAfter`. A real error in the same step still wins over both, and a drain no longer cancels the step's other tasks.
+
+- [#2963](https://github.com/langchain-ai/langgraphjs/pull/2963) [`82db3e4`](https://github.com/langchain-ai/langgraphjs/commit/82db3e4dce17b37787792ce4454f52a20984c082) Thanks [@zduric-langchain](https://github.com/zduric-langchain)! - streamEvents v3 `run.messages` now only includes AI messages, so human, system and other non-AI messages a node writes to state (such as the summary `HumanMessage` from summarization middleware) no longer show up there. A `ChatMessage` with the `assistant` role is still included. These messages stay on the raw `messages` channel, now labeled with their protocol role (`ai`, `human`, `system` or `tool`) instead of `ai`. `RemoveMessage` and messages with a role outside the protocol are no longer emitted on the `messages` channel.
+
+- [#3571](https://github.com/langchain-ai/langgraphjs/pull/3571) [`b7c4f82`](https://github.com/langchain-ai/langgraphjs/commit/b7c4f82fe3ab1a4390ac5ff3f13f91ef19279022) Thanks [@richardscarrott](https://github.com/richardscarrott)! - A subgraph that doesn't save as it goes (`checkpointer: false`, or `durability: "exit"`) no longer drains. It finishes, and its parent drains at its own boundary, so resuming a drained run never reruns a finished subgraph step.
+
 ## 1.7.8
 
 ### Patch Changes

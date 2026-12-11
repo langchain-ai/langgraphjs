@@ -28,6 +28,7 @@ import {
 } from "../constants.js";
 import {
   GraphBubbleUp,
+  GraphDrained,
   GraphInterrupt,
   isGraphBubbleUp,
   isGraphDrained,
@@ -137,6 +138,7 @@ export class PregelRunner {
 
     const nodeErrors: Set<Error> = new Set();
     let graphBubbleUp: GraphBubbleUp | undefined;
+    let drained: GraphDrained | undefined;
 
     const exceptionSignalController = new AbortController();
     const exceptionSignal = exceptionSignalController.signal;
@@ -174,6 +176,10 @@ export class PregelRunner {
                 ...error.interrupts,
               ])
             : error;
+        } else if (isGraphDrained(error)) {
+          // Raised after errors and interrupts, below. Not a node error: it
+          // must not abort the other tasks.
+          drained ??= error;
         } else if (isGraphBubbleUp(error) && !isGraphInterrupt(graphBubbleUp)) {
           graphBubbleUp = error;
         } else if (error && (nodeErrors.size === 0 || !signalAborted)) {
@@ -216,19 +222,23 @@ export class PregelRunner {
       );
     }
 
+    // Interrupts win over a drain in the same step: a drained run resumes
+    // with no input, which would continue past the interrupted tasks'
+    // breakpoints. The drained tasks continue from their checkpoints when the
+    // run is resumed.
     if (isGraphInterrupt(graphBubbleUp)) {
+      throw graphBubbleUp;
+    }
+
+    if (isGraphBubbleUp(graphBubbleUp) && this.loop.isNested) {
       throw graphBubbleUp;
     }
 
     // A cooperative drain raised by a subgraph bubbles up through the parent
     // loop (even when the parent is the top graph) so the parent stops at this
     // boundary and its checkpoint can be resumed later.
-    if (isGraphDrained(graphBubbleUp)) {
-      throw graphBubbleUp;
-    }
-
-    if (isGraphBubbleUp(graphBubbleUp) && this.loop.isNested) {
-      throw graphBubbleUp;
+    if (drained !== undefined) {
+      throw drained;
     }
   }
 

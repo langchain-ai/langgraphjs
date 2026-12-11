@@ -156,22 +156,22 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       dotenv:
         specifier: ^16.4.5
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       tslab:
         specifier: ^1.0.22
         version: 1.0.22
@@ -183,13 +183,13 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/react':
         specifier: workspace:*
         version: link:../../libs/sdk-react
@@ -249,7 +249,7 @@ importers:
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       lucide-react:
         specifier: ^0.577.0
         version: 0.577.0(react@19.3.1)
@@ -322,13 +322,13 @@ importers:
         version: 0.12.5(@assistant-ui/react@0.12.17(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1)))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/react':
         specifier: workspace:*
         version: link:../../libs/sdk-react
@@ -337,7 +337,7 @@ importers:
         version: 1.3.2(react@19.3.1)
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       lucide-react:
         specifier: ^0.577.0
         version: 0.577.0(react@19.3.1)
@@ -389,22 +389,22 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       dotenv:
         specifier: ^16.4.5
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       tslab:
         specifier: ^1.0.22
         version: 1.0.22
@@ -416,31 +416,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -449,7 +449,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -458,7 +458,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -479,31 +479,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -512,7 +512,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -521,7 +521,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -545,31 +545,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -578,7 +578,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -587,7 +587,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -611,31 +611,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -644,7 +644,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -653,7 +653,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -674,31 +674,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -707,7 +707,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -716,7 +716,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -737,31 +737,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -770,7 +770,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -779,7 +779,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -800,31 +800,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -833,7 +833,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -842,7 +842,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -866,31 +866,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -899,7 +899,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -908,7 +908,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -929,31 +929,31 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/groq':
         specifier: ^1.3.1
-        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/mistralai':
         specifier: ^1.2.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/ollama':
         specifier: ^1.3.0
-        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/textsplitters':
         specifier: ^1.0.2
-        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@xenova/transformers':
         specifier: 2.17.2
         version: 2.17.2(@types/node@25.6.0)
@@ -962,7 +962,7 @@ importers:
         version: 1.2.0
       chromadb:
         specifier: ^1.8.1
-        version: 1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6))
+        version: 1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6))
       d3:
         specifier: ^7.9.0
         version: 7.9.0
@@ -971,7 +971,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.11.0
         version: 8.20.0
@@ -992,16 +992,16 @@ importers:
     devDependencies:
       '@langchain/classic':
         specifier: ^1.0.57
-        version: 1.0.57(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(cheerio@1.2.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(typeorm@0.3.31(better-sqlite3@12.10.0)(mongodb@6.21.0(socks@2.8.7))(pg@8.20.0)(redis@4.7.1)(ts-node@10.9.2(@swc/core@1.15.18)(@types/node@25.6.0)(typescript@6.0.3)))(undici@6.29.1)(ws@8.23.1)
+        version: 1.0.57(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(cheerio@1.2.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(typeorm@0.3.31(better-sqlite3@12.10.0)(mongodb@6.21.0(socks@2.8.7))(pg@8.20.0)(redis@4.7.1)(ts-node@10.9.2(@swc/core@1.15.18)(@types/node@25.6.0)(typescript@6.0.3)))(undici@6.29.1)(ws@8.23.2)
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       better-sqlite3:
         specifier: ^12.10.0
         version: 12.10.0
@@ -1010,7 +1010,7 @@ importers:
         version: 16.6.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -1031,10 +1031,10 @@ importers:
         version: 0.3.13(@bufbuild/protobuf@2.16.0)(@grpc/grpc-js@1.14.6)(express@5.2.1)
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1049,10 +1049,10 @@ importers:
         version: 0.0.20
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       langchain:
         specifier: 1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
@@ -1085,7 +1085,7 @@ importers:
         version: link:../../libs/sdk-angular
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1094,7 +1094,7 @@ importers:
         version: link:../../libs/sdk
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       rxjs:
         specifier: ~7.8.0
         version: 7.8.2
@@ -1128,10 +1128,10 @@ importers:
     dependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1140,7 +1140,7 @@ importers:
         version: link:../../libs/sdk
       '@langchain/quickjs':
         specifier: ^1.0.0
-        version: 1.0.0(deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6)))
+        version: 1.0.0(deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6)))
       '@langchain/react':
         specifier: workspace:*
         version: link:../../libs/sdk-react
@@ -1149,10 +1149,10 @@ importers:
         version: 2.0.0-alpha.42(@babel/runtime@7.29.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -1192,7 +1192,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1201,7 +1201,7 @@ importers:
         version: link:../../libs/sdk
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/svelte':
         specifier: workspace:*
         version: link:../../libs/sdk-svelte
@@ -1232,7 +1232,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1241,7 +1241,7 @@ importers:
         version: link:../../libs/sdk
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/vue':
         specifier: workspace:*
         version: link:../../libs/sdk-vue
@@ -1278,7 +1278,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../../libs/langgraph-core
@@ -1369,7 +1369,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
     devDependencies:
       '@langchain/scripts':
         specifier: '>=0.1.3 <0.2.0'
@@ -1400,10 +1400,10 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       mongodb:
-        specifier: ^6.21.0
-        version: 6.21.0(socks@2.8.7)
+        specifier: ^7.8.0
+        version: 7.10.0(socks@2.8.7)
     devDependencies:
       '@langchain/langgraph-checkpoint':
         specifier: workspace:*
@@ -1440,7 +1440,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.12.0
         version: 8.20.0
@@ -1483,7 +1483,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       redis:
         specifier: ^4.7.0
         version: 4.7.1
@@ -1526,7 +1526,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       better-sqlite3:
         specifier: ^12.10.0
         version: 12.10.0
@@ -1566,7 +1566,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@25.6.0)(@vitest/browser-playwright@4.1.12)(@vitest/browser-webdriverio@4.1.11)(jsdom@26.1.0)(msw@2.12.10(@types/node@25.6.0)(typescript@5.9.3))(vite@8.3.5(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))
@@ -1617,8 +1617,8 @@ importers:
         specifier: ^3.12.0
         version: 3.15.1
       mongodb:
-        specifier: ^6.21.0
-        version: 6.21.0(socks@2.8.7)
+        specifier: ^7.8.0
+        version: 7.10.0(socks@2.8.7)
       pg:
         specifier: ^8.12.0
         version: 8.20.0
@@ -1673,7 +1673,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../langgraph-core
@@ -1734,7 +1734,7 @@ importers:
         version: 4.13.16
       langsmith:
         specifier: '>=0.5.19 <1.0.0'
-        version: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       open:
         specifier: ^10.1.0
         version: 10.2.0
@@ -1762,7 +1762,7 @@ importers:
     devDependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../langgraph-core
@@ -1789,13 +1789,13 @@ importers:
         version: 7.7.1
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       jose:
         specifier: ^6.0.10
         version: 6.2.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       postgres:
         specifier: ^3.4.5
         version: 3.4.8
@@ -1852,7 +1852,7 @@ importers:
         version: 7.0.5
       langsmith:
         specifier: ^0.11.5
-        version: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       open:
         specifier: ^10.1.0
         version: 10.2.0
@@ -1914,10 +1914,10 @@ importers:
     devDependencies:
       '@langchain/anthropic':
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph-checkpoint-postgres':
         specifier: workspace:*
         version: link:../checkpoint-postgres
@@ -1926,13 +1926,13 @@ importers:
         version: link:../checkpoint-sqlite
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/scripts':
         specifier: '>=0.1.3 <0.2.0'
         version: 0.1.4
       '@langchain/tavily':
         specifier: ^1.0.0
-        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+        version: 1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       '@swc/core':
         specifier: ^1.3.90
         version: 1.15.18
@@ -1965,7 +1965,7 @@ importers:
         version: 3.15.1
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       pg:
         specifier: ^8.13.0
         version: 8.20.0
@@ -1992,7 +1992,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       scrapybara:
         specifier: ^2.4.4
         version: 2.5.2
@@ -2005,7 +2005,7 @@ importers:
         version: link:../langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/scripts':
         specifier: ^0.1.3
         version: 0.1.4
@@ -2020,7 +2020,7 @@ importers:
         version: 3.15.1
       openai:
         specifier: ^4.87.3
-        version: 4.104.0(ws@8.23.1)(zod@4.6.6)
+        version: 4.104.0(ws@8.23.2)(zod@4.6.6)
       tsx:
         specifier: ^4.19.3
         version: 4.21.0
@@ -2038,7 +2038,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2048,7 +2048,7 @@ importers:
         version: link:../langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/scripts':
         specifier: ^0.1.3
         version: 0.1.4
@@ -2078,7 +2078,7 @@ importers:
     dependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2088,7 +2088,7 @@ importers:
         version: link:../langgraph-core
       '@langchain/openai':
         specifier: ^1.8.0
-        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
+        version: 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
       '@langchain/scripts':
         specifier: ^0.1.3
         version: 0.1.4
@@ -2168,7 +2168,7 @@ importers:
         version: link:../../internal/build
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/scripts':
         specifier: ^0.1.4
         version: 0.1.4
@@ -2192,13 +2192,13 @@ importers:
         version: 4.1.11(msw@2.12.10(@types/node@18.19.130)(typescript@5.9.3))(vite@8.3.5(@types/node@18.19.130)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))(vitest@4.1.12)(webdriverio@9.27.1)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       jsdom:
         specifier: ^26.1.0
         version: 26.1.0
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -2218,8 +2218,8 @@ importers:
         specifier: ^9.27.1
         version: 9.27.1
       ws:
-        specifier: ^8.23.0
-        version: 8.23.1
+        specifier: ^8.23.2
+        version: 8.23.2
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2259,7 +2259,7 @@ importers:
         version: 1.3.1(@hono/node-server@2.1.8(hono@4.13.16))(hono@4.13.16)
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:^
         version: link:../langgraph-core
@@ -2280,13 +2280,13 @@ importers:
         version: 4.1.11(msw@2.12.10(@types/node@25.6.0)(typescript@6.0.3))(vite@8.3.3(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))(vitest@4.1.12)(webdriverio@9.27.1)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       hono:
         specifier: '>=4.13.11 <5'
         version: 4.13.16
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -2320,7 +2320,7 @@ importers:
     devDependencies:
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:^
         version: link:../langgraph-core
@@ -2350,10 +2350,10 @@ importers:
         version: 4.1.11(msw@2.12.10(@types/node@25.4.0)(typescript@5.9.3))(vite@8.3.5(@types/node@25.4.0)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))(vitest@4.1.12)(webdriverio@9.25.0)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -2390,7 +2390,7 @@ importers:
         version: 1.3.1(@hono/node-server@2.1.8(hono@4.13.16))(hono@4.13.16)
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:^
         version: link:../langgraph-core
@@ -2414,13 +2414,13 @@ importers:
         version: 4.1.11(msw@2.12.10(@types/node@25.4.0)(typescript@5.9.3))(vite@8.3.5(@types/node@25.4.0)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))(vitest@4.1.12)(webdriverio@9.25.0)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       hono:
         specifier: '>=4.13.11 <5'
         version: 4.13.16
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       svelte:
         specifier: ^5.57.3
         version: 5.57.3(@typescript-eslint/types@8.59.2)
@@ -2454,7 +2454,7 @@ importers:
         version: 1.3.1(@hono/node-server@2.1.8(hono@4.13.16))(hono@4.13.16)
       '@langchain/core':
         specifier: ^1.3.4
-        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph':
         specifier: workspace:*
         version: link:../langgraph-core
@@ -2484,13 +2484,13 @@ importers:
         version: 4.1.11(msw@2.12.10(@types/node@25.4.0)(typescript@5.9.3))(vite@8.3.5(@types/node@25.4.0)(esbuild@0.28.2)(jiti@2.6.1)(sass-embedded@1.104.1)(sass@1.104.1)(tsx@4.21.0)(yaml@2.9.1))(vitest@4.1.12)(webdriverio@9.25.0)
       deepagents:
         specifier: ^1.10.5
-        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       hono:
         specifier: '>=4.13.11 <5'
         version: 4.13.16
       langchain:
         specifier: ^1.6.0
-        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+        version: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -4154,6 +4154,9 @@ packages:
 
   '@mongodb-js/saslprep@1.4.6':
     resolution: {integrity: sha512-y+x3H1xBZd38n10NZF/rEBlvDOOMQ6LKUTHqr8R9VkJ+mmQOYtJFxIlkkK8fZrtOiL6VixbOBWMbZGBdal3Z1g==}
+
+  '@mongodb-js/saslprep@1.6.5':
+    resolution: {integrity: sha512-MTNAZgvIvwTvtlrO2kvvdbI2NsGwBsEvBgTOSu8QelLlqbILl5xu7HyketKDgbvfsKFVkCTbAbZrWZKEuJlJsw==}
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     resolution: {integrity: sha512-LCkGo6JDfaBhgST7UpPWgNgLINpcpabaHfyz5OBx75nUYxBsaEPxjnyNjWpeb/xBup/682QnBfRBy2/LvPutZQ==}
@@ -6923,6 +6926,9 @@ packages:
   '@types/whatwg-url@11.0.5':
     resolution: {integrity: sha512-coYR071JRaHa+xoEvvYqvnIHaVqaYrLPbsufM9BF63HkwI5Lgmy2QR8Q5K/lYDYo5AK82wOvSOS0UsLTpTG7uQ==}
 
+  '@types/whatwg-url@13.0.0':
+    resolution: {integrity: sha512-N8WXpbE6Wgri7KUSvrmQcqrMllKZ9uxkYWMt+mCSGwNc0Hsw9VQTW7ApqI4XNrx6/SaM2QQJCzMPDEXE058s+Q==}
+
   '@types/which@2.0.2':
     resolution: {integrity: sha512-113D3mDkZDjo+EeUEHCFy0qniNc1ZpecGiAU7WSo7YDoSzolZIQKpYFHrPpjkB2nuyahcKfrmLXeQlh7gqJYdw==}
 
@@ -7536,6 +7542,10 @@ packages:
   bson@6.10.4:
     resolution: {integrity: sha512-WIsKqkSC0ABoBJuT1LEX+2HEvNmNKKgnTAyd0fL8qzK4SH2i9NXg+t08YtdZp/V9IZ33cxe3iV4yM0qg8lMQng==}
     engines: {node: '>=16.20.1'}
+
+  bson@7.3.4:
+    resolution: {integrity: sha512-eb33j2Ha6xgygjJ8bhI3sYaI9cLAbSaopZLRJQ5/rxk32XyBSoVVcbeHIzVGJx1SyQpyyoElkoEZgQrg+RVVoA==}
+    engines: {node: '>=20.19.0'}
 
   buffer-crc32@0.2.13:
     resolution: {integrity: sha512-VO9Ht/+p3SN7SKWqcrgEzjGbRSJYTx+Q1pTQC0wrWqHx0vpJraQ6GtHx8tvcg1rlK1byhU5gccxgOgj7B0TDkQ==}
@@ -9801,6 +9811,10 @@ packages:
   mongodb-connection-string-url@3.0.2:
     resolution: {integrity: sha512-rMO7CGo/9BFwyZABcKAWL8UJwH/Kc2x0g72uhDWzG48URRax5TCIcJ7Rc3RZqffZzO/Gwff/jyKwCU9TN8gehA==}
 
+  mongodb-connection-string-url@7.0.3:
+    resolution: {integrity: sha512-5I/pX3C2gPEz1EDdYMdZwBx1b/jE/f+J+KItSUJ02uQZ66bbe7kHKjv2uqCHJWaMCagem3dyfWqoAcv+XYZ6aw==}
+    engines: {node: '>=20.19.0'}
+
   mongodb@6.21.0:
     resolution: {integrity: sha512-URyb/VXMjJ4da46OeSXg+puO39XH9DeQpWCslifrRn9JWugy0D+DvvBvkm2WxmHe61O/H19JM66p1z7RHVkZ6A==}
     engines: {node: '>=16.20.1'}
@@ -9812,6 +9826,33 @@ packages:
       mongodb-client-encryption: '>=6.0.0 <7'
       snappy: ^7.3.2
       socks: ^2.7.1
+    peerDependenciesMeta:
+      '@aws-sdk/credential-providers':
+        optional: true
+      '@mongodb-js/zstd':
+        optional: true
+      gcp-metadata:
+        optional: true
+      kerberos:
+        optional: true
+      mongodb-client-encryption:
+        optional: true
+      snappy:
+        optional: true
+      socks:
+        optional: true
+
+  mongodb@7.10.0:
+    resolution: {integrity: sha512-BQuCo2KC+3iqWKYDJNMX3m/v5brHryW8HFzNLhZ0JVhfAxmAYd9n7bnFrbUj01vhQB6jc3EibillgxioT9ruxw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@aws-sdk/credential-providers': ^3.806.0
+      '@mongodb-js/zstd': ^7.0.0
+      gcp-metadata: ^7.0.1
+      kerberos: ^7.0.0
+      mongodb-client-encryption: ^7.2.0
+      snappy: ^7.3.2
+      socks: ^2.8.6
     peerDependenciesMeta:
       '@aws-sdk/credential-providers':
         optional: true
@@ -11434,6 +11475,10 @@ packages:
     resolution: {integrity: sha512-hdF5ZgjTqgAntKkklYw0R03MG2x/bSzTtkxmIRw/sTNV8YXsCJ1tfLAX23lhxhHJlEf3CRCOCGGWw3vI3GaSPw==}
     engines: {node: '>=18'}
 
+  tr46@6.0.0:
+    resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
+    engines: {node: '>=20'}
+
   tree-kill@1.2.2:
     resolution: {integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==}
     hasBin: true
@@ -12091,6 +12136,10 @@ packages:
     resolution: {integrity: sha512-VwddBukDzu71offAQR975unBIGqfKZpM+8ZX6ySk8nYhVoo5CYaZyzt3YBvYtRtO+aoGlqxPg/B87NGVZ/fu6g==}
     engines: {node: '>=12'}
 
+  webidl-conversions@8.0.1:
+    resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
+    engines: {node: '>=20'}
+
   webpack-virtual-modules@0.6.2:
     resolution: {integrity: sha512-66/V2i5hQanC51vBQKPH4aI8NMAcBW59FVBs+rC7eGHupMyfn34q7rZIE+ETlJ+XTevqfUhVVBgSUNSW2flEUQ==}
 
@@ -12109,6 +12158,10 @@ packages:
   whatwg-url@14.2.0:
     resolution: {integrity: sha512-De72GdQZzNTUBBChsXueQUnPKDkg/5A5zp7pFDuQAj5UFoENpiACU0wlCvzpAGnTkj++ihpKwKyYewn/XNUbKw==}
     engines: {node: '>=18'}
+
+  whatwg-url@15.1.0:
+    resolution: {integrity: sha512-2ytDk0kiEj/yu90JOAp44PVPUkO9+jVhyf+SybKlRHSDlvOOZhdPIrr7xTH64l4WixO2cP+wQIcgujkGBPPz6g==}
+    engines: {node: '>=20'}
 
   whatwg-url@5.0.0:
     resolution: {integrity: sha512-saE57nupxk6v3HY35+jzBwYa0rKSy0XR8JSxZPwgLr7ys0IBzhGviA1/TUGJLmSVqs8pb9AnvICXEuOHLprYTw==}
@@ -12189,8 +12242,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -13938,23 +13991,23 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@langchain/anthropic@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/anthropic@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
 
-  '@langchain/anthropic@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/anthropic@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
 
-  '@langchain/classic@1.0.57(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(cheerio@1.2.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(typeorm@0.3.31(better-sqlite3@12.10.0)(mongodb@6.21.0(socks@2.8.7))(pg@8.20.0)(redis@4.7.1)(ts-node@10.9.2(@swc/core@1.15.18)(@types/node@25.6.0)(typescript@6.0.3)))(undici@6.29.1)(ws@8.23.1)':
+  '@langchain/classic@1.0.57(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(cheerio@1.2.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(typeorm@0.3.31(better-sqlite3@12.10.0)(mongodb@6.21.0(socks@2.8.7))(pg@8.20.0)(redis@4.7.1)(ts-node@10.9.2(@swc/core@1.15.18)(@types/node@25.6.0)(typescript@6.0.3)))(undici@6.29.1)(ws@8.23.2)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
-      '@langchain/openai': 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)
-      '@langchain/textsplitters': 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
+      '@langchain/openai': 1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)
+      '@langchain/textsplitters': 1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))
       handlebars: 4.7.10
       js-yaml: 5.5.0
       jsonpointer: 5.0.1
@@ -13963,7 +14016,7 @@ snapshots:
       zod: 4.6.6
     optionalDependencies:
       cheerio: 1.2.0
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       typeorm: 0.3.31(better-sqlite3@12.10.0)(mongodb@6.21.0(socks@2.8.7))(pg@8.20.0)(redis@4.7.1)(ts-node@10.9.2(@swc/core@1.15.18)(@types/node@25.6.0)(typescript@6.0.3))
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -13977,12 +14030,12 @@ snapshots:
       - undici
       - ws
 
-  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)':
+  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)':
     dependencies:
       '@cfworker/json-schema': 4.1.1
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       mustache: 4.2.0
       p-queue: 6.6.2
       zod: 4.6.6
@@ -13993,12 +14046,12 @@ snapshots:
       - openai
       - ws
 
-  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)':
+  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)':
     dependencies:
       '@cfworker/json-schema': 4.1.1
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       mustache: 4.2.0
       p-queue: 6.6.2
       zod: 4.6.6
@@ -14009,12 +14062,12 @@ snapshots:
       - openai
       - ws
 
-  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)':
+  '@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)':
     dependencies:
       '@cfworker/json-schema': 4.1.1
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       mustache: 4.2.0
       p-queue: 6.6.2
       zod: 4.6.6
@@ -14025,14 +14078,14 @@ snapshots:
       - openai
       - ws
 
-  '@langchain/groq@1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/groq@1.3.1(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       groq-sdk: 1.3.0
 
-  '@langchain/langgraph@1.4.4(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)':
+  '@langchain/langgraph@1.4.4(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
       '@langchain/langgraph-sdk': link:libs/sdk
       '@langchain/protocol': 0.0.16
@@ -14041,51 +14094,51 @@ snapshots:
     optionalDependencies:
       zod-to-json-schema: 3.25.2(zod@4.6.6)
 
-  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod@4.6.6)':
+  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod@4.6.6)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
       '@langchain/langgraph-sdk': link:libs/sdk
       '@langchain/protocol': 0.0.20
       '@standard-schema/spec': 1.1.0
       zod: 4.6.6
 
-  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod@4.6.6)':
+  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod@4.6.6)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
       '@langchain/langgraph-sdk': link:libs/sdk
       '@langchain/protocol': 0.0.20
       '@standard-schema/spec': 1.1.0
       zod: 4.6.6
 
-  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(zod@4.6.6)':
+  '@langchain/langgraph@1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(zod@4.6.6)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
       '@langchain/langgraph-sdk': link:libs/sdk
       '@langchain/protocol': 0.0.20
       '@standard-schema/spec': 1.1.0
       zod: 4.6.6
 
-  '@langchain/mistralai@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/mistralai@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       '@mistralai/mistralai': 2.2.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@langchain/ollama@1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/ollama@1.3.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       ollama: 0.6.3
 
-  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)':
+  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       js-tiktoken: 1.0.21
-      openai: 7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
+      openai: 7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -14095,11 +14148,11 @@ snapshots:
       - undici
       - ws
 
-  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)':
+  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       js-tiktoken: 1.0.21
-      openai: 7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
+      openai: 7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -14109,11 +14162,11 @@ snapshots:
       - undici
       - ws
 
-  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(undici@6.29.1)(ws@8.23.1)':
+  '@langchain/openai@1.8.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(undici@6.29.1)(ws@8.23.2)':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       js-tiktoken: 1.0.21
-      openai: 7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
+      openai: 7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -14129,13 +14182,13 @@ snapshots:
 
   '@langchain/protocol@0.0.21': {}
 
-  '@langchain/quickjs@1.0.0(deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6)))':
+  '@langchain/quickjs@1.0.0(deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6)))':
     dependencies:
       '@jitl/quickjs-ng-wasmfile-release-asyncify': 0.32.0
       '@sveltejs/acorn-typescript': 1.0.11(acorn@8.17.0)
       acorn: 8.17.0
       dedent: 1.7.2
-      deepagents: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+      deepagents: 1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6))
       estree-walker: 3.0.3
       json-schema-to-typescript: 15.0.4
       magic-string: 1.0.0
@@ -14162,24 +14215,24 @@ snapshots:
       - debug
       - supports-color
 
-  '@langchain/tavily@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/tavily@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
 
-  '@langchain/tavily@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/tavily@1.2.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
 
-  '@langchain/textsplitters@1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/textsplitters@1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       js-tiktoken: 1.0.21
 
-  '@langchain/textsplitters@1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
+  '@langchain/textsplitters@1.0.2(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))':
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       js-tiktoken: 1.0.21
 
   '@listr2/prompt-adapter-inquirer@4.2.7(@inquirer/prompts@8.7.2(@types/node@25.6.0))(@types/node@25.6.0)(listr2@11.1.0)':
@@ -14236,7 +14289,7 @@ snapshots:
 
   '@mistralai/mistralai@2.2.1':
     dependencies:
-      ws: 8.23.1
+      ws: 8.23.2
       zod: 4.6.6
       zod-to-json-schema: 3.25.2(zod@4.6.6)
     transitivePeerDependencies:
@@ -14253,6 +14306,11 @@ snapshots:
       zod: 4.6.6
 
   '@mongodb-js/saslprep@1.4.6':
+    dependencies:
+      sparse-bitfield: 3.0.3
+    optional: true
+
+  '@mongodb-js/saslprep@1.6.5':
     dependencies:
       sparse-bitfield: 3.0.3
 
@@ -16603,6 +16661,11 @@ snapshots:
   '@types/whatwg-url@11.0.5':
     dependencies:
       '@types/webidl-conversions': 7.0.3
+    optional: true
+
+  '@types/whatwg-url@13.0.0':
+    dependencies:
+      '@types/webidl-conversions': 7.0.3
 
   '@types/which@2.0.2': {}
 
@@ -17697,7 +17760,10 @@ snapshots:
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
     optional: true
 
-  bson@6.10.4: {}
+  bson@6.10.4:
+    optional: true
+
+  bson@7.3.4: {}
 
   buffer-crc32@0.2.13: {}
 
@@ -17815,12 +17881,12 @@ snapshots:
 
   chownr@1.1.4: {}
 
-  chromadb@1.10.5(openai@4.104.0(ws@8.23.1)(zod@4.6.6)):
+  chromadb@1.10.5(openai@4.104.0(ws@8.23.2)(zod@4.6.6)):
     dependencies:
       cliui: 8.0.1
       isomorphic-fetch: 3.0.0
     optionalDependencies:
-      openai: 4.104.0(ws@8.23.1)(zod@4.6.6)
+      openai: 4.104.0(ws@8.23.2)(zod@4.6.6)
     transitivePeerDependencies:
       - encoding
 
@@ -18308,14 +18374,14 @@ snapshots:
 
   deep-extend@0.6.0: {}
 
-  deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6)):
+  deepagents@1.10.5(@opentelemetry/api@1.9.0)(langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)(zod-to-json-schema@3.25.2(zod@4.6.6)):
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
-      '@langchain/langgraph': 1.4.4(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
+      '@langchain/langgraph': 1.4.4(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)
       '@langchain/langgraph-sdk': link:libs/sdk
       fast-glob: 3.3.3
-      langchain: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langchain: 1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       micromatch: 4.0.8
       yaml: 2.9.0
       zod: 4.6.6
@@ -19496,7 +19562,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.23.1
+      ws: 8.23.2
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - bufferutil
@@ -19553,12 +19619,12 @@ snapshots:
 
   kuler@2.0.0: {}
 
-  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1):
+  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2):
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
-      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod@4.6.6)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
+      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod@4.6.6)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@opentelemetry/api'
@@ -19567,12 +19633,12 @@ snapshots:
       - openai
       - ws
 
-  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1):
+  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2):
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
-      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(zod@4.6.6)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
+      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2))(zod@4.6.6)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@opentelemetry/api'
@@ -19581,12 +19647,12 @@ snapshots:
       - openai
       - ws
 
-  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1):
+  langchain@1.6.0(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2):
     dependencies:
-      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
-      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(zod@4.6.6)
+      '@langchain/core': 1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
+      '@langchain/langgraph': 1.5.3(@langchain/core@1.3.4(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2))(zod@4.6.6)
       '@langchain/langgraph-checkpoint': link:libs/checkpoint
-      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
+      langsmith: 0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@opentelemetry/api'
@@ -19595,29 +19661,29 @@ snapshots:
       - openai
       - ws
 
-  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.1)(zod@4.6.6))(ws@8.23.1):
+  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@4.104.0(ws@8.23.2)(zod@4.6.6))(ws@8.23.2):
     dependencies:
       p-queue: 6.6.2
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
-      openai: 4.104.0(ws@8.23.1)(zod@4.6.6)
-      ws: 8.23.1
+      openai: 4.104.0(ws@8.23.2)(zod@4.6.6)
+      ws: 8.23.2
 
-  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6))(ws@8.23.1):
+  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6))(ws@8.23.2):
     dependencies:
       p-queue: 6.6.2
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
-      openai: 7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
-      ws: 8.23.1
+      openai: 7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6)
+      ws: 8.23.2
 
-  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1):
+  langsmith@0.11.5(@opentelemetry/api@1.9.0)(openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7))(ws@8.23.2):
     dependencies:
       p-queue: 6.6.2
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
-      openai: 7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7)
-      ws: 8.23.1
+      openai: 7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7)
+      ws: 8.23.2
 
   launch-editor@2.14.2:
     dependencies:
@@ -20402,12 +20468,27 @@ snapshots:
     dependencies:
       '@types/whatwg-url': 11.0.5
       whatwg-url: 14.2.0
+    optional: true
+
+  mongodb-connection-string-url@7.0.3:
+    dependencies:
+      '@types/whatwg-url': 13.0.0
+      whatwg-url: 15.1.0
 
   mongodb@6.21.0(socks@2.8.7):
     dependencies:
       '@mongodb-js/saslprep': 1.4.6
       bson: 6.10.4
       mongodb-connection-string-url: 3.0.2
+    optionalDependencies:
+      socks: 2.8.7
+    optional: true
+
+  mongodb@7.10.0(socks@2.8.7):
+    dependencies:
+      '@mongodb-js/saslprep': 1.6.5
+      bson: 7.3.4
+      mongodb-connection-string-url: 7.0.3
     optionalDependencies:
       socks: 2.8.7
 
@@ -20768,7 +20849,7 @@ snapshots:
       is-inside-container: 1.0.0
       wsl-utils: 0.1.0
 
-  openai@4.104.0(ws@8.23.1)(zod@4.6.6):
+  openai@4.104.0(ws@8.23.2)(zod@4.6.6):
     dependencies:
       '@types/node': 18.19.130
       '@types/node-fetch': 2.6.13
@@ -20778,21 +20859,21 @@ snapshots:
       formdata-node: 4.4.1
       node-fetch: 2.7.0
     optionalDependencies:
-      ws: 8.23.1
+      ws: 8.23.2
       zod: 4.6.6
     transitivePeerDependencies:
       - encoding
 
-  openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.6):
+  openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.6):
     optionalDependencies:
       undici: 6.29.1
-      ws: 8.23.1
+      ws: 8.23.2
       zod: 4.6.6
 
-  openai@7.45.1(undici@6.29.1)(ws@8.23.1)(zod@4.6.7):
+  openai@7.45.1(undici@6.29.1)(ws@8.23.2)(zod@4.6.7):
     optionalDependencies:
       undici: 6.29.1
-      ws: 8.23.1
+      ws: 8.23.2
       zod: 4.6.7
     optional: true
 
@@ -22580,6 +22661,10 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
+  tr46@6.0.0:
+    dependencies:
+      punycode: 2.3.1
+
   tree-kill@1.2.2: {}
 
   trim-lines@3.0.1: {}
@@ -23429,7 +23514,7 @@ snapshots:
       deepmerge-ts: 7.1.5
       https-proxy-agent: 7.0.6
       undici: 6.29.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -23450,7 +23535,7 @@ snapshots:
       deepmerge-ts: 7.1.5
       https-proxy-agent: 7.0.6
       undici: 6.29.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -23533,6 +23618,8 @@ snapshots:
 
   webidl-conversions@7.0.0: {}
 
+  webidl-conversions@8.0.1: {}
+
   webpack-virtual-modules@0.6.2: {}
 
   whatwg-encoding@3.1.1:
@@ -23547,6 +23634,11 @@ snapshots:
     dependencies:
       tr46: 5.1.1
       webidl-conversions: 7.0.0
+
+  whatwg-url@15.1.0:
+    dependencies:
+      tr46: 6.0.0
+      webidl-conversions: 8.0.1
 
   whatwg-url@5.0.0:
     dependencies:
@@ -23634,7 +23726,7 @@ snapshots:
 
   ws@8.21.1: {}
 
-  ws@8.23.1: {}
+  ws@8.23.2: {}
 
   wsl-utils@0.1.0:
     dependencies:

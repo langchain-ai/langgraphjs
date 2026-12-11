@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  ChatMessage,
+  FunctionMessage,
+  HumanMessage,
+  RemoveMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
 import { LLMResult } from "@langchain/core/outputs";
 import { Serialized } from "@langchain/core/load/serializable";
 import { ChainValues } from "@langchain/core/utils/types";
@@ -329,5 +336,81 @@ describe("StreamProtocolMessagesHandler", () => {
     );
 
     expect(streamFn).not.toHaveBeenCalled();
+  });
+
+  const startChainAndEnd = (message: unknown) => {
+    const streamFn = vi.fn();
+    const handler = new StreamProtocolMessagesHandler(streamFn);
+    const runId = "summarize-chain-123";
+
+    handler.handleChainStart(
+      {} as Serialized,
+      {} as ChainValues,
+      runId,
+      undefined,
+      [],
+      {
+        langgraph_checkpoint_ns: "ns1",
+        langgraph_node: "summarize",
+      },
+      undefined,
+      "summarize"
+    );
+
+    handler.handleChainEnd({ messages: [message] }, runId);
+
+    return streamFn.mock.calls
+      .map(([[, , [data]]]) => data as { event: string; role?: string })
+      .filter((data) => data.event === "message-start");
+  };
+
+  it.each([
+    ["RemoveMessage", new RemoveMessage({ id: "__remove_all__" })],
+    [
+      "ChatMessage with a role outside the protocol",
+      new ChatMessage({ id: "chat-5", content: "aside", role: "narrator" }),
+    ],
+  ])("does not emit a %s chain output", (_, message) => {
+    expect(startChainAndEnd(message)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "HumanMessage",
+      new HumanMessage({ id: "summary-1", content: "summary" }),
+      "human",
+    ],
+    [
+      "ChatMessage with the user role",
+      new ChatMessage({ id: "chat-1", content: "hi", role: "user" }),
+      "human",
+    ],
+    [
+      "ChatMessage with the system role",
+      new ChatMessage({ id: "chat-2", content: "notice", role: "system" }),
+      "system",
+    ],
+    [
+      "ChatMessage with the developer role",
+      new ChatMessage({ id: "chat-3", content: "note", role: "developer" }),
+      "system",
+    ],
+    [
+      "FunctionMessage",
+      new FunctionMessage({ id: "fn-1", content: "42", name: "lookup" }),
+      "tool",
+    ],
+  ])("labels a %s chain output with its own role", (_, message, role) => {
+    const starts = startChainAndEnd(message);
+    expect(starts).toHaveLength(1);
+    expect(starts[0].role).toBe(role);
+  });
+
+  it("labels a ChatMessage with the assistant role as AI", () => {
+    const starts = startChainAndEnd(
+      new ChatMessage({ id: "chat-4", content: "answer", role: "assistant" })
+    );
+    expect(starts).toHaveLength(1);
+    expect(starts[0].role).toBeUndefined();
   });
 });
