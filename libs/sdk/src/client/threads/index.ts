@@ -29,6 +29,13 @@ import type { TransportAdapter } from "../stream/transport.js";
 
 let warnedThreadsStream = false;
 
+// `RemoteGraph` in `@langchain/langgraph` marks its calls with this key. Its
+// users never call `threads.stream()` themselves, so the warning's advice
+// doesn't fit them.
+const SKIP_THREADS_STREAM_WARNING = Symbol.for(
+  "langgraph.threads_stream.skip_deprecation_warning"
+);
+
 export class ThreadsClient<
   TStateType = DefaultValues,
   TUpdateType = TStateType,
@@ -531,12 +538,6 @@ export class ThreadsClient<
     threadIdOrOptions: string | ThreadStreamOptions,
     maybeOptions?: ThreadStreamOptions
   ): ThreadStream<TExtensions> {
-    if (!warnedThreadsStream) {
-      warnedThreadsStream = true;
-      console.warn(
-        "@langchain/langgraph-sdk: client.threads.stream() is deprecated and will be removed in the next major. Use client.runs.stream() to start a run and stream it, client.runs.joinStream() to join a run's stream, or client.threads.joinStream() to follow a thread. See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
-      );
-    }
     const { threadId, options } =
       typeof threadIdOrOptions === "string"
         ? {
@@ -555,6 +556,16 @@ export class ThreadsClient<
               options: maybeOptions as ThreadStreamOptions,
             }
           : { threadId: uuidv7(), options: threadIdOrOptions };
+
+    if (
+      !warnedThreadsStream &&
+      !(options != null && SKIP_THREADS_STREAM_WARNING in options)
+    ) {
+      warnedThreadsStream = true;
+      console.warn(
+        "@langchain/langgraph-sdk: client.threads.stream() is deprecated and will be removed in the next major. Use client.runs.stream() to start a run and stream it, client.runs.joinStream() to join a run's stream, or client.threads.joinStream() to follow a thread. See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+      );
+    }
 
     // `transport` accepts either a preset string (`"sse"` / `"websocket"`)
     // or a custom {@link AgentServerAdapter}. A custom adapter replaces
