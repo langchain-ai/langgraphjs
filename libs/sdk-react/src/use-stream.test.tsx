@@ -1,4 +1,10 @@
-import { StrictMode, Suspense, useState } from "react";
+import {
+  Component,
+  StrictMode,
+  Suspense,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -865,6 +871,149 @@ it("disposes the engine of a suspended render whose tree unmounts", async () => 
 
   await expect.poll(() => dispose.mock.calls.length, { timeout: 3_000 }).toBe(1);
   dispose.mockRestore();
+});
+
+function suspenseCount(server: ReturnType<typeof fakeServer>) {
+  return function Count({ name, threadId = "t1" }: { name: string; threadId?: string }) {
+    const { messages } = useSuspenseStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId,
+    });
+    return <span>{`${name} ${messages.length}`}</span>;
+  };
+}
+
+it("reads a thread once for two useSuspenseStream hooks that suspend on it together", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const Count = suspenseCount(server);
+  const screen = await render(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" />
+      <Count name="list" />
+    </Suspense>
+  );
+  await expect.element(screen.getByText("header 1")).toBeVisible();
+  await expect.element(screen.getByText("list 1")).toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(server.calls.filter((call) => call === "getState t1")).toEqual(["getState t1"]);
+});
+
+it("renders two useSuspenseStream hooks that suspend on one thread over different clients", async () => {
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const other = { ...server.client } as Client;
+  function Count({ name, client }: { name: string; client: Client }) {
+    const { messages } = useSuspenseStream({ assistantId: "agent", client, threadId: "t1" });
+    return <span>{`${name} ${messages.length}`}</span>;
+  }
+  const screen = await render(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" client={server.client} />
+      <Count name="list" client={other} />
+    </Suspense>
+  );
+  await expect.element(screen.getByText("header 1")).toBeVisible();
+  await expect.element(screen.getByText("list 1")).toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(server.calls.filter((call) => call === "getState t1")).toHaveLength(2);
+});
+
+class RetryBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? (
+      <button onClick={() => this.setState({ failed: false })}>retry</button>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+it("throws a thread that fails to load to the error boundary after one read, and reads it again on a later retry", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const getState = server.client.threads.getState.bind(server.client.threads);
+  let reads = 0;
+  server.client.threads.getState = ((threadId: string) => {
+    reads += 1;
+    return reads === 1
+      ? Promise.reject(new Error("unavailable"))
+      : getState(threadId);
+  }) as typeof getState;
+  const Count = suspenseCount(server);
+  const screen = await render(
+    <RetryBoundary>
+      <Suspense fallback={<span>loading</span>}>
+        <Count name="chat" />
+      </Suspense>
+    </RetryBoundary>
+  );
+  await expect.element(screen.getByText("retry")).toBeVisible();
+  expect(reads).toBe(1);
+
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  await screen.getByText("retry").click();
+
+  await expect.element(screen.getByText("chat 1")).toBeVisible();
+  expect(reads).toBe(2);
+  consoleError.mockRestore();
+});
+
+it("keeps a shared thread's engine until the last useSuspenseStream on it unmounts", async () => {
+  const dispose = vi.spyOn(StreamOrchestrator.prototype, "dispose");
+  const server = fakeServer({ t1: { messages: [human("h1", "hi")] } });
+  const Count = suspenseCount(server);
+  const screen = await render(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" />
+      <Count name="list" />
+    </Suspense>
+  );
+  await expect.element(screen.getByText("list 1")).toBeVisible();
+
+  await screen.rerender(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" />
+    </Suspense>
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(dispose).not.toHaveBeenCalled();
+
+  screen.unmount();
+  await expect.poll(() => dispose.mock.calls.length).toBe(1);
+  dispose.mockRestore();
+});
+
+it("moves one of two useSuspenseStream hooks sharing a thread to another thread on its own", async () => {
+  const server = fakeServer({
+    t1: { messages: [human("h1", "hi")] },
+    t2: { messages: [human("h2", "hey"), ai("a2", "hello")] },
+  });
+  const Count = suspenseCount(server);
+  const screen = await render(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" />
+      <Count name="list" />
+    </Suspense>
+  );
+  await expect.element(screen.getByText("list 1")).toBeVisible();
+
+  await screen.rerender(
+    <Suspense fallback={<span>loading</span>}>
+      <Count name="header" />
+      <Count name="list" threadId="t2" />
+    </Suspense>
+  );
+
+  await expect.element(screen.getByText("list 2")).toBeVisible();
+  await expect.element(screen.getByText("header 1")).toBeVisible();
 });
 
 it("joins a thread's running run once when a sibling suspends on first mount", async () => {

@@ -179,6 +179,12 @@ A custom transport only streams runs, so it can't load a saved thread (see [What
 - **2.0:** it throws when the thread fails to load. A run's error stays in `error`, so the conversation stays on screen.
 - **Back:** `if (stream.error) throw stream.error;` in your component.
 
+### `useSuspenseStream` calls on one thread share a stream
+
+- **1.x:** each call had its own stream. Calls on one thread shared only its first read.
+- **2.0:** calls that mount on one thread while it loads share its read and one stream, which takes the options of the call that rendered last.
+- **Back:** give each call its own `client`.
+
 ### A server render reads no thread
 
 - **1.x:** a server render, in Next.js and the like, read the thread on the server, without the user's cookies or auth.

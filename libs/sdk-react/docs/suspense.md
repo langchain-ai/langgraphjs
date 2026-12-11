@@ -45,7 +45,7 @@ function Chat({ threadId }: { threadId: string | null }) {
 }
 ```
 
-The thread is read once, also when the component suspends before it mounts.
+The thread is read once, also when the component suspends before it mounts. Components that mount on one thread while it loads share that read and one stream, so give them the same options. A component with its own `client` gets its own stream.
 
 ## What it returns
 

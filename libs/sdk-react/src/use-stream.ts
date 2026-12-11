@@ -291,6 +291,15 @@ export interface StreamBinding {
   readonly queue: "local" | "server";
   /** Whether a render that used it committed. */
   committed: boolean;
+  /** Whether a render showed its loaded thread, and so may still commit it. */
+  shown: boolean;
+  /** Whether more than one mounted hook uses it. */
+  readonly shared: boolean;
+  /**
+   * Activates the engine while any hook that uses it is mounted, since hooks
+   * that mount while one thread loads share its binding.
+   */
+  activate(): () => void;
   /** Read the thread, once: at the first client snapshot or effect. */
   start(): void;
   /** Show a thread, calling `onThreadId` when it's another. */
@@ -309,9 +318,12 @@ export function bindingOf(engine: StreamEngine): StreamBinding {
 }
 
 /**
- * @internal Bindings of first renders that suspended, by thread, for their
- * retry: React drops a suspended first render's refs, and a new engine would
- * read the thread again.
+ * @internal Bindings of first renders that suspended, by thread, until a
+ * render that uses one commits: React drops a suspended first render's refs,
+ * and a new engine would read the thread again. Every first render of the
+ * thread takes it until then, so hooks that suspend on one thread together
+ * render together when it loads, and React's retry of a render that threw a
+ * failed load throws it again instead of reading the thread again.
  */
 export const suspendedBindings = new Map<string, StreamBinding>();
 
@@ -643,6 +655,8 @@ function createBinding(
     return snapshot;
   };
 
+  let activations = 0;
+  let release: (() => void) | undefined;
   const binding: StreamBinding = {
     deps,
     latest,
@@ -652,6 +666,21 @@ function createBinding(
     tools,
     queue: transport != null ? "local" : (options.queue ?? "server"),
     committed: false,
+    shown: false,
+    get shared() {
+      return activations > 1;
+    },
+    activate() {
+      activations += 1;
+      if (activations === 1) release = engine.activate();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        activations -= 1;
+        if (activations === 0) release?.();
+      };
+    },
     hydrate,
     subscribe(listener) {
       const unsubscribe = [
@@ -775,14 +804,16 @@ export function useStreamBinding(
   const deps = depsOf(options);
   if (
     ref.current == null ||
-    deps.some((dep, i) => dep !== ref.current!.deps[i])
+    deps.some((dep, i) => dep !== ref.current!.deps[i]) ||
+    // A shared binding stays on its thread for the other hooks.
+    (ref.current.shared &&
+      (options.threadId ?? null) !== (ref.current.engine.threadId ?? null))
   ) {
     const kept =
       ref.current == null && suspenseKey != null
         ? suspendedBindings.get(suspenseKey)
         : undefined;
-    if (kept != null && kept.deps[0] === options.client) {
-      suspendedBindings.delete(suspenseKey!);
+    if (kept != null) {
       kept.deps = deps;
       ref.current = kept;
     } else {
@@ -795,8 +826,11 @@ export function useStreamBinding(
 
   useEffect(() => {
     binding.committed = true;
-    return engine.activate();
-  }, [binding, engine]);
+    if (suspenseKey != null && suspendedBindings.get(suspenseKey) === binding) {
+      suspendedBindings.delete(suspenseKey);
+    }
+    return binding.activate();
+  }, [binding, suspenseKey]);
 
   useEffect(() => {
     // After hydration this effect comes before the first client snapshot.

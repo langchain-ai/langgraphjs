@@ -35,6 +35,24 @@ export type AnySuspenseStream = Omit<
   readonly isStreaming: boolean;
 };
 
+const clientIds = new WeakMap<object, number>();
+let clientCount = 0;
+
+/**
+ * Hooks on one thread over different clients would each replace the other's
+ * suspended binding, and suspend again on every retry.
+ */
+function clientIdOf(client: object | undefined): number | undefined {
+  if (client == null) return undefined;
+  let id = clientIds.get(client);
+  if (id == null) {
+    clientCount += 1;
+    id = clientCount;
+    clientIds.set(client, id);
+  }
+  return id;
+}
+
 /**
  * {@link useStream} for Suspense: suspends while the thread loads, and
  * throws a failed load to the nearest error boundary. A run's error stays in
@@ -64,7 +82,12 @@ export function useSuspenseStream<
   const key =
     options.threadId == null
       ? undefined
-      : JSON.stringify([options.apiUrl, options.assistantId, options.threadId]);
+      : JSON.stringify([
+          clientIdOf(options.client),
+          options.apiUrl,
+          options.assistantId,
+          options.threadId,
+        ]);
   const { binding, stream } = useStreamBinding(
     options as UseStreamOptions,
     key
@@ -84,12 +107,14 @@ export function useSuspenseStream<
     if (key != null && !binding.committed) {
       suspendedBindings.set(key, binding);
       // A render that never retries, its tree unmounted, leaves the binding:
-      // stale for a later mount, and an engine that never activates.
+      // stale for a later mount, and an engine that never activates. One a
+      // render showed may still commit, so it isn't disposed: an engine holds
+      // nothing open before its first activation.
       void stream.hydrationPromise.then(() =>
         setTimeout(() => {
           if (suspendedBindings.get(key) === binding) {
             suspendedBindings.delete(key);
-            binding.engine.dispose();
+            if (!binding.shown) binding.engine.dispose();
           }
         }, 1_000)
       );
@@ -101,6 +126,7 @@ export function useSuspenseStream<
     // eslint-disable-next-line no-instanceof/no-instanceof
     throw loadError instanceof Error ? loadError : new Error(String(loadError));
   }
+  binding.shown = true;
   const {
     isLoading,
     isThreadLoading: _isThreadLoading,
