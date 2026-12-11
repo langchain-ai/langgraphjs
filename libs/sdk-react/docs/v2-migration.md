@@ -16,7 +16,7 @@ This page lists every change a 1.x app may notice, and how to get 1.x's behavior
 
 ## Before you upgrade
 
-**The SDK.** 2.0 depends on the exact `@langchain/langgraph-sdk` version it was released with (1.16 or later). If your app imports the SDK too, use that version.
+**The SDK.** 2.0 depends on the exact `@langchain/langgraph-sdk` version it was released with (2.0.0 pins 1.18.0). If your app imports the SDK too, use that version.
 
 **The server.** 2.0 works with any Agent Server, `langgraph dev` included. Its full behavior needs Agent Server 0.19 or later:
 
@@ -94,6 +94,8 @@ Use the [selector hooks](./selectors.md).
 ### Custom adapters
 
 `AgentServerAdapter`, `HttpAgentServerAdapter`, `HttpAgentServerAdapterOptions` and `CustomAdapterOptions` are gone. A custom backend passes `transport: { stream(payload) }`, to `useStream` or `StreamProvider`, and returns the same stream the Agent Server sends. `CustomTransportOptions` types those options, and `StreamProviderCustomProps` the provider's. See [Custom transports](./custom-transport.md).
+
+A custom transport only streams runs, so it can't load a saved thread (see [What needs an Agent Server](./custom-transport.md#what-needs-an-agent-server)). If your adapter also loaded threads from your server, through 1.x's `state` route, have your server answer the routes `useStream` calls, listed under [Behind a proxy](./transports.md#behind-a-proxy), and pass `apiUrl` instead of a transport.
 
 ### `getThread()`
 
