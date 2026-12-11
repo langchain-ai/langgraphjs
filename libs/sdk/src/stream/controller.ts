@@ -246,6 +246,12 @@ export type {
  * @typeParam StateType - Shape of the graph state exposed on `values`.
  * @typeParam InterruptType - Shape of protocol interrupt payloads.
  * @typeParam ConfigurableType - Shape of `config.configurable` accepted by submit.
+ *
+ * @deprecated Runs on `client.threads.stream()`, and is removed with the
+ * `@langchain/langgraph-sdk/stream` entry in the next major. Use
+ * `StreamOrchestrator` from `@langchain/langgraph-sdk/ui`, which streams
+ * with `client.runs.stream()`. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class StreamController<
   StateType extends object = Record<string, unknown>,

@@ -70,6 +70,12 @@ export interface HttpAgentServerAdapterOptions {
   webSocketFactory?: (url: string) => WebSocket;
 }
 
+/**
+ * @deprecated A transport for `client.threads.stream()`, removed with it in
+ * the next major. Use `client.runs.stream()` against an Agent Server, or
+ * `FetchStreamTransport` from `@langchain/langgraph-sdk/ui` for a backend of
+ * your own. See https://docs.langchain.com/oss/javascript/migrate/event-streaming
+ */
 export class HttpAgentServerAdapter implements AgentServerAdapter {
   threadId: string;
 

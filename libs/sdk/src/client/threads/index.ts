@@ -506,10 +506,21 @@ export class ThreadsClient<
    *   transport: "websocket",
    * });
    * ```
+   *
+   * @deprecated Removed in the next major. Use `client.runs.stream()` to
+   * start a run and stream it, `client.runs.joinStream()` to join a run's
+   * stream, and `client.threads.joinStream()` to follow a thread. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   stream<TExtensions extends Record<string, unknown> = Record<string, unknown>>(
     options: ThreadStreamOptions
   ): ThreadStream<TExtensions>;
+  /**
+   * @deprecated Removed in the next major. Use `client.runs.stream()` to
+   * start a run and stream it, `client.runs.joinStream()` to join a run's
+   * stream, and `client.threads.joinStream()` to follow a thread. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   stream<TExtensions extends Record<string, unknown> = Record<string, unknown>>(
     threadId: string,
     options: ThreadStreamOptions

@@ -16,6 +16,14 @@
  *
  * See `libs/sdk-react/useStream.md` for the React binding
  * design and the intended migration path from `useStream`.
+ *
+ * @deprecated The `@langchain/langgraph-sdk/stream` entry runs on
+ * `client.threads.stream()` and is removed in the next major. Use
+ * `StreamOrchestrator` from `@langchain/langgraph-sdk/ui`, which streams
+ * with `client.runs.stream()`. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+ *
+ * @module
  */
 export type {
   AgentTypeConfigLike,
