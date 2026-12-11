@@ -39,6 +39,10 @@ function getMessageStreamKey(data: MessagesEventData): string {
  *   are processed; all others are skipped.
  * @returns A `StreamTransformer` whose projection contains the `messages`
  *   async iterable.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createMessagesTransformer(
   path: Namespace,

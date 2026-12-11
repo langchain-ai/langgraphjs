@@ -39,6 +39,10 @@ import type { StreamChannel } from "../stream-channel.js";
  *
  * @typeParam TStream - Concrete stream handle type produced by the
  *   configured factory (e.g. `SubgraphRunStream`).
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface SubgraphDiscoveryProjection<
   TStream extends StreamHandle = StreamHandle,
@@ -62,6 +66,10 @@ export interface SubgraphDiscoveryProjection<
 
 /**
  * Configuration for {@link createSubgraphDiscoveryTransformer}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface SubgraphDiscoveryTransformerOptions<
   TStream extends StreamHandle = StreamHandle,
@@ -105,6 +113,10 @@ export interface SubgraphDiscoveryTransformerOptions<
  * @param startAt - Zero-based index into the discovery log to begin
  *   from.
  * @returns An async iterable of stream handles.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function filterSubgraphHandles<
   TStream extends StreamHandle = StreamHandle,
@@ -159,6 +171,10 @@ export function filterSubgraphHandles<
  * @returns A native transformer that populates
  *   {@link StreamMux._discoveries} and exposes a root-scoped
  *   `subgraphs` iterable via its projection.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createSubgraphDiscoveryTransformer<
   TStream extends StreamHandle = StreamHandle,

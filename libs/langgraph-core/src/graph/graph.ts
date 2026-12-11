@@ -94,15 +94,17 @@ type CompiledGraphTypeStreamTransformers<Spec> = Spec extends {
 /**
  * Convenience type for referencing a compiled graph by named type slots.
  *
+ * The `streamTransformers` slot is deprecated. Stream transformers will be
+ * removed with event streaming in `@langchain/langgraph` 2.0. Write custom
+ * data with `config.writer` and read it with `graph.stream()` and
+ * `streamMode: "custom"` instead. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+ *
  * @example
  * ```ts
  * type MyCompiledGraph = CompiledGraphType<{
  *   state: State;
  *   update: Update;
- *   streamTransformers: [
- *     StreamTransformer<Extensions>,
- *     StreamTransformer<MoreExtensions>,
- *   ];
  * }>;
  * ```
  */
@@ -538,6 +540,11 @@ export class Graph<
      * Stream transformer factories baked into the compiled graph.  These run
      * automatically for every `streamEvents(..., { version: "v3" })` call,
      * before any call-site transformers.
+     *
+     * @deprecated Stream transformers will be removed with event streaming in
+     * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+     * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+     * https://docs.langchain.com/oss/javascript/migrate/event-streaming
      */
     transformers?: TTransformers;
   } = {}): CompiledGraph<
@@ -732,6 +739,12 @@ export class CompiledGraph<
     this.builder = builder;
   }
 
+  /**
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override withConfig<
     const TTransformers extends ReadonlyArray<() => StreamTransformer<any>> =
       [],

@@ -15,6 +15,10 @@ import type { ValuesTransformerProjection } from "./types.js";
  * @param path - Namespace prefix to match against incoming events.
  * @returns A `StreamTransformer` whose projection contains the internal
  *   `_valuesLog` local channel.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createValuesTransformer(
   path: Namespace
