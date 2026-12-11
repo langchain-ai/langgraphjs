@@ -12,6 +12,7 @@ import { serialiseAsDict } from "../../utils/serde.mjs";
 import { jsonExtra } from "../../utils/hono.mjs";
 import { RunProtocolSession } from "../../protocol/session/index.mjs";
 import { PROTOCOL_STREAM_RUN_KEY } from "../../protocol/constants.mjs";
+import { warnDeprecatedRoute } from "../../protocol/deprecation.mjs";
 import { isKeyedByInterruptId } from "../../command.mjs";
 import {
   forkCheckpointId,
@@ -81,6 +82,9 @@ export async function replayQueuedEvents(
     await write(events[cursor++]);
   }
 }
+
+// No GET /threads/:thread_id/stream on the embed server, so clients rejoin a run.
+const REJOIN_ROUTE = "GET /threads/:thread_id/runs/:run_id/stream";
 
 /**
  * Register thread-centric v2 protocol routes on an embed server Hono app.
@@ -504,6 +508,7 @@ export function registerProtocolRoutes(
 
   api.post(
     "/threads/:thread_id/commands",
+    warnDeprecatedRoute("POST /threads/:thread_id/commands", REJOIN_ROUTE),
     zValidator("param", ThreadIdSchema),
     zValidator("json", ProtocolCommandSchema),
     async (c) => {
@@ -516,6 +521,7 @@ export function registerProtocolRoutes(
 
   api.post(
     "/threads/:thread_id/stream/events",
+    warnDeprecatedRoute("POST /threads/:thread_id/stream/events", REJOIN_ROUTE),
     zValidator("param", ThreadIdSchema),
     zValidator("json", EventsFilterSchema),
     async (c) => {
@@ -582,6 +588,10 @@ export function registerProtocolRoutes(
   if (upgradeWebSocket != null) {
     api.get(
       "/threads/:thread_id/stream/events",
+      warnDeprecatedRoute(
+        "GET /threads/:thread_id/stream/events (WebSocket)",
+        REJOIN_ROUTE
+      ),
       zValidator("param", ThreadIdSchema),
       upgradeWebSocket((c: any) => {
         const { thread_id } = c.req.valid("param");
