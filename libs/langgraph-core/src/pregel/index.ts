@@ -206,6 +206,20 @@ function protocolEventsToEventStream(run: AsyncIterable<ProtocolEvent>) {
   });
 }
 
+let streamEventsV3Warned = false;
+
+function warnStreamEventsV3Deprecated() {
+  if (streamEventsV3Warned) return;
+  streamEventsV3Warned = true;
+  console.warn(
+    'streamEvents({ version: "v3" }) was called on a graph in this process. ' +
+      "Event streaming is deprecated and will be removed in @langchain/langgraph 2.0. " +
+      "If your code makes this call, use graph.stream() with streamMode instead. " +
+      "If a server makes it for a client, move that client off event streaming. " +
+      "See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+  );
+}
+
 /**
  * Utility class for working with channels in the Pregel system.
  * Provides static methods for subscribing to channels and writing to them.
@@ -594,6 +608,11 @@ export class Pregel<
    * Stream reducer factories registered at compile time.  These run
    * automatically for every `streamEvents(..., { version: "v3" })` call,
    * before any call-site transformers.
+   *
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   streamTransformers: TStreamTransformers;
 
@@ -658,23 +677,10 @@ export class Pregel<
   }
 
   /**
-   * Creates a new instance of the Pregel graph with updated configuration.
-   * This method follows the immutable pattern - instead of modifying the current instance,
-   * it returns a new instance with the merged configuration.
-   *
-   * @example
-   * ```typescript
-   * // Create a new instance with debug enabled
-   * const debugGraph = graph.withConfig({ debug: true });
-   *
-   * // Create a new instance with a specific thread ID
-   * const threadGraph = graph.withConfig({
-   *   configurable: { thread_id: "123" }
-   * });
-   * ```
-   *
-   * @param config - The configuration to merge with the current configuration
-   * @returns A new Pregel instance with the merged configuration
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   override withConfig<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -698,6 +704,25 @@ export class Pregel<
     readonly [...TStreamTransformers, ...TTransformers]
   >;
 
+  /**
+   * Creates a new instance of the Pregel graph with updated configuration.
+   * This method follows the immutable pattern - instead of modifying the current instance,
+   * it returns a new instance with the merged configuration.
+   *
+   * @example
+   * ```typescript
+   * // Create a new instance with debug enabled
+   * const debugGraph = graph.withConfig({ debug: true });
+   *
+   * // Create a new instance with a specific thread ID
+   * const threadGraph = graph.withConfig({
+   *   configurable: { thread_id: "123" }
+   * });
+   * ```
+   *
+   * @param config - The configuration to merge with the current configuration
+   * @returns A new Pregel instance with the merged configuration
+   */
   override withConfig(
     config: PregelOptions<Nodes, Channels, ContextType>
   ): this;
@@ -2378,6 +2403,11 @@ export class Pregel<
 
   /**
    * @inheritdoc
+   *
+   * @deprecated Event streaming (`version: "v3"`) will be removed in
+   * `@langchain/langgraph` 2.0. Use `graph.stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   override streamEvents<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2394,6 +2424,12 @@ export class Pregel<
     >
   ): Promise<IterableReadableStream<Uint8Array>>;
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) will be removed in
+   * `@langchain/langgraph` 2.0. Use `graph.stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const TTransformers extends ReadonlyArray<() => StreamTransformer<any>> =
@@ -2441,6 +2477,7 @@ export class Pregel<
         | IterableReadableStream<Uint8Array>
       > {
     if (options.version === "v3") {
+      warnStreamEventsV3Deprecated();
       return this.#streamEventsV3(
         input,
         options as StreamEventsV3Options<Nodes, Channels, ContextType, []>
