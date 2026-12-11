@@ -74,7 +74,10 @@ export interface HttpAgentServerAdapterOptions {
  * @deprecated A transport for `client.threads.stream()`, removed with it in
  * the next major. Use `client.runs.stream()` against an Agent Server, or
  * `FetchStreamTransport` from `@langchain/langgraph-sdk/ui` for a backend of
- * your own. See https://docs.langchain.com/oss/javascript/migrate/event-streaming
+ * your own. `@langchain/react`, `@langchain/vue`, `@langchain/svelte` and
+ * `@langchain/angular` 1.x export it as a custom transport: move React to
+ * 2.0, and Vue, Svelte or Angular to their 0.4 line (npm tag `lts`). See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class HttpAgentServerAdapter implements AgentServerAdapter {
   threadId: string;

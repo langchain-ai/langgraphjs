@@ -20,7 +20,10 @@
  * @deprecated The `@langchain/langgraph-sdk/stream` entry runs on
  * `client.threads.stream()` and is removed in the next major. Use
  * `StreamOrchestrator` from `@langchain/langgraph-sdk/ui`, which streams
- * with `client.runs.stream()`. See
+ * with `client.runs.stream()`. Apps on `@langchain/react`, `@langchain/vue`,
+ * `@langchain/svelte` or `@langchain/angular` 1.x run on it through the
+ * framework package: move React to 2.0, and Vue, Svelte or Angular to their
+ * 0.4 line (npm tag `lts`). See
  * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  *
  * @module
