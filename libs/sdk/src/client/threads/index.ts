@@ -27,6 +27,8 @@ import { ProtocolSseTransportAdapter } from "../stream/transport/http.js";
 import { ProtocolWebSocketTransportAdapter } from "../stream/transport/websocket.js";
 import type { TransportAdapter } from "../stream/transport.js";
 
+let warnedThreadsStream = false;
+
 export class ThreadsClient<
   TStateType = DefaultValues,
   TUpdateType = TStateType,
@@ -529,6 +531,12 @@ export class ThreadsClient<
     threadIdOrOptions: string | ThreadStreamOptions,
     maybeOptions?: ThreadStreamOptions
   ): ThreadStream<TExtensions> {
+    if (!warnedThreadsStream) {
+      warnedThreadsStream = true;
+      console.warn(
+        "@langchain/langgraph-sdk: client.threads.stream() is deprecated and will be removed in the next major. Use client.runs.stream() to start a run and stream it, client.runs.joinStream() to join a run's stream, or client.threads.joinStream() to follow a thread. See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+      );
+    }
     const { threadId, options } =
       typeof threadIdOrOptions === "string"
         ? {
