@@ -48,9 +48,13 @@ export function isLegacySubagentNamespace(
 }
 
 /**
- * True when the namespace itself is a concrete tool execution namespace.
+ * True when the namespace itself is a concrete tool execution namespace
+ * (`["tools:<id>"]` or a concurrent dispatch sibling `["tools:<id>", "<index>"]`).
  */
 export function isConcreteToolNamespace(namespace: readonly string[]): boolean {
   const last = namespace.at(-1);
-  return last != null && isToolNamespaceSegment(last);
+  if (last == null) return false;
+  if (isToolNamespaceSegment(last)) return true;
+  const prev = namespace.at(-2);
+  return prev != null && isToolNamespaceSegment(prev) && /^\d+$/.test(last);
 }

@@ -533,6 +533,93 @@ describe("SubagentDiscovery", () => {
     ]);
   });
 
+  it("binds concurrent subagents from one tool node across numeric suffix namespaces", () => {
+    const discovery = new SubagentDiscovery();
+
+    discovery.push(
+      toolEvent({
+        event: "tool-started",
+        tool_call_id: "call_a",
+        tool_name: "task",
+        input: { description: "fact a", subagent_type: "worker" },
+      })
+    );
+    discovery.push(
+      toolEvent({
+        event: "tool-started",
+        tool_call_id: "call_b",
+        tool_name: "task",
+        input: { description: "fact b", subagent_type: "worker" },
+      })
+    );
+    discovery.push(
+      toolEvent({
+        event: "tool-started",
+        tool_call_id: "call_c",
+        tool_name: "task",
+        input: { description: "fact c", subagent_type: "worker" },
+      })
+    );
+
+    discovery.push({
+      type: "event",
+      method: "values",
+      params: {
+        namespace: ["tools:dispatcher"],
+        timestamp: Date.now(),
+        data: { messages: [{ type: "human", content: "fact a" }] },
+      },
+    } as ValuesEvent & Event);
+
+    discovery.push({
+      type: "event",
+      method: "values",
+      params: {
+        namespace: ["tools:dispatcher", "1"],
+        timestamp: Date.now() + 1,
+        data: { messages: [{ type: "human", content: "fact b" }] },
+      },
+    } as ValuesEvent & Event);
+
+    discovery.push({
+      type: "event",
+      method: "values",
+      params: {
+        namespace: ["tools:dispatcher", "2"],
+        timestamp: Date.now() + 2,
+        data: { messages: [{ type: "human", content: "fact c" }] },
+      },
+    } as ValuesEvent & Event);
+
+    // Subsequent events on the first subagent's namespace must not pull siblings back.
+    discovery.push({
+      type: "event",
+      method: "values",
+      params: {
+        namespace: ["tools:dispatcher"],
+        timestamp: Date.now() + 3,
+        data: {
+          messages: [
+            { type: "human", content: "fact a" },
+            { type: "ai", content: "answer a" },
+          ],
+        },
+      },
+    } as ValuesEvent & Event);
+
+    expect(discovery.snapshot.get("call_a")?.namespace).toEqual([
+      "tools:dispatcher",
+    ]);
+    expect(discovery.snapshot.get("call_b")?.namespace).toEqual([
+      "tools:dispatcher",
+      "1",
+    ]);
+    expect(discovery.snapshot.get("call_c")?.namespace).toEqual([
+      "tools:dispatcher",
+      "2",
+    ]);
+  });
+
   // Deepagents-style: the parent's task tool call uses an Anthropic id
   // (`toolu_*`), but the subagent's pregel execution emits at a
   // distinct `tools:<uuid>` namespace. The wire carries no explicit
