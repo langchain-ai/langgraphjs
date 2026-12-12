@@ -1,5 +1,11 @@
 # @langchain/langgraph-sdk
 
+## 1.18.1
+
+### Patch Changes
+
+- [#3583](https://github.com/langchain-ai/langgraphjs/pull/3583) [`a7fd11b`](https://github.com/langchain-ai/langgraphjs/commit/a7fd11b091b33a6cba8bbfc42a3938dca060053c) Thanks [@eliornl](https://github.com/eliornl)! - Deprecate `client.threads.stream()` in JSDoc, with the `ThreadStream` it returns, its transports (`ProtocolSseTransportAdapter`, `ProtocolWebSocketTransportAdapter` and `HttpAgentServerAdapter`), the `streamProtocol` client option and the `@langchain/langgraph-sdk/stream` entry with its `StreamController`. They keep working and are removed in the next major. Use `client.runs.stream()` to start a run and stream it, `client.runs.joinStream()` to join a run's stream, and `client.threads.joinStream()` to follow a thread. The SDK's README and docs now teach `client.runs.stream()`. See https://docs.langchain.com/oss/javascript/migrate/event-streaming
+
 ## 1.18.0
 
 ### Minor Changes
