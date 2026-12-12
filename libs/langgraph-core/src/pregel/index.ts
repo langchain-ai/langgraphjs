@@ -54,6 +54,7 @@ import {
   Command,
   CONFIG_KEY_CHECKPOINTER,
   CONFIG_KEY_NODE_FINISHED,
+  CONFIG_KEY_ABORT_SIGNALS,
   CONFIG_KEY_READ,
   CONFIG_KEY_SEND,
   CONFIG_KEY_STREAM,
@@ -96,7 +97,7 @@ import {
   tasksWithWrites,
 } from "./debug.js";
 import { mapInput, readChannels } from "./io.js";
-import { ensureDeltaMessageIds, PregelLoop } from "./loop.js";
+import { ensureMessageIds, PregelLoop } from "./loop.js";
 import { StreamMessagesHandler } from "./messages.js";
 import { StreamProtocolMessagesHandler } from "./messages-v2.js";
 import { PregelNode } from "./read.js";
@@ -124,6 +125,7 @@ import type {
   Durability,
   GetStateOptions,
   MultipleChannelSubscriptionOptions,
+  PregelAbortSignals,
   PregelExecutableTask,
   PregelInputType,
   PregelInterface,
@@ -143,6 +145,7 @@ import {
 import {
   _coerceToDict,
   combineAbortSignals,
+  getCallerAbortSignals,
   getNewChannelVersions,
   patchCheckpointMap,
   RetryPolicy,
@@ -201,6 +204,20 @@ function protocolEventsToEventStream(run: AsyncIterable<ProtocolEvent>) {
       }
     },
   });
+}
+
+let streamEventsV3Warned = false;
+
+function warnStreamEventsV3Deprecated() {
+  if (streamEventsV3Warned) return;
+  streamEventsV3Warned = true;
+  console.warn(
+    'streamEvents({ version: "v3" }) was called on a graph in this process. ' +
+      "Event streaming is deprecated and will be removed in @langchain/langgraph 2.0. " +
+      "If your code makes this call, use graph.stream() with streamMode instead. " +
+      "If a server makes it for a client, move that client off event streaming. " +
+      "See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+  );
 }
 
 /**
@@ -591,6 +608,11 @@ export class Pregel<
    * Stream reducer factories registered at compile time.  These run
    * automatically for every `streamEvents(..., { version: "v3" })` call,
    * before any call-site transformers.
+   *
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   streamTransformers: TStreamTransformers;
 
@@ -655,23 +677,10 @@ export class Pregel<
   }
 
   /**
-   * Creates a new instance of the Pregel graph with updated configuration.
-   * This method follows the immutable pattern - instead of modifying the current instance,
-   * it returns a new instance with the merged configuration.
-   *
-   * @example
-   * ```typescript
-   * // Create a new instance with debug enabled
-   * const debugGraph = graph.withConfig({ debug: true });
-   *
-   * // Create a new instance with a specific thread ID
-   * const threadGraph = graph.withConfig({
-   *   configurable: { thread_id: "123" }
-   * });
-   * ```
-   *
-   * @param config - The configuration to merge with the current configuration
-   * @returns A new Pregel instance with the merged configuration
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   override withConfig<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -695,6 +704,25 @@ export class Pregel<
     readonly [...TStreamTransformers, ...TTransformers]
   >;
 
+  /**
+   * Creates a new instance of the Pregel graph with updated configuration.
+   * This method follows the immutable pattern - instead of modifying the current instance,
+   * it returns a new instance with the merged configuration.
+   *
+   * @example
+   * ```typescript
+   * // Create a new instance with debug enabled
+   * const debugGraph = graph.withConfig({ debug: true });
+   *
+   * // Create a new instance with a specific thread ID
+   * const threadGraph = graph.withConfig({
+   *   configurable: { thread_id: "123" }
+   * });
+   * ```
+   *
+   * @param config - The configuration to merge with the current configuration
+   * @returns A new Pregel instance with the merged configuration
+   */
   override withConfig(
     config: PregelOptions<Nodes, Channels, ContextType>
   ): this;
@@ -799,7 +827,8 @@ export class Pregel<
    * A subgraph is a Pregel instance that is nested within a node of this graph.
    *
    * @deprecated Use getSubgraphsAsync instead. The async method will become the default in the next minor release.
-   * @param namespace - Optional namespace to filter subgraphs
+   * @param namespace - Yield only the subgraph at this exact namespace, such
+   *   as `parent|child` (without task IDs). A nested namespace needs `recurse`.
    * @param recurse - Whether to recursively get subgraphs of subgraphs
    * @returns Generator yielding tuples of [name, subgraph]
    */
@@ -809,9 +838,12 @@ export class Pregel<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): Generator<[string, Pregel<any, any>]> {
     for (const [name, node] of Object.entries(this.nodes)) {
-      // filter by prefix
+      // filter by the namespace's first segment, matched whole
       if (namespace !== undefined) {
-        if (!namespace.startsWith(name)) {
+        if (
+          namespace !== name &&
+          !namespace.startsWith(`${name}${CHECKPOINT_NAMESPACE_SEPARATOR}`)
+        ) {
           continue;
         }
       }
@@ -847,6 +879,8 @@ export class Pregel<
                 `${name}${CHECKPOINT_NAMESPACE_SEPARATOR}${subgraphName}`,
                 subgraph,
               ];
+              // one subgraph per namespace, even across several candidates
+              if (namespace !== undefined) return;
             }
           }
         }
@@ -858,7 +892,8 @@ export class Pregel<
    * Gets all subgraphs within this graph asynchronously.
    * A subgraph is a Pregel instance that is nested within a node of this graph.
    *
-   * @param namespace - Optional namespace to filter subgraphs
+   * @param namespace - Yield only the subgraph at this exact namespace, such
+   *   as `parent|child` (without task IDs). A nested namespace needs `recurse`.
    * @param recurse - Whether to recursively get subgraphs of subgraphs
    * @returns AsyncGenerator yielding tuples of [name, subgraph]
    */
@@ -937,18 +972,16 @@ export class Pregel<
       return undefined;
     }
     const recastNamespace = recastCheckpointNamespace(checkpointNamespace);
-    for await (const [name, subgraph] of this.getSubgraphsAsync(
+    for await (const [, subgraph] of this.getSubgraphsAsync(
       recastNamespace,
       true
     )) {
-      if (name === recastNamespace) {
-        return [
-          subgraph,
-          patchConfigurable(config, {
-            [CONFIG_KEY_CHECKPOINTER]: checkpointer,
-          }),
-        ];
-      }
+      return [
+        subgraph,
+        patchConfigurable(config, {
+          [CONFIG_KEY_CHECKPOINTER]: checkpointer,
+        }),
+      ];
     }
     return undefined;
   }
@@ -1682,7 +1715,7 @@ export class Pregel<
           );
         }
 
-        ensureDeltaMessageIds(specs, inputWrites as PendingWrite[]);
+        ensureMessageIds(specs, inputWrites as PendingWrite[]);
         // A DeltaChannel reads the writes stored on a checkpoint's ancestors,
         // not its own, so they go on the checkpoint this update builds on, as
         // a node's writes do.
@@ -1957,7 +1990,7 @@ export class Pregel<
         );
       }
 
-      for (const task of tasks) ensureDeltaMessageIds(specs, task.writes);
+      for (const task of tasks) ensureMessageIds(specs, task.writes);
       if (await editsOlderCheckpoint()) {
         for (const task of tasks) sealDeltaWrites(task.writes);
       } else {
@@ -2370,6 +2403,11 @@ export class Pregel<
 
   /**
    * @inheritdoc
+   *
+   * @deprecated Event streaming (`version: "v3"`) will be removed in
+   * `@langchain/langgraph` 2.0. Use `graph.stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   override streamEvents<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2386,6 +2424,12 @@ export class Pregel<
     >
   ): Promise<IterableReadableStream<Uint8Array>>;
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) will be removed in
+   * `@langchain/langgraph` 2.0. Use `graph.stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const TTransformers extends ReadonlyArray<() => StreamTransformer<any>> =
@@ -2433,6 +2477,7 @@ export class Pregel<
         | IterableReadableStream<Uint8Array>
       > {
     if (options.version === "v3") {
+      warnStreamEventsV3Deprecated();
       return this.#streamEventsV3(
         input,
         options as StreamEventsV3Options<Nodes, Channels, ContextType, []>
@@ -2441,12 +2486,25 @@ export class Pregel<
 
     const abortController = new AbortController();
 
+    // langchain-core wraps the signal with `AbortSignal.any`, which the runner
+    // can't unwrap, so leave out a parent task's signal here. The parent's
+    // cancellation still reaches the run through the inherited signal.
+    const inheritedSignal = (
+      getConfig()?.configurable?.[CONFIG_KEY_ABORT_SIGNALS] as
+        | PregelAbortSignals
+        | undefined
+    )?.externalAbortSignal;
+    const callerSignals =
+      inheritedSignal && options?.signal
+        ? getCallerAbortSignals(options.signal)
+        : [options?.signal];
+
     const config = {
       recursionLimit: this.config?.recursionLimit,
       ...options,
       // `_streamIterator` runs `ensureLangGraphConfig(this.config, options)`,
       // which merges callbacks.
-      signal: combineAbortSignals(options?.signal, abortController.signal)
+      signal: combineAbortSignals(...callerSignals, abortController.signal)
         .signal,
     };
 

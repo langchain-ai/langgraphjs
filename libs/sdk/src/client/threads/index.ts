@@ -10,6 +10,7 @@ import {
   ThreadSelectField,
   ThreadSortBy,
   ThreadState,
+  ThreadStateSelectField,
   ThreadStatus,
   ThreadValuesFilter,
 } from "../../schema.js";
@@ -40,7 +41,7 @@ export class ThreadsClient<
     threadId: string,
     options?: { signal?: AbortSignal; include?: string[] }
   ): Promise<Thread<ValuesType>> {
-    return this.fetch<Thread<ValuesType>>(
+    return this.request<Thread<ValuesType>>(
       `/threads/${encodePathSegment(threadId)}`,
       {
         params: {
@@ -73,7 +74,7 @@ export class ThreadsClient<
         ? { ttl: payload.ttl, strategy: "delete" as const }
         : payload?.ttl;
 
-    return this.fetch<Thread<TStateType>>(`/threads`, {
+    return this.request<Thread<TStateType>>(`/threads`, {
       method: "POST",
       json: {
         metadata: {
@@ -104,7 +105,7 @@ export class ThreadsClient<
     threadId: string,
     options?: { signal?: AbortSignal }
   ): Promise<Thread<TStateType>> {
-    return this.fetch<Thread<TStateType>>(
+    return this.request<Thread<TStateType>>(
       `/threads/${encodePathSegment(threadId)}/copy`,
       {
         method: "POST",
@@ -161,7 +162,7 @@ export class ThreadsClient<
         ? { ttl: payload.ttl, strategy: "delete" as const }
         : payload?.ttl;
 
-    return this.fetch<Thread | void>(
+    return this.request<Thread | void>(
       `/threads/${encodePathSegment(threadId)}`,
       {
         method: "PATCH",
@@ -183,7 +184,7 @@ export class ThreadsClient<
     threadId: string,
     options?: { signal?: AbortSignal }
   ): Promise<void> {
-    return this.fetch<void>(`/threads/${encodePathSegment(threadId)}`, {
+    return this.request<void>(`/threads/${encodePathSegment(threadId)}`, {
       method: "DELETE",
       signal: options?.signal,
     });
@@ -207,7 +208,7 @@ export class ThreadsClient<
       signal?: AbortSignal;
     }
   ): Promise<{ pruned_count: number }> {
-    return this.fetch<{ pruned_count: number }>("/threads/prune", {
+    return this.request<{ pruned_count: number }>("/threads/prune", {
       method: "POST",
       json: {
         thread_ids: threadIds,
@@ -236,7 +237,7 @@ export class ThreadsClient<
     extract?: Record<string, string>;
     signal?: AbortSignal;
   }): Promise<Thread<ValuesType>[]> {
-    return this.fetch<Thread<ValuesType>[]>("/threads/search", {
+    return this.request<Thread<ValuesType>[]>("/threads/search", {
       method: "POST",
       json: {
         metadata: query?.metadata ?? undefined,
@@ -268,7 +269,7 @@ export class ThreadsClient<
     status?: ThreadStatus;
     signal?: AbortSignal;
   }): Promise<number> {
-    return this.fetch<number>(`/threads/count`, {
+    return this.request<number>(`/threads/count`, {
       method: "POST",
       json: {
         metadata: query?.metadata ?? undefined,
@@ -283,36 +284,59 @@ export class ThreadsClient<
    * Get state for a thread.
    *
    * @param threadId ID of the thread.
+   * @param checkpoint Checkpoint (or checkpoint ID) to read the state at.
+   * @param options.select Fields to include in the response. Use
+   * `values.<key>` to return a single state key, which lets the server skip
+   * loading the rest of the state. Fields not selected are omitted from the
+   * response. Defaults to all fields.
    * @returns Thread state.
+   *
+   * @example
+   * ```ts
+   * const { values } = await client.threads.getState(threadId, undefined, {
+   *   select: ["values.messages"],
+   * });
+   * ```
    */
   async getState<ValuesType = TStateType>(
     threadId: string,
     checkpoint?: Checkpoint | string,
-    options?: { subgraphs?: boolean; signal?: AbortSignal }
+    options?: {
+      subgraphs?: boolean;
+      select?: ThreadStateSelectField[];
+      signal?: AbortSignal;
+    }
   ): Promise<ThreadState<ValuesType>> {
     if (checkpoint != null) {
       if (typeof checkpoint !== "string") {
-        return this.fetch<ThreadState<ValuesType>>(
+        return this.request<ThreadState<ValuesType>>(
           `/threads/${encodePathSegment(threadId)}/state/checkpoint`,
           {
             method: "POST",
-            json: { checkpoint, subgraphs: options?.subgraphs },
+            json: {
+              checkpoint,
+              subgraphs: options?.subgraphs,
+              select: options?.select,
+            },
             signal: options?.signal,
           }
         );
       }
 
       // deprecated
-      return this.fetch<ThreadState<ValuesType>>(
+      return this.request<ThreadState<ValuesType>>(
         `/threads/${encodePathSegment(threadId)}/state/${encodePathSegment(checkpoint)}`,
-        { params: { subgraphs: options?.subgraphs }, signal: options?.signal }
+        {
+          params: { subgraphs: options?.subgraphs, select: options?.select },
+          signal: options?.signal,
+        }
       );
     }
 
-    return this.fetch<ThreadState<ValuesType>>(
+    return this.request<ThreadState<ValuesType>>(
       `/threads/${encodePathSegment(threadId)}/state`,
       {
-        params: { subgraphs: options?.subgraphs },
+        params: { subgraphs: options?.subgraphs, select: options?.select },
         signal: options?.signal,
         // Coalesce concurrent identical reads (e.g. two controllers
         // hydrating the same thread on reconnect). Skipped automatically
@@ -338,7 +362,7 @@ export class ThreadsClient<
       signal?: AbortSignal;
     }
   ): Promise<Pick<Config, "configurable">> {
-    return this.fetch<Pick<Config, "configurable">>(
+    return this.request<Pick<Config, "configurable">>(
       `/threads/${encodePathSegment(threadId)}/state`,
       {
         method: "POST",
@@ -377,7 +401,7 @@ export class ThreadsClient<
       threadId = threadIdOrConfig;
     }
 
-    return this.fetch<void>(`/threads/${encodePathSegment(threadId)}/state`, {
+    return this.request<void>(`/threads/${encodePathSegment(threadId)}/state`, {
       method: "PATCH",
       json: { metadata },
       signal: options?.signal,
@@ -389,6 +413,9 @@ export class ThreadsClient<
    *
    * @param threadId ID of the thread.
    * @param options Additional options.
+   * @param options.select Fields to include in each state. Use
+   * `values.<key>` to return a single state key. Fields not selected are
+   * omitted from the response. Defaults to all fields.
    * @returns List of thread states.
    */
   async getHistory<ValuesType = TStateType>(
@@ -398,10 +425,11 @@ export class ThreadsClient<
       before?: Config;
       checkpoint?: Partial<Omit<Checkpoint, "thread_id">>;
       metadata?: Metadata;
+      select?: ThreadStateSelectField[];
       signal?: AbortSignal;
     }
   ): Promise<ThreadState<ValuesType>[]> {
-    return this.fetch<ThreadState<ValuesType>[]>(
+    return this.request<ThreadState<ValuesType>[]>(
       `/threads/${encodePathSegment(threadId)}/history`,
       {
         method: "POST",
@@ -410,6 +438,7 @@ export class ThreadsClient<
           before: options?.before,
           metadata: options?.metadata,
           checkpoint: options?.checkpoint,
+          select: options?.select,
         },
         signal: options?.signal,
         // `getHistory` is a read despite using POST — coalesce the
@@ -429,6 +458,7 @@ export class ThreadsClient<
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): AsyncGenerator<{ id?: string; event: StreamEvent; data: any }> {
+    const streamModes = [options?.streamMode ?? []].flat();
     yield* this.streamWithRetry({
       endpoint: `/threads/${encodePathSegment(threadId)}/stream`,
       method: "GET",
@@ -436,8 +466,12 @@ export class ThreadsClient<
       headers: options?.lastEventId
         ? { "Last-Event-ID": options.lastEventId }
         : undefined,
-      params: options?.streamMode
-        ? { stream_mode: options.streamMode }
+      params: streamModes.length
+        ? {
+            stream_mode: streamModes,
+            // Older servers read only `stream_modes`, as one comma-joined value.
+            stream_modes: streamModes.join(","),
+          }
         : undefined,
     });
   }
@@ -472,10 +506,21 @@ export class ThreadsClient<
    *   transport: "websocket",
    * });
    * ```
+   *
+   * @deprecated Removed in the next major. Use `client.runs.stream()` to
+   * start a run and stream it, `client.runs.joinStream()` to join a run's
+   * stream, and `client.threads.joinStream()` to follow a thread. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   stream<TExtensions extends Record<string, unknown> = Record<string, unknown>>(
     options: ThreadStreamOptions
   ): ThreadStream<TExtensions>;
+  /**
+   * @deprecated Removed in the next major. Use `client.runs.stream()` to
+   * start a run and stream it, `client.runs.joinStream()` to join a run's
+   * stream, and `client.threads.joinStream()` to follow a thread. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   stream<TExtensions extends Record<string, unknown> = Record<string, unknown>>(
     threadId: string,
     options: ThreadStreamOptions

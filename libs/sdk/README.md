@@ -21,22 +21,23 @@ pnpm add @langchain/langgraph-sdk @langchain/core
 import { Client } from "@langchain/langgraph-sdk";
 
 const client = new Client({ apiUrl: "http://localhost:2024" });
+const thread = await client.threads.create();
 
-// Open a thread-centric stream (the recommended way to stream).
-const thread = client.threads.stream({ assistantId: "my-agent" });
-
-await thread.run.start({
+const stream = client.runs.stream(thread.thread_id, "my-agent", {
   input: { messages: [{ role: "user", content: "hello" }] },
+  streamMode: ["messages-tuple", "values"],
 });
 
-for await (const message of thread.messages) {
-  for await (const token of message.text) {
-    process.stdout.write(token);
+for await (const chunk of stream) {
+  if (chunk.event === "messages") {
+    const [message] = chunk.data;
+    if (typeof message.content === "string") {
+      process.stdout.write(message.content);
+    }
+  } else if (chunk.event === "values") {
+    console.log("\nstate:", chunk.data);
   }
 }
-
-console.log(await thread.output);
-await thread.close();
 ```
 
 With no `apiUrl`, the SDK points at `http://localhost:2024` (the
@@ -44,47 +45,26 @@ default `langgraph dev` URL).
 
 ## What's in the SDK
 
-| Sub-client          | Purpose                                            | Docs                                                            |
-| ------------------- | -------------------------------------------------- | --------------------------------------------------------------- |
-| `client.threads`    | Create threads, manage state, and **stream** runs. | [Threads](./docs/threads.md) · [Streaming](./docs/streaming.md) |
-| `client.assistants` | CRUD for assistants (schemas, graphs, versions).   | [Assistants](./docs/assistants.md)                              |
-| `client.runs`       | Trigger / join / cancel runs without streaming.    | [Runs (legacy)](./docs/runs.md)                                 |
-| `client.crons`      | Schedule recurring runs.                           | [Crons](./docs/crons.md)                                        |
-| `client.store`      | Namespaced KV + semantic store.                    | [Store](./docs/store.md)                                        |
+| Sub-client          | Purpose                                            | Docs                                                         |
+| ------------------- | -------------------------------------------------- | ------------------------------------------------------------ |
+| `client.threads`    | Create threads, manage state, follow their runs.   | [Threads](./docs/threads.md)                                 |
+| `client.assistants` | CRUD for assistants (schemas, graphs, versions).   | [Assistants](./docs/assistants.md)                           |
+| `client.runs`       | Create, **stream**, join and cancel runs.          | [Runs](./docs/runs.md) · [Streaming](./docs/streaming.md)    |
+| `client.crons`      | Schedule recurring runs.                           | [Crons](./docs/crons.md)                                     |
+| `client.store`      | Namespaced KV + semantic store.                    | [Store](./docs/store.md)                                     |
 
 ### Streaming
 
-`client.threads.stream(...)` returns a [`ThreadStream`](./docs/streaming.md)
-with typed, lazy projections for every aspect of a run:
+`client.runs.stream(...)` starts a run and yields its events as they
+happen, in the stream modes you pick (`values`, `updates`,
+`messages-tuple`, `custom` and more). `client.runs.joinStream(...)`
+joins a run that is already going, and `client.threads.joinStream(...)`
+follows every run on a thread. See [Streaming](./docs/streaming.md).
 
-- `thread.messages` / `thread.toolCalls` — assembled chat output.
-- `thread.values` / `thread.output` — graph state and final answer.
-- `thread.interrupts` / `thread.interrupted` — human-in-the-loop.
-- `thread.subgraphs` / `thread.subagents` — nested / deep-agent work.
-- `thread.extensions.<name>` — typed custom server projections.
-- `thread.audio` / `thread.images` / `thread.video` / `thread.files`
-  — media.
-
-> **Deprecated.** The generator-based streaming APIs on
-> `client.runs.*` (`stream`, `joinStream`) and `client.threads.joinStream`
-> are preserved for backwards compatibility only. New code should use
-> `client.threads.stream(...)`. See
-> [Runs (legacy)](./docs/runs.md) for migration guidance.
-
-### Transports
-
-Streaming defaults to Server-Sent Events (SSE) over HTTP. You can
-switch to WebSocket per-call or globally, or plug in a custom
-`AgentServerAdapter`:
-
-```ts
-const thread = client.threads.stream({
-  assistantId: "my-agent",
-  transport: "websocket",
-});
-```
-
-See [Transports](./docs/transports.md) for full details.
+> **Deprecated:** `client.threads.stream(...)` and the `ThreadStream`
+> it returns are removed in the next major, with their transports, the
+> `streamProtocol` option and the `@langchain/langgraph-sdk/stream`
+> entry. See the [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
 
 ## Framework adapters
 
@@ -109,11 +89,11 @@ The client code is organized into sub-client modules under
 | Path                 | Module                                                    |
 | -------------------- | --------------------------------------------------------- |
 | `client/assistants/` | `AssistantsClient`                                        |
-| `client/threads/`    | `ThreadsClient` (includes the v2 `stream(...)` primitive) |
-| `client/runs/`       | `RunsClient` (legacy streaming + CRUD)                    |
+| `client/threads/`    | `ThreadsClient` (with the deprecated `stream(...)`)       |
+| `client/runs/`       | `RunsClient` (streaming + CRUD)                           |
 | `client/crons/`      | `CronsClient`                                             |
 | `client/store/`      | `StoreClient`                                             |
-| `client/stream/`     | `ThreadStream`, assemblers, transports                    |
+| `client/stream/`     | `ThreadStream`, assemblers, transports (deprecated)       |
 | `client/base.ts`     | `BaseClient`, shared config & helpers                     |
 | `client/index.ts`    | Main `Client` class & re-exports                          |
 

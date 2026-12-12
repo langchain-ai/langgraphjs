@@ -1,5 +1,7 @@
 import type { StateSnapshot as LangGraphStateSnapshot } from "@langchain/langgraph";
 import { HTTPException } from "hono/http-exception";
+import { getDefaultProjectName } from "langsmith";
+import { isTracingEnabled } from "../utils/tracing.mjs";
 import { v7 as uuid7, v5 as uuid5 } from "@langchain/core/utils/uuid";
 import { handleAuthEvent, isAuthMatching } from "../auth/index.mjs";
 import type { AuthContext } from "../auth/index.mjs";
@@ -10,6 +12,7 @@ import { serializeError } from "../utils/serde.mjs";
 import { checkpointer } from "./checkpoint.mjs";
 import { FileSystemPersistence } from "./persist.mjs";
 import { store } from "./store.mjs";
+import { RunCancellation, isCancelAction } from "../utils/cancellation.mjs";
 import type {
   Metadata,
   ThreadStatus,
@@ -31,6 +34,7 @@ import type {
   RunsStreamRepo,
   ThreadsRepo,
   ThreadsStateRepo,
+  ThreadsStreamRepo,
 } from "./types.mjs";
 
 export class FileSystemOps implements Ops {
@@ -56,7 +60,10 @@ export class FileSystemOps implements Ops {
   }): Promise<void> {
     return this.conn.with((STORE) => {
       if (flags.runs) STORE.runs = {};
-      if (flags.threads) STORE.threads = {};
+      if (flags.threads) {
+        STORE.threads = {};
+        ThreadStreamManager.clear();
+      }
       if (flags.assistants) {
         STORE.assistants = Object.fromEntries(
           Object.entries(STORE.assistants).filter(
@@ -73,24 +80,28 @@ export class FileSystemOps implements Ops {
   }
 }
 
+type CheckpointMark = { checkpoint_id: string; attempt: number };
+
 class TimeoutError extends Error {}
 class AbortError extends Error {}
 
 class Queue {
+  // Never trimmed: each reader of a run reads it from its own cursor.
   private log: Message[] = [];
   private listeners: ((idx: number) => void)[] = [];
 
-  private nextId = 0;
-  private resumable = false;
-
-  constructor(options: { resumable: boolean }) {
-    this.resumable = options.resumable;
-  }
-
   push(item: Message) {
     this.log.push(item);
-    for (const listener of this.listeners) listener(this.nextId);
-    this.nextId += 1;
+    for (const listener of this.listeners) listener(this.log.length - 1);
+  }
+
+  findLast(
+    predicate: (message: Message) => boolean
+  ): [id: string, message: Message] | undefined {
+    for (let idx = this.log.length - 1; idx >= 0; idx -= 1) {
+      if (predicate(this.log[idx])) return [String(idx), this.log[idx]];
+    }
+    return undefined;
   }
 
   async get(options: {
@@ -98,28 +109,19 @@ class Queue {
     lastEventId?: string;
     signal?: AbortSignal;
   }): Promise<[id: string, message: Message]> {
-    if (this.resumable) {
-      const lastEventId = options.lastEventId;
+    const lastEventId = options.lastEventId;
 
-      // Generator stores internal state of the read head index,
-      let targetId = lastEventId != null ? +lastEventId + 1 : null;
-      if (
-        targetId == null ||
-        isNaN(targetId) ||
-        targetId < 0 ||
-        targetId >= this.log.length
-      ) {
-        targetId = null;
-      }
-
-      if (targetId != null) return [String(targetId), this.log[targetId]];
-    } else {
-      if (this.log.length) {
-        const nextId = this.nextId - this.log.length;
-        const nextItem = this.log.shift()!;
-        return [String(nextId), nextItem];
-      }
+    let targetId = lastEventId != null ? +lastEventId + 1 : null;
+    if (
+      targetId == null ||
+      isNaN(targetId) ||
+      targetId < 0 ||
+      targetId >= this.log.length
+    ) {
+      targetId = null;
     }
+
+    if (targetId != null) return [String(targetId), this.log[targetId]];
 
     let timeout: NodeJS.Timeout | undefined = undefined;
     let resolver: ((idx: number) => void) | undefined = undefined;
@@ -139,15 +141,7 @@ class Queue {
 
       this.listeners.push(resolver);
     })
-      .then((idx) => {
-        if (this.resumable) {
-          return [String(idx), this.log[idx]] as [string, Message];
-        }
-
-        const nextId = this.nextId - this.log.length;
-        const nextItem = this.log.shift()!;
-        return [String(nextId), nextItem] as [string, Message];
-      })
+      .then((idx) => [String(idx), this.log[idx]] as [string, Message])
       .finally(() => {
         this.listeners = this.listeners.filter((l) => l !== resolver);
         clearTimeout(timeout);
@@ -157,24 +151,48 @@ class Queue {
 }
 
 class CancellationAbortController extends AbortController {
-  abort(reason: "rollback" | "interrupt") {
-    super.abort(reason);
+  abort(reason?: unknown) {
+    // Only deliberate cancels carry the marker; any other reason (a timeout,
+    // an error from a custom caller) is passed through untouched so it is
+    // never traced as `cancelled`.
+    super.abort(isCancelAction(reason) ? new RunCancellation(reason) : reason);
   }
 }
 
-class StreamManagerImpl {
-  readers: Record<string, Queue> = {};
-  control: Record<string, CancellationAbortController> = {};
+// Long enough for a client that lost a finished run's stream, or reloaded its
+// page, to rejoin with Last-Event-ID and replay the rest.
+export const RUN_LOG_GRACE_MS = 120_000;
 
-  getQueue(
-    runId: string,
-    options: { ifNotFound: "create"; resumable: boolean }
-  ): Queue {
-    if (this.readers[runId] == null) {
-      this.readers[runId] = new Queue(options);
+class StreamManagerImpl {
+  readers = new Map<string, Queue>();
+  control: Record<string, CancellationAbortController> = {};
+  private expiry = new Map<string, NodeJS.Timeout>();
+
+  getQueue(runId: string): Queue {
+    let queue = this.readers.get(runId);
+    if (queue == null) {
+      queue = new Queue();
+      this.readers.set(runId, queue);
     }
 
-    return this.readers[runId];
+    return queue;
+  }
+
+  freeLater(runId: string) {
+    clearTimeout(this.expiry.get(runId));
+    this.expiry.set(
+      runId,
+      setTimeout(() => this.free(runId), RUN_LOG_GRACE_MS).unref()
+    );
+  }
+
+  free(runId: string) {
+    // A worker that still holds the run keeps publishing to its log, which is
+    // freed a grace period after the worker lets the run go.
+    if (this.isLocked(runId)) return;
+    clearTimeout(this.expiry.get(runId));
+    this.expiry.delete(runId);
+    this.readers.delete(runId);
   }
 
   getControl(runId: string) {
@@ -200,6 +218,206 @@ class StreamManagerImpl {
 }
 
 export const StreamManager = new StreamManagerImpl();
+
+const ttlSeconds = Number(process.env.RESUMABLE_STREAM_TTL_SECONDS);
+export const RESUMABLE_STREAM_TTL_MS = Math.min(
+  (Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 120) * 1000,
+  // setTimeout fires at once past this.
+  2 ** 31 - 1
+);
+
+// Thread event ids count up from the time this process started, in
+// microseconds, so a cursor from an earlier process, which can't have
+// published an event per microsecond, is either below them or above the
+// thread's last id.
+let nextThreadEventId = Date.now() * 1000;
+
+type ThreadEvent = { id?: string; event: string; data: unknown };
+
+class ThreadLog {
+  events: { id: number; event: string; data: unknown; expiresAt: number }[] =
+    [];
+  // How many events were dropped, which is the position of `events[0]`.
+  dropped = 0;
+  droppedId: number | undefined;
+  lastId: number | undefined;
+  closed = false;
+  // Counted from `read`, not from a reader's first pull, so the log can't go
+  // in between.
+  private readers = 0;
+  // An id below this is from an earlier process or an earlier log of the
+  // thread, so events after it may be gone.
+  private readonly firstId = nextThreadEventId;
+  private waiters = new Set<() => void>();
+  private expiry: NodeJS.Timeout | undefined;
+  private idle: NodeJS.Timeout | undefined;
+
+  constructor(private readonly onIdle: () => void) {}
+
+  push(event: string, data: unknown) {
+    clearTimeout(this.idle);
+    const id = nextThreadEventId++;
+    const expiresAt = Date.now() + RESUMABLE_STREAM_TTL_MS;
+    this.events.push({ id, event, data, expiresAt });
+    this.lastId = id;
+    this.expiry ??= setTimeout(
+      () => this.expire(),
+      RESUMABLE_STREAM_TTL_MS
+    ).unref();
+    this.wake();
+  }
+
+  private expire() {
+    const now = Date.now();
+    const kept = this.events.findIndex((event) => event.expiresAt > now);
+    const expired = this.events.splice(
+      0,
+      kept === -1 ? this.events.length : kept
+    );
+    this.dropped += expired.length;
+    this.droppedId = expired.at(-1)?.id ?? this.droppedId;
+    this.expiry = this.events.length
+      ? setTimeout(() => this.expire(), this.events[0].expiresAt - now).unref()
+      : undefined;
+    this.goIfIdle();
+  }
+
+  acquire() {
+    this.readers += 1;
+    clearTimeout(this.idle);
+  }
+
+  release() {
+    this.readers -= 1;
+    this.goIfIdle();
+  }
+
+  // An empty log nobody reads goes after a TTL, so a reader that left it can
+  // still resume from it without a gap until then, and a thread nobody
+  // streams any more doesn't keep one for good.
+  private goIfIdle() {
+    if (this.closed || this.events.length > 0 || this.readers > 0) return;
+    clearTimeout(this.idle);
+    this.idle = setTimeout(
+      () => this.onIdle(),
+      RESUMABLE_STREAM_TTL_MS
+    ).unref();
+  }
+
+  start(lastEventId: string | undefined): {
+    position: number;
+    gap?: "expired" | "unknown_id";
+  } {
+    const end = this.dropped + this.events.length;
+    if (lastEventId == null) return { position: end };
+
+    const id = lastEventId === "-" ? 0 : Number(lastEventId);
+    if (id <= 0) return { position: this.dropped };
+    if (id < this.firstId || (this.droppedId != null && id < this.droppedId)) {
+      return { position: this.dropped, gap: "expired" };
+    }
+    if (this.lastId == null || id > this.lastId) {
+      return { position: this.dropped, gap: "unknown_id" };
+    }
+    const after = this.events.findIndex((event) => event.id > id);
+    return { position: after === -1 ? end : this.dropped + after };
+  }
+
+  wait(signal: AbortSignal | undefined) {
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        this.waiters.delete(done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      this.waiters.add(done);
+      signal?.addEventListener("abort", done);
+    });
+  }
+
+  private wake() {
+    for (const waiter of this.waiters) waiter();
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.expiry);
+    clearTimeout(this.idle);
+    this.wake();
+  }
+}
+
+// A reader is a position in its thread's log, so it gets each event once and
+// in order however publishing interleaves with it, and an event dropped
+// before it got there becomes a gap.
+async function* followThreadLog(
+  log: ThreadLog,
+  start: ReturnType<ThreadLog["start"]>,
+  signal: AbortSignal | undefined
+): AsyncGenerator<ThreadEvent> {
+  try {
+    let { position } = start;
+    if (start.gap != null) yield { event: "gap", data: { reason: start.gap } };
+
+    while (!log.closed && !signal?.aborted) {
+      if (position < log.dropped) {
+        position = log.dropped;
+        yield { event: "gap", data: { reason: "expired" } };
+      } else if (position < log.dropped + log.events.length) {
+        const { id, event, data } = log.events[position - log.dropped];
+        position += 1;
+        yield { id: String(id), event, data };
+      } else {
+        await log.wait(signal);
+      }
+    }
+  } finally {
+    log.release();
+  }
+}
+
+class ThreadStreamManagerImpl {
+  logs = new Map<string, ThreadLog>();
+
+  private get(threadId: string) {
+    let log = this.logs.get(threadId);
+    if (log == null) {
+      const created = new ThreadLog(() => {
+        if (this.logs.get(threadId) === created) this.logs.delete(threadId);
+      });
+      log = created;
+      this.logs.set(threadId, log);
+    }
+    return log;
+  }
+
+  publish(threadId: string, event: string, data: unknown) {
+    this.get(threadId).push(event, data);
+  }
+
+  read(
+    threadId: string,
+    lastEventId: string | undefined,
+    signal: AbortSignal | undefined
+  ) {
+    const log = this.get(threadId);
+    const start = log.start(lastEventId);
+    log.acquire();
+    return followThreadLog(log, start, signal);
+  }
+
+  delete(threadId: string) {
+    this.logs.get(threadId)?.close();
+    this.logs.delete(threadId);
+  }
+
+  clear() {
+    for (const log of this.logs.values()) log.close();
+    this.logs.clear();
+  }
+}
+
+export const ThreadStreamManager = new ThreadStreamManagerImpl();
 
 const isObject = (value: unknown): value is Record<string, unknown> => {
   return typeof value === "object" && value !== null;
@@ -529,6 +747,7 @@ export class FileSystemAssistants implements AssistantsRepo {
         for (const thread of Object.values(STORE.threads)) {
           if (thread["metadata"]?.["assistant_id"] === assistant_id) {
             delete STORE.threads[thread["thread_id"]];
+            ThreadStreamManager.delete(thread["thread_id"]);
           }
         }
       }
@@ -664,10 +883,12 @@ export class FileSystemAssistants implements AssistantsRepo {
 export class FileSystemThreads implements ThreadsRepo {
   private readonly conn: FileSystemPersistence<Store>;
   public readonly state: ThreadsStateRepo;
+  public readonly stream: ThreadsStreamRepo;
 
   constructor(conn: FileSystemPersistence<Store>) {
     this.conn = conn;
     this.state = new FileSystemThreads.State(conn, this);
+    this.stream = new FileSystemThreads.Stream(conn);
   }
 
   async *search(
@@ -929,8 +1150,10 @@ export class FileSystemThreads implements ThreadsRepo {
       for (const run of Object.values(STORE.runs)) {
         if (run["thread_id"] === thread_id) {
           delete STORE.runs[run["run_id"]];
+          StreamManager.free(run["run_id"]);
         }
       }
+      ThreadStreamManager.delete(thread_id);
       checkpointer.delete(thread_id, null);
 
       return [thread.thread_id];
@@ -1277,7 +1500,67 @@ export class FileSystemThreads implements ThreadsRepo {
       return states;
     }
   };
+
+  private static Stream = class implements ThreadsStreamRepo {
+    private readonly conn: FileSystemPersistence<Store>;
+
+    constructor(conn: FileSystemPersistence<Store>) {
+      this.conn = conn;
+    }
+
+    async join(
+      threadId: string,
+      options: { lastEventId: string | undefined; signal?: AbortSignal },
+      auth: AuthContext | undefined
+    ) {
+      const [filters] = await handleAuthEvent(auth, "threads:read", {
+        thread_id: threadId,
+      });
+
+      if (filters != null) {
+        await this.conn.with((STORE) => {
+          const thread = STORE.threads[threadId];
+          if (thread == null || !isAuthMatching(thread["metadata"], filters)) {
+            throw new HTTPException(404, {
+              message: `Thread with ID ${threadId} not found`,
+            });
+          }
+        });
+      }
+
+      return ThreadStreamManager.read(
+        threadId,
+        options.lastEventId,
+        options.signal
+      );
+    }
+
+    async publish(payload: { threadId: string; event: string; data: unknown }) {
+      ThreadStreamManager.publish(
+        payload.threadId,
+        payload.event,
+        payload.data
+      );
+    }
+  };
 }
+
+// Each run picks its own start checkpoint. Kept on the thread, a fork's
+// checkpoint_id would make every later run on that thread fork from it again.
+const RUN_ONLY_CONFIGURABLE_KEYS = [
+  "checkpoint_id",
+  "checkpoint_ns",
+  "checkpoint_map",
+  "run_id",
+];
+
+const threadConfigurable = (
+  ...sources: RunnableConfig["configurable"][]
+): NonNullable<RunnableConfig["configurable"]> => {
+  const configurable = Object.assign({}, ...sources);
+  for (const key of RUN_ONLY_CONFIGURABLE_KEYS) delete configurable[key];
+  return configurable;
+};
 
 export class FileSystemRuns implements RunsRepo {
   private readonly conn: FileSystemPersistence<Store>;
@@ -1362,6 +1645,8 @@ export class FileSystemRuns implements RunsRepo {
           STORE.runs[runId].status = "running";
 
           yield { run, attempt: STORE.retry_counter[runId], signal };
+          // The worker is done with the run when it asks for the next one.
+          StreamManager.freeLater(runId);
         } finally {
           StreamManager.unlock(runId);
         }
@@ -1444,8 +1729,7 @@ export class FileSystemRuns implements RunsRepo {
             ...metadata,
           },
           config: Object.assign({}, assistant.config, config, {
-            configurable: Object.assign(
-              {},
+            configurable: threadConfigurable(
               assistant.config?.configurable,
               config?.configurable
             ),
@@ -1468,8 +1752,7 @@ export class FileSystemRuns implements RunsRepo {
             existingThread.config,
             config,
             {
-              configurable: Object.assign(
-                {},
+              configurable: threadConfigurable(
                 assistant.config?.configurable,
                 existingThread?.config?.configurable,
                 config?.configurable
@@ -1499,7 +1782,7 @@ export class FileSystemRuns implements RunsRepo {
       const configurable = Object.assign(
         {},
         assistant.config?.configurable,
-        existingThread?.config?.configurable,
+        threadConfigurable(existingThread?.config?.configurable),
         config?.configurable,
         {
           run_id: runId,
@@ -1521,13 +1804,28 @@ export class FileSystemRuns implements RunsRepo {
         metadata
       );
 
+      // A run that cancels the runs in flight replaces them, so refusing its
+      // answer would stop the agent mid-turn: it never resumes strictly.
+      const { strict_resume: strictResume, ...runKwargs } = kwargs;
+      const cancelsInflight =
+        (multitaskStrategy === "interrupt" ||
+          multitaskStrategy === "rollback") &&
+        inflightRuns.length > 0;
+
+      const projectName = configurable.langsmith_project;
       const newRun: Run = {
+        langsmith_session_name:
+          typeof projectName === "string" && projectName
+            ? projectName
+            : isTracingEnabled()
+              ? getDefaultProjectName()
+              : null,
         run_id: runId,
         thread_id: threadId!,
         assistant_id: assistantId,
         metadata: mergedMetadata,
         status: status,
-        kwargs: Object.assign({}, kwargs, {
+        kwargs: Object.assign({}, runKwargs, {
           config: Object.assign(
             {},
             assistant.config,
@@ -1539,6 +1837,7 @@ export class FileSystemRuns implements RunsRepo {
             typeof assistant.context !== "object" && assistant.context != null
               ? (assistant.context ?? kwargs.context)
               : Object.assign({}, assistant.context, kwargs.context),
+          ...(strictResume && !cancelsInflight ? { strict_resume: true } : {}),
         }),
         multitask_strategy: multitaskStrategy,
         created_at: new Date(now.valueOf() + afterSeconds * 1000),
@@ -1601,10 +1900,11 @@ export class FileSystemRuns implements RunsRepo {
 
       // Ends the run's open streams, which would otherwise wait out their
       // timeout and report the run as not found.
-      StreamManager.readers[run_id]?.push({
+      StreamManager.readers.get(run_id)?.push({
         topic: `run:${run_id}:control`,
         data: "done",
       });
+      StreamManager.free(run_id);
       if (thread_id != null) checkpointer.delete(thread_id, run_id);
       delete STORE.runs[run_id];
       return run.run_id;
@@ -1619,7 +1919,7 @@ export class FileSystemRuns implements RunsRepo {
     const runStream = this.stream.join(
       runId,
       threadId,
-      { ignore404: threadId == null, lastEventId: undefined },
+      { ignore404: threadId == null, lastEventId: "-1" },
       auth
     );
 
@@ -1644,8 +1944,8 @@ export class FileSystemRuns implements RunsRepo {
   }
 
   async join(runId: string, threadId: string, auth: AuthContext | undefined) {
-    // check if thread exists
-    await this.threads.get(threadId, auth);
+    const run = await this.get(runId, threadId, auth);
+    if (run == null) throw new HTTPException(404, { message: "Run not found" });
 
     const lastChunk = await this.wait(runId, threadId, auth);
     if (lastChunk != null) return lastChunk;
@@ -1690,6 +1990,9 @@ export class FileSystemRuns implements RunsRepo {
         control?.abort(options.action ?? "interrupt");
 
         if (run.status === "pending") {
+          // No worker will run it now, so free the log a join may have made.
+          if (control == null) StreamManager.freeLater(runId);
+
           if (control == null && run.kwargs.temporary) {
             // No worker will run it now, so nothing else deletes it, or its
             // temporary thread once no other run is left on it.
@@ -1806,6 +2109,8 @@ export class FileSystemRuns implements RunsRepo {
         signal?: AbortSignal;
         cancelOnDisconnect?: boolean;
         lastEventId: string | undefined;
+        checkpointId?: string;
+        checkRunAccess?: boolean;
       },
       auth: AuthContext | undefined
     ): AsyncGenerator<{
@@ -1818,12 +2123,7 @@ export class FileSystemRuns implements RunsRepo {
       const runs = this.runs;
 
       yield* conn.withGenerator(async function* (STORE) {
-        // TODO: what if we're joining an already completed run? Should we check before?
         const signal = options?.signal;
-        const queue = StreamManager.getQueue(runId, {
-          ifNotFound: "create",
-          resumable: options.lastEventId != null,
-        });
 
         const [filters] = await handleAuthEvent(auth, "threads:read", {
           thread_id: threadId,
@@ -1831,8 +2131,7 @@ export class FileSystemRuns implements RunsRepo {
 
         // TODO: consolidate into a single function
         if (filters != null && threadId != null) {
-          const thread = STORE.threads[threadId];
-          if (!isAuthMatching(thread["metadata"], filters)) {
+          if (!isAuthMatching(STORE.threads[threadId]?.metadata, filters)) {
             yield {
               event: "error",
               data: { error: "Error", message: "404: Thread not found" },
@@ -1841,7 +2140,56 @@ export class FileSystemRuns implements RunsRepo {
           }
         }
 
+        if (threadId != null && STORE.runs[runId]?.thread_id !== threadId) {
+          if (!options?.ignore404)
+            yield { event: "error", data: "Run not found" };
+          return;
+        }
+
+        // The requests that create a stateless run don't pass this: the run
+        // and its temporary thread can be deleted before their first read, and
+        // that thread's metadata comes from `threads:create_run`, which
+        // `threads:read` filters may not match.
+        if (options.checkRunAccess && filters != null) {
+          const run = STORE.runs[runId];
+          if (
+            run == null ||
+            !isAuthMatching(STORE.threads[run.thread_id]?.metadata, filters)
+          ) {
+            return;
+          }
+        }
+
+        // A run that has ended or is gone has nothing more for a join to
+        // read, and a log created for it might never be freed.
+        const status = STORE.runs[runId]?.status;
+        if (
+          !StreamManager.readers.has(runId) &&
+          status !== "pending" &&
+          status !== "running"
+        ) {
+          return;
+        }
+        const queue = StreamManager.getQueue(runId);
+
         let lastEventId = options?.lastEventId;
+        if (
+          options.checkpointId != null &&
+          (lastEventId == null || lastEventId === "-1")
+        ) {
+          const found = queue.findLast(
+            ({ topic, data }) =>
+              topic === `run:${runId}:checkpoint` &&
+              (data as CheckpointMark).checkpoint_id === options.checkpointId
+          );
+          if (found != null) {
+            const [id, { data }] = found;
+            const { attempt } = data as CheckpointMark;
+            yield { id, event: "metadata", data: { run_id: runId, attempt } };
+            lastEventId = id;
+          }
+        }
+
         while (!signal?.aborted) {
           try {
             const [id, message] = await queue.get({
@@ -1854,7 +2202,7 @@ export class FileSystemRuns implements RunsRepo {
 
             if (message.topic === `run:${runId}:control`) {
               if (message.data === "done") break;
-            } else {
+            } else if (message.topic.startsWith(`run:${runId}:stream:`)) {
               const streamTopic = message.topic.substring(
                 `run:${runId}:stream:`.length
               );
@@ -1896,21 +2244,39 @@ export class FileSystemRuns implements RunsRepo {
 
     async publish(payload: {
       runId: string;
+      threadId?: string;
       event: string;
       data: unknown;
-      resumable: boolean;
       normalized?: boolean;
     }) {
-      const queue = StreamManager.getQueue(payload.runId, {
-        ifNotFound: "create",
-        resumable: payload.resumable,
-      });
+      const queue = StreamManager.getQueue(payload.runId);
       queue.push({
         topic: `run:${payload.runId}:stream:${payload.event}`,
         data: payload.data,
         ...(payload.normalized != null
           ? { normalized: payload.normalized }
           : {}),
+      });
+      if (payload.threadId != null) {
+        ThreadStreamManager.publish(
+          payload.threadId,
+          payload.event,
+          payload.data
+        );
+      }
+    }
+
+    async mark(payload: {
+      runId: string;
+      checkpointId: string;
+      attempt: number;
+    }) {
+      StreamManager.getQueue(payload.runId).push({
+        topic: `run:${payload.runId}:checkpoint`,
+        data: {
+          checkpoint_id: payload.checkpointId,
+          attempt: payload.attempt,
+        } satisfies CheckpointMark,
       });
     }
   };

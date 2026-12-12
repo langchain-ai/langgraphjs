@@ -48,32 +48,34 @@ const agent = assistants[0];
 console.log(agent.assistant_id, agent.graph_id);
 ```
 
-### Stream a run (recommended)
+### Stream a run
 
-Use `client.threads.stream(...)` — the v2 thread-centric streaming API:
+Use `client.runs.stream(...)` to start a run and read its events as
+they happen:
 
 ```ts
-const thread = client.threads.stream({ assistantId: agent.assistant_id });
+const thread = await client.threads.create();
 
-await thread.run.start({
+const stream = client.runs.stream(thread.thread_id, agent.assistant_id, {
   input: { messages: [{ role: "user", content: "what's 42 * 17?" }] },
+  streamMode: ["messages-tuple", "values"],
 });
 
-for await (const message of thread.messages) {
-  for await (const token of message.text) {
-    process.stdout.write(token);
+for await (const chunk of stream) {
+  if (chunk.event === "messages") {
+    const [message] = chunk.data;
+    if (typeof message.content === "string") {
+      process.stdout.write(message.content);
+    }
+  } else if (chunk.event === "values") {
+    console.log("\nstate:", chunk.data);
   }
-  process.stdout.write("\n");
 }
-
-console.log("final state:", await thread.output);
-await thread.close();
 ```
 
-`thread.messages`, `thread.values`, `thread.toolCalls`, `thread.subgraphs`,
-and `thread.extensions.<name>` are lazy — only the projections you
-actually touch are streamed across the wire. Everything is covered in
-detail in [Streaming](./streaming.md).
+`streamMode` picks what the run streams: token chunks, state, node
+updates, custom events and more. Everything is covered in detail in
+[Streaming](./streaming.md).
 
 ### Call a non-streaming API
 
@@ -107,22 +109,26 @@ const state = await client.threads.getState<State>(threadId);
 //    ^? ThreadState<State>
 ```
 
-For streaming, use the generic on `threads.stream()` to type server-side
-transformer projections end-to-end:
+The same type parameters type the chunks `client.runs.stream(...)`
+yields:
 
 ```ts
-type Extensions = InferExtensions<[typeof myTransformer]>;
-const thread = client.threads.stream<Extensions>({ assistantId: "agent" });
-//    ^? ThreadStream<Extensions>
+for await (const chunk of client.runs.stream(threadId, "agent", {
+  input,
+  streamMode: ["values", "custom"],
+})) {
+  if (chunk.event === "values") chunk.data;
+  //                                  ^? State
+  if (chunk.event === "custom") chunk.data;
+  //                                  ^? CustomEvent
+}
 ```
-
-See [Custom transformers](./streaming-extensions.md) for details.
 
 ## What to read next
 
 - [Configuration](./configuration.md) — tune `Client` for your
   environment.
-- [Streaming](./streaming.md) — the recommended streaming primitive
-  and its lazy projections.
+- [Streaming](./streaming.md): `client.runs.stream(...)`, stream
+  modes, interrupts, and joining a run or a thread.
 - [Threads](./threads.md) — CRUD, state, history, checkpoints,
   pruning, and more.

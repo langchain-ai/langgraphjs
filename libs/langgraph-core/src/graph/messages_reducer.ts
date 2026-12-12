@@ -12,6 +12,7 @@ import {
   ToolMessage,
 } from "@langchain/core/messages";
 import { v4 } from "@langchain/core/utils/uuid";
+import { uuid5 } from "@langchain/langgraph-checkpoint";
 
 /**
  * Special value that signifies the intent to remove all previous messages in the state reducer.
@@ -50,7 +51,14 @@ const MESSAGE_CLASS_BY_TYPE: Record<
 // Same conversion as Python's `add_messages`.
 function toMessage(messageLike: BaseMessageLike): BaseMessage {
   const message = coerceMessageLikeToMessage(messageLike);
-  if (!BaseMessageChunk.isInstance(message)) return message;
+  // The native prototype check rules out non-chunks first: `isInstance` walks
+  // the prototype chain in JS, and every update coerces the whole history.
+  if (
+    !Object.prototype.isPrototypeOf.call(BaseMessageChunk.prototype, message) ||
+    !BaseMessageChunk.isInstance(message)
+  ) {
+    return message;
+  }
   const MessageClass = MESSAGE_CLASS_BY_TYPE[message.getType()];
   if (MessageClass === undefined) return message;
   const fields = Object.fromEntries(
@@ -136,7 +144,12 @@ export function messagesStateReducer(
 
   // Begin normal merging logic
   const merged = [...leftMessages];
-  const mergedById = new Map(merged.map((m, i) => [m.id, i]));
+  // Only ids in `right` are ever looked up, so only those are indexed.
+  const rightIds = new Set(rightMessages.map((m) => m.id));
+  const mergedById = new Map<string | undefined, number>();
+  for (let i = 0; i < merged.length; i += 1) {
+    if (rightIds.has(merged[i].id)) mergedById.set(merged[i].id, i);
+  }
   const idsToRemove = new Set();
 
   for (const m of rightMessages) {
@@ -162,6 +175,7 @@ export function messagesStateReducer(
   }
 
   // Remove any messages whose IDs are marked for removal
+  if (idsToRemove.size === 0) return merged;
   return merged.filter((m) => !idsToRemove.has(m.id));
 }
 
@@ -266,6 +280,57 @@ export function isMessagesDeltaReducer(reducer: unknown): boolean {
   return (
     typeof reducer === "function" &&
     (reducer as unknown as Record<symbol, unknown>)[MESSAGES_DELTA_REDUCER] ===
+      true
+  );
+}
+
+/**
+ * The id a run's input message gets when it has none.
+ *
+ * `runId` is the run's `configurable.run_id`, a UUID; any other string throws.
+ * `key` is the channel the message is written to (`__root__` in a graph with
+ * one root channel) and `index` its position in the list written there, 0
+ * when it is written alone. The id can be found from the run alone, without
+ * reading its checkpoints, so servers store and look it up: the
+ * `uuid5("input:{key}:{index}", runId)` form will not change. It is the same
+ * id Python's `input_message_id` gives.
+ *
+ * Each run on a thread needs its own run id. A run that reuses an earlier
+ * run's id would give its input that run's ids; a message whose id is already
+ * on the thread gets a random id instead, with a warning.
+ *
+ * @param runId - The run's id, a UUID.
+ * @param key - The channel the message is written to.
+ * @param index - The message's position in the list written to `key`.
+ */
+export function inputMessageId(
+  runId: string,
+  key: string,
+  index: number
+): string {
+  if (!isUuid(runId)) {
+    throw new Error(`Run id is not a UUID: ${JSON.stringify(runId)}`);
+  }
+  return uuid5(`input:${key}:${index}`, runId);
+}
+
+/** @internal */
+export function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^[0-9a-f]{32}$/i.test(value.replace(/-/g, ""))
+  );
+}
+
+const MESSAGES_STATE_REDUCER = Symbol.for("langgraph.messages_state_reducer");
+Object.defineProperty(messagesStateReducer, MESSAGES_STATE_REDUCER, {
+  value: true,
+});
+
+/** @internal */
+export function isMessagesStateReducer(reducer: unknown): boolean {
+  return (
+    typeof reducer === "function" &&
+    (reducer as unknown as Record<symbol, unknown>)[MESSAGES_STATE_REDUCER] ===
       true
   );
 }

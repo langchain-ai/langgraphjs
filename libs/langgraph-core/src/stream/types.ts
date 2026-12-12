@@ -47,6 +47,10 @@ export type {
  *
  * Each element is one segment; longer arrays mean deeper nesting (e.g.
  * subgraph or multi-agent scopes).
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export type Namespace = string[];
 
@@ -56,12 +60,20 @@ export type Namespace = string[];
  * protocol layer synthesizes additional channels (e.g. `lifecycle`,
  * `input`) via built-in {@link StreamTransformer}s and exposes
  * user-defined channels created with {@link StreamChannel}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export type ProtocolMethod = StreamMode | "lifecycle" | "input" | (string & {});
 
 /**
  * Single envelope for a streaming protocol emission: sequence, channel
  * (`method`), and payload (`params`).
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface ProtocolEvent {
   /** Discriminator; always `"event"` for this shape. */
@@ -102,6 +114,10 @@ export interface ProtocolEvent {
  *
  * Given `[() => StreamTransformer<{ a: number }>, () => StreamTransformer<{ b: string }>]`,
  * produces `{ a: number } & { b: string }`.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export type InferExtensions<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,6 +157,10 @@ export type InferExtensions<
  *
  * @typeParam TProjection - Shape returned by {@link init}, merged into
  *   `GraphRunStream.extensions`.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface StreamTransformer<TProjection = unknown> {
   /**
@@ -208,6 +228,10 @@ export interface StreamTransformer<TProjection = unknown> {
  * surface required for synthetic event emission — intentionally does
  * not expose close/fail/register/etc. to keep the transformer contract
  * small and tamper-resistant.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface StreamEmitter {
   /**
@@ -224,6 +248,11 @@ export interface StreamEmitter {
   push(ns: Namespace, event: ProtocolEvent): void;
 }
 
+/**
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
+ */
 export type ChatModelStream = Omit<
   CoreChatModelStream,
   typeof Symbol.asyncIterator
@@ -253,6 +282,10 @@ export type ChatModelStreamHandle = Omit<ChatModelStream, "then">;
 
 /**
  * High-level outcome of a single tool call for UI or aggregators.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export type ToolCallStatus =
   /** Invocation in flight or output still streaming. */
@@ -270,6 +303,10 @@ export type ToolCallStatus =
  * @typeParam TName - Registered tool name.
  * @typeParam TInput - Parsed or raw input type for the call.
  * @typeParam TOutput - Successful result type after the tool returns.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface ToolCallStream<
   TName extends string = string,
@@ -327,6 +364,10 @@ export interface ToolCallStream<
  * to distinguish native transformers from extension transformers at
  * registration time.  See `docs/native-stream-transformers.md` for the
  * full pattern.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface NativeStreamTransformer<
   TProjection = unknown,
@@ -336,6 +377,10 @@ export interface NativeStreamTransformer<
 
 /**
  * Type guard that tests whether a transformer is a {@link NativeStreamTransformer}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function isNativeTransformer(
   t: StreamTransformer<unknown>
@@ -345,6 +390,10 @@ export function isNativeTransformer(
 
 /**
  * Human-in-the-loop interrupt: stable id plus opaque payload for resume UIs.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface InterruptPayload<TPayload = unknown> {
   /** Idempotent key for this interrupt instance within the run. */

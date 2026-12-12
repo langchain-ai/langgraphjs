@@ -17,6 +17,11 @@
  *
  * These are intentionally transport-agnostic: pair them with SSE, WebSocket,
  * or any custom framing to expose a graph over the protocol.
+ *
+ * @deprecated This entrypoint is part of event streaming, which will be
+ * removed in `@langchain/langgraph` 2.0. Use `graph.stream()` with
+ * `streamMode` instead. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 
 export {

@@ -25,6 +25,10 @@ import type {
  * separate ``[namespace, "checkpoints", envelope]`` chunk before each paired
  * `values` chunk — not the full-state shape from Pregel's `checkpoints`
  * stream mode when subscribed via `debug`.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export const STREAM_EVENTS_V3_MODES: StreamMode[] = [
   "values",
@@ -38,6 +42,10 @@ export const STREAM_EVENTS_V3_MODES: StreamMode[] = [
 /**
  * True when `payload` is a lightweight checkpoint envelope (not a full-state
  * Pregel `checkpoints` debug payload).
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function isCheckpointEnvelope(payload: unknown): boolean {
   if (payload == null || typeof payload !== "object") return false;
@@ -50,6 +58,11 @@ export function isCheckpointEnvelope(payload: unknown): boolean {
   );
 }
 
+/**
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
+ */
 export interface ConvertToProtocolEventOptions {
   namespace: Namespace;
   mode: StreamMode;
@@ -81,6 +94,11 @@ function unwrapMessagesPayload(payload: unknown) {
   return { data: dataWithRunId, node };
 }
 
+/**
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
+ */
 export function convertToProtocolEvent({
   namespace: ns,
   mode,

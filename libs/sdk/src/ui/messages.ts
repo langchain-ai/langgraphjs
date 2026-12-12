@@ -10,11 +10,12 @@ import {
 
 import type { Message } from "../types.messages.js";
 import type { ThreadState } from "../schema.js";
-import { DEFAULT_MESSAGES_KEY } from "../stream/constants.js";
+import { DEFAULT_MESSAGES_KEY } from "./constants.js";
 import {
   normalizeAIMessageToolCalls,
   tryCoerceMessageLikeToMessage,
-} from "../stream/message-coercion.js";
+} from "./message-coercion.js";
+import { batchCalls } from "./utils.js";
 
 export { tryCoerceMessageLikeToMessage };
 
@@ -82,6 +83,10 @@ export class MessageTupleManager {
     {
       chunk?: BaseMessageChunk | BaseMessage;
       metadata?: Record<string, unknown>;
+      /**
+       * @deprecated `StreamManager` places messages by id and no longer reads
+       * this. It will be removed in 2.0.
+       */
       index?: number;
     }
   > = {};
@@ -95,7 +100,7 @@ export class MessageTupleManager {
 
   private staleIds = new Set<string>();
 
-  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private refresh = batchCalls(() => this.flush(), TOOL_CALL_REFRESH_MS);
 
   private replaying = new Set<string>();
 
@@ -158,10 +163,7 @@ export class MessageTupleManager {
         next.tool_calls = prev.tool_calls;
         next.invalid_tool_calls = prev.invalid_tool_calls;
         this.staleIds.add(id);
-        this.refreshTimer ??= setTimeout(
-          () => this.flush(),
-          TOOL_CALL_REFRESH_MS
-        );
+        this.refresh.schedule();
       }
 
       this.chunks[id].chunk = next;
@@ -176,8 +178,7 @@ export class MessageTupleManager {
    * Re-parse any tool calls left stale by `add` and notify `onRefresh`.
    */
   flush() {
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.refresh.cancel();
     if (this.staleIds.size === 0) return;
 
     const ids = [...this.staleIds];
@@ -196,13 +197,16 @@ export class MessageTupleManager {
   }
 
   clear() {
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.refresh.cancel();
     this.staleIds.clear();
     this.chunks = {};
     this.replaying.clear();
   }
 
+  /**
+   * @param defaultIndex Deprecated: stored as the entry's `index`, which
+   * `StreamManager` no longer reads. It will be removed in 2.0.
+   */
   get(id: string | null | undefined, defaultIndex?: number) {
     if (id == null) return null;
     if (this.chunks[id] == null) return null;

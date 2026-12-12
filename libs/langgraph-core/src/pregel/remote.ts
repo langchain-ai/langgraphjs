@@ -156,6 +156,19 @@ function protocolEventsToEventStream(run: AsyncIterable<ProtocolEvent>) {
   });
 }
 
+let remoteStreamEventsV3Warned = false;
+
+function warnRemoteStreamEventsV3Deprecated() {
+  if (remoteStreamEventsV3Warned) return;
+  remoteStreamEventsV3Warned = true;
+  console.warn(
+    'RemoteGraph.streamEvents({ version: "v3" }) was called in this process. ' +
+      "Event streaming on a RemoteGraph is deprecated and will be removed in @langchain/langgraph 1.9.0. " +
+      "Use RemoteGraph.stream() with streamMode instead. " +
+      "See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+  );
+}
+
 /**
  * The `RemoteGraph` class is a client implementation for calling remote
  * APIs that implement the LangGraph Server API specification.
@@ -495,6 +508,12 @@ export class RemoteGraph<
     return lastValue;
   }
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) on a `RemoteGraph` will be
+   * removed in `@langchain/langgraph` 1.9.0. Use `stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents(
     input: PregelInputType,
     options: Partial<PregelOptions<Nn, Cc, ContextType>> & {
@@ -503,6 +522,12 @@ export class RemoteGraph<
     }
   ): Promise<IterableReadableStream<Uint8Array>>;
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) on a `RemoteGraph` will be
+   * removed in `@langchain/langgraph` 1.9.0. Use `stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents(
     input: PregelInputType,
     options: Partial<PregelOptions<Nn, Cc, ContextType>> & {
@@ -544,6 +569,7 @@ export class RemoteGraph<
         | IterableReadableStream<Uint8Array>
       > {
     if (options.version === "v3") {
+      warnRemoteStreamEventsV3Deprecated();
       return this._streamEventsV3(
         input,
         options as Partial<PregelOptions<Nn, Cc, ContextType>> & {

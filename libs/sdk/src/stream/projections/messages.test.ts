@@ -3,7 +3,7 @@ import type { Channel, Event } from "@langchain/protocol";
 import type { AIMessageChunk, BaseMessage } from "@langchain/core/messages";
 
 import { ChannelRegistry } from "../channel-registry.js";
-import { StreamStore } from "../store.js";
+import { StreamStore } from "../../ui/store.js";
 import type { RootEventBus, ThreadStream } from "../types.js";
 import { messagesProjection } from "./messages.js";
 
@@ -177,6 +177,26 @@ describe("messagesProjection (scoped) run boundaries", () => {
     expect(ids()).toEqual(["other"]);
 
     unsubscribe();
+    await runtime.dispose();
+  });
+
+  it("applies run boundaries even when other code clears every pending timer", async () => {
+    const { push, rootBus, ids, runtime } = open();
+    push(start("draft"), delta("Draft"), finish(), start("cut"), delta("par"));
+    await vi.waitFor(() => expect(ids()).toEqual(["draft", "cut"]));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootBus.emit(rootLifecycle("interrupted"));
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(ids()).toEqual(["draft"]));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rootBus.emit(rootLifecycle("running"));
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(ids()).toEqual([]));
+
     await runtime.dispose();
   });
 });

@@ -24,6 +24,30 @@ export function findLast<T>(array: T[], predicate: (item: T) => boolean) {
   return undefined;
 }
 
+/**
+ * Runs `callback` in a later task, as `setTimeout(callback, 0)` would, but
+ * out of reach of `clearTimeout`. Code that passes `clearTimeout` an id it
+ * doesn't own, such as one from `requestIdleCallback`, can clear a live timer.
+ * Unlike a timer, the task can run before timers that are already due.
+ */
+export function queueTask(callback: () => void): void {
+  if (typeof MessageChannel === "undefined") {
+    setTimeout(callback, 0);
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  // Chaining now, not when the message lands, keeps `callback` in the
+  // caller's zone.js zone, as a timer would. zone.js leaves `MessagePort`
+  // unpatched.
+  void new Promise<void>((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+  }).then(callback);
+  port2.postMessage(null);
+}
+
 export async function* filterStream<T, TReturn>(
   stream: AsyncGenerator<T, TReturn>,
   filter: (event: T) => boolean
@@ -33,4 +57,34 @@ export async function* filterStream<T, TReturn>(
     if (done) return value as TReturn;
     if (filter(value)) yield value as T;
   }
+}
+
+/**
+ * Calls `fn` once, `ms` after the first `schedule()` since it last ran or
+ * was canceled, however many `schedule()` calls come in between.
+ */
+export function batchCalls(fn: () => void, ms: number) {
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  let lostAt = 0;
+  const cancel = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers = [];
+  };
+  return {
+    schedule: () => {
+      // Other code can clear the pending timer, which would then drop every
+      // later call. A timer more than a second overdue may be lost, so add
+      // another but keep it, since one that is only late still fires. The
+      // first to fire clears the rest and runs `fn`.
+      if (timers.length > 0 && Date.now() < lostAt) return;
+      lostAt = Date.now() + ms + 1_000;
+      timers.push(
+        setTimeout(() => {
+          cancel();
+          fn();
+        }, ms)
+      );
+    },
+    cancel,
+  };
 }

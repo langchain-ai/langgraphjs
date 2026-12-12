@@ -409,6 +409,138 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
   }
 
   /**
+   * Bind a subagent's namespace to the `task` call that started it, on the
+   * server's word: a lifecycle event, the call id deepagents puts on the
+   * subagent's tokens, or its namespace read after a reload. It replaces any
+   * description match.
+   *
+   * @param toolCallId - The tool call ID that started the subagent
+   * @param namespace - The subagent's namespace, e.g. `["tools:<task id>"]`
+   */
+  bindNamespace(toolCallId: string, namespace: string[]): void {
+    let namespaceId: string | undefined;
+    for (const segment of namespace) {
+      if (segment.startsWith("tools:")) namespaceId = segment.slice(6);
+    }
+    if (namespaceId == null) return;
+    this.namespaceToToolCallId.set(namespaceId, toolCallId);
+    this.pendingMatches.delete(namespaceId);
+
+    const existing = this.subagents.get(toolCallId);
+    if (
+      existing != null &&
+      existing.namespace.join("|") !== namespace.join("|")
+    ) {
+      this.subagents.set(toolCallId, {
+        ...existing,
+        namespace,
+        parentId: extractParentIdFromNamespace(namespace),
+        depth: calculateDepthFromNamespace(namespace),
+      });
+      this.onSubagentChange?.();
+    }
+    this.flushPendingMessages(namespaceId);
+  }
+
+  /**
+   * Apply a subgraph's `lifecycle` event from the run's own stream: `started`
+   * binds the subagent and marks it running, and `failed` ends it with the
+   * error. A subagent completes with its tool message, and a pause leaves it
+   * running.
+   */
+  applyLifecycle(data: unknown): void {
+    const {
+      event,
+      namespace,
+      tool_call_id: toolCallId,
+      error,
+    } = (data ?? {}) as {
+      event?: string;
+      namespace?: unknown;
+      tool_call_id?: unknown;
+      error?: { message?: string };
+    };
+    if (typeof toolCallId !== "string" || !Array.isArray(namespace)) return;
+    if (event === "started") {
+      this.bindNamespace(toolCallId, namespace);
+      const existing = this.subagents.get(toolCallId);
+      // A replayed start of a finished subagent leaves it finished.
+      if (
+        existing != null &&
+        existing.status !== "complete" &&
+        existing.status !== "running"
+      ) {
+        this.subagents.set(toolCallId, {
+          ...existing,
+          status: "running",
+          error: null,
+          startedAt: existing.startedAt ?? new Date(),
+          completedAt: null,
+        });
+        this.onSubagentChange?.();
+      }
+    }
+    if (event === "failed") {
+      this.complete(toolCallId, error?.message ?? "", "error");
+    }
+  }
+
+  /** Whether this tool call started a subagent tracked here. */
+  hasSubagent(toolCallId: string): boolean {
+    return this.subagents.has(toolCallId);
+  }
+
+  /**
+   * Drop the subagents that never started and whose AI message isn't one of
+   * `messageIds`: a restarted run's cut attempt half-streamed that message.
+   */
+  dropPendingOutside(messageIds: Set<string>): void {
+    let changed = false;
+    for (const [toolCallId, subagent] of this.subagents) {
+      if (
+        subagent.status === "pending" &&
+        subagent.aiMessageId != null &&
+        !messageIds.has(subagent.aiMessageId)
+      ) {
+        this.subagents.delete(toolCallId);
+        changed = true;
+      }
+    }
+    if (changed) this.onSubagentChange?.();
+  }
+
+  /** Whether a subagent is still pending or running. */
+  hasOpenSubagents(): boolean {
+    for (const subagent of this.subagents.values()) {
+      if (subagent.status === "pending" || subagent.status === "running") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * End the subagents still pending or running with `error`, for a run that
+   * ended without them.
+   */
+  closeOpenSubagents(error: string): void {
+    let changed = false;
+    for (const [toolCallId, subagent] of this.subagents) {
+      if (subagent.status !== "pending" && subagent.status !== "running") {
+        continue;
+      }
+      this.subagents.set(toolCallId, {
+        ...subagent,
+        status: "error",
+        error,
+        completedAt: new Date(),
+      });
+      changed = true;
+    }
+    if (changed) this.onSubagentChange?.();
+  }
+
+  /**
    * Check if a tool call is a subagent invocation.
    */
   isSubagentToolCall(toolName: string): boolean {
@@ -658,7 +790,7 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
         messages: [],
         aiMessageId: aiMessageId ?? null,
         parentId: null,
-        depth: 0,
+        depth: 1,
         startedAt: null,
         completedAt: null,
       };
@@ -725,7 +857,6 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
       namespace,
       parentId:
         existing.parentId ?? extractParentIdFromNamespace(namespace) ?? null,
-      depth: existing.depth || calculateDepthFromNamespace(namespace),
       startedAt: existing.startedAt ?? new Date(),
     });
 
@@ -914,32 +1045,27 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
    * - Page refresh (when stream has already completed)
    * - Loading thread history
    * - Navigating between threads
+   * - Reading a thread again, after runs this page didn't stream
    *
    * The reconstruction process:
    * 1. Find AI messages with tool calls matching subagent tool names
    * 2. Find corresponding tool messages with results
-   * 3. Create SubagentStream entries with "complete" status
+   * 3. Create a SubagentStream entry for each call not tracked yet, ended when
+   *    its tool message is there
+   * 4. End a tracked subagent that has no result yet with its tool message's
+   *    result or error. Its messages, values and namespace stay, a complete
+   *    subagent keeps its result, and no subagent is removed or reopened.
    *
    * Note: Internal subagent messages (their streaming conversation) are not
    * reconstructed since they are not persisted in the main thread state.
    *
    * @param messages - Array of messages from thread history
-   * @param options - Optional configuration
-   * @param options.skipIfPopulated - If true, skip reconstruction if subagents already exist
    */
-  reconstructFromMessages(
-    messages: Message<DefaultToolCall>[],
-    options?: { skipIfPopulated?: boolean }
-  ): void {
-    // Skip if we already have subagents (from active streaming)
-    if (options?.skipIfPopulated && this.subagents.size > 0) {
-      return;
-    }
-
+  reconstructFromMessages(messages: Message<DefaultToolCall>[]): void {
     // Build a map of tool_call_id -> tool message data for quick lookup
     const toolResults = new Map<
       string,
-      { content: string; status: "success" | "error" }
+      { content: string; status: "success" | "error"; namespace: string[] }
     >();
 
     for (const message of messages) {
@@ -953,7 +1079,13 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
           "status" in message && message.status === "error"
             ? "error"
             : "success";
-        toolResults.set(toolCallId, { content, status });
+        // Python deepagents record the subagent's checkpoint namespace.
+        const stamped: unknown = message.artifact?.checkpoint_ns;
+        toolResults.set(toolCallId, {
+          content,
+          status,
+          namespace: typeof stamped === "string" ? stamped.split("|") : [],
+        });
       }
     }
 
@@ -973,8 +1105,14 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
         if (!toolCall.id) continue;
         if (!this.isSubagentToolCall(toolCall.name)) continue;
 
-        // Skip if we already have this subagent
-        if (this.subagents.has(toolCall.id)) continue;
+        const existing = this.subagents.get(toolCall.id);
+        if (existing != null) {
+          const ended = toolResults.get(toolCall.id);
+          if (ended != null && this.endFromToolMessage(existing, ended)) {
+            hasChanges = true;
+          }
+          continue;
+        }
 
         // Parse args
         const parsedArgs = this.parseArgs(toolCall.args);
@@ -1003,9 +1141,8 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
             : "complete"
           : "running";
 
-        // Create the subagent execution stub. Messages and namespace are empty
-        // here; fetchSubagentHistory will derive the subgraph checkpoint_ns by
-        // inspecting intermediate history tasks and populate messages async.
+        // A namespace its tool message doesn't record is looked up in the
+        // thread's history when its messages are read.
         const execution: SubagentStreamBase<ToolCall> = {
           id: toolCall.id,
           toolCall: subagentToolCall,
@@ -1014,11 +1151,11 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
           result:
             isComplete && status === "complete" ? toolResult.content : null,
           error: isComplete && status === "error" ? toolResult.content : null,
-          namespace: [],
+          namespace: toolResult?.namespace ?? [],
           messages: [], // Restored asynchronously via fetchSubagentHistory
           aiMessageId: (message.id as string) ?? null,
           parentId: null,
-          depth: 0,
+          depth: 1,
           startedAt: null,
           completedAt: isComplete ? new Date() : null,
         };
@@ -1031,6 +1168,36 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
     if (hasChanges) {
       this.onSubagentChange?.();
     }
+  }
+
+  /** Whether the subagent changed. */
+  private endFromToolMessage(
+    subagent: SubagentStreamBase<ToolCall>,
+    toolMessage: {
+      content: string;
+      status: "success" | "error";
+      namespace: string[];
+    }
+  ): boolean {
+    // A fork can answer the same call again, and a head read before that run
+    // still holds the first answer.
+    if (subagent.status === "complete") return false;
+    const status = toolMessage.status === "error" ? "error" : "complete";
+    const result = status === "complete" ? toolMessage.content : null;
+    const error = status === "error" ? toolMessage.content : null;
+    if (subagent.status === status && subagent.error === error) return false;
+    this.subagents.set(subagent.id, {
+      ...subagent,
+      status,
+      result,
+      error,
+      namespace:
+        subagent.namespace.length > 0
+          ? subagent.namespace
+          : toolMessage.namespace,
+      completedAt: new Date(),
+    });
+    return true;
   }
 
   /**
