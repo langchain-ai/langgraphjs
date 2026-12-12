@@ -96,6 +96,39 @@ describe("JsonPlusSerializer checkpoint restoration security", () => {
   });
 });
 
+describe("MemorySaver updateState", () => {
+  it("updates the state at a breakpoint given only thread_id and checkpoint_id", async () => {
+    const State = Annotation.Root({
+      value: Annotation<number>({ reducer: (a, b) => a + b, default: () => 0 }),
+    });
+    const graph = new StateGraph(State)
+      .addNode("a", () => ({ value: 1 }))
+      .addNode("b", () => ({ value: 100 }))
+      .addEdge(START, "a")
+      .addEdge("a", "b")
+      .addEdge("b", END)
+      .compile({ checkpointer: new MemorySaver(), interruptBefore: ["b"] });
+    const config = { configurable: { thread_id: "update-at-breakpoint" } };
+    await graph.invoke({ value: 1 }, config);
+    const paused = await graph.getState(config);
+
+    await graph.updateState(
+      {
+        configurable: {
+          thread_id: "update-at-breakpoint",
+          checkpoint_id: paused.config.configurable?.checkpoint_id,
+        },
+      },
+      { value: 10 },
+      "a"
+    );
+
+    const updated = await graph.getState(config);
+    expect(updated.values).toEqual({ value: 12 });
+    expect(updated.next).toEqual(["b"]);
+  });
+});
+
 describe("a saver that mints versions with a random fraction", () => {
   class RandomFractionSaver extends MemorySaver {
     getNextVersion(current: number | undefined): number {
