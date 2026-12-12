@@ -1,5 +1,12 @@
 # @langchain/angular
 
+## 1.2.19
+
+### Patch Changes
+
+- Updated dependencies [[`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d)]:
+  - @langchain/langgraph-sdk@1.18.2
+
 ## 1.2.18
 
 ### Patch Changes

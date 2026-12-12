@@ -1,5 +1,11 @@
 # @langchain/langgraph-sdk
 
+## 1.18.2
+
+### Patch Changes
+
+- [#3587](https://github.com/langchain-ai/langgraphjs/pull/3587) [`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator` hands channel listeners each event of a main-graph subgraph once. On a server that filters by namespace (Agent Server 0.19 and later), a run's own stream carries its subgraphs, and a scope held on one, such as a panel showing it, joined the run and handed the listeners the subgraph's events a second time. The scopes' join now hands them only what the run's subagents stream, which the run's own stream leaves out.
+
 ## 1.18.1
 
 ### Patch Changes
