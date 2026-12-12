@@ -413,12 +413,35 @@ describe("assistants", () => {
   });
 
   it("set latest version", async () => {
-    const created = await client.assistants.create({ graphId: "agent" });
-    const updated = await client.assistants.update(created.assistant_id, {});
+    const created = await client.assistants.create({
+      graphId: "agent",
+      context: { model: "original" },
+    });
+    const updated = await client.assistants.update(created.assistant_id, {
+      graphId: "nested",
+      context: { model: "updated" },
+      description: "Updated graph",
+    });
     expect(updated.version).toBe(2);
 
     const changed = await client.assistants.setLatest(created.assistant_id, 1);
-    expect(changed.version).toBe(1);
+    expect(changed).toMatchObject({
+      version: 1,
+      graph_id: created.graph_id,
+      context: created.context,
+      description: created.description,
+      created_at: created.created_at,
+    });
+    expect(await client.assistants.get(created.assistant_id)).toEqual(changed);
+
+    const restored = await client.assistants.setLatest(created.assistant_id, 2);
+    expect(restored).toMatchObject({
+      version: 2,
+      graph_id: updated.graph_id,
+      context: updated.context,
+      description: updated.description,
+      created_at: created.created_at,
+    });
 
     const updatedAgain = await client.assistants.update(
       created.assistant_id,
