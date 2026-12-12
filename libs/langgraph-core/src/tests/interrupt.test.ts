@@ -161,20 +161,24 @@ describe("interrupt responseSchema", () => {
       const config = { configurable: { thread_id: "1" } };
       await graph.invoke({ answer: null }, config);
       const [pending] = (await graph.getState(config)).tasks[0].interrupts;
-      const resume = (value: unknown) =>
-        new Command({
-          resume: useHandler ? { [pending.id ?? ""]: value } : value,
-        });
+      const resumeWith = (value: unknown) =>
+        useHandler ? { [pending.id ?? ""]: value } : value;
 
       await expect(
-        graph.invoke(resume({ approved: "nope" }), config)
+        graph.invoke(
+          new Command({ resume: resumeWith({ approved: "nope" }) }),
+          config
+        )
       ).rejects.toSatisfy(isInvalidResume);
       expect(attempts).toBe(2);
       expect((await graph.getState(config)).tasks[0].interrupts).toEqual([
         pending,
       ]);
       await expect(
-        graph.invoke(resume({ approved: true }), config)
+        graph.invoke(
+          new Command({ resume: resumeWith({ approved: true }) }),
+          config
+        )
       ).resolves.toEqual({ answer: { approved: true, note: "" } });
     }
   );
