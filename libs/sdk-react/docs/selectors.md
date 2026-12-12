@@ -130,6 +130,15 @@ See [Fork from a checkpoint](./fork-from-checkpoint.md) for the full flow.
 const events = useChannel(stream, ["custom"]);
 ```
 
+With `subgraphs: true`, the hook also gets the events of the subgraphs below its target, nested ones included, but not of the subagents they start, which are targets of their own: of those it gets only the `lifecycle` events. A hook given a subgraph mounts only once `stream.subgraphs` lists it, so it misses what the subgraph streamed before. A hook on its parent with `subgraphs: true` doesn't:
+
+```tsx
+// The main graph's UI events, and its subgraphs'.
+const events = useChannel(stream, ["custom"], undefined, { subgraphs: true });
+```
+
+A hook on the main conversation, or on a subgraph outside every subagent, reads the run's own stream and opens no connection of its own.
+
 Each event is `{ method, params: { namespace, timestamp, data } }`, where `namespace` is `[]` for the main graph and `timestamp` is when the page received the event. `data` depends on the channel:
 
 | Channel     | `params.data`                                                                                                                         |
@@ -166,6 +175,7 @@ useChannelEffect(stream, ["lifecycle", "tools"], {
 | `onError`    |                       | Called when `onEvent` throws. Without it, the error is logged.              |
 | `target`     | the main conversation | A subagent, a subgraph or a namespace.                                      |
 | `enabled`    | `true`                | Set to `false` to pause, for example while another thread shows.            |
+| `subgraphs`  | `false`               | Also the events of the target's subgraphs, as for `useChannel`.             |
 | `replay`     |                       | Deprecated, and does nothing.                                               |
 | `bufferSize` |                       | Deprecated, and does nothing.                                               |
 

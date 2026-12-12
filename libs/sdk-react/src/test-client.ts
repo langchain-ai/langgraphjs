@@ -3,6 +3,8 @@ import type { UseStreamTransportPayload } from "@langchain/langgraph-sdk/ui";
 
 type Values = Record<string, unknown>;
 
+type StreamPart = { id?: string; event: string; data: unknown };
+
 /** A run of the fake server, which a test drives. */
 export interface FakeRun {
   readonly runId: string;
@@ -18,11 +20,45 @@ export interface FakeRun {
 
 const notFound = () => Object.assign(new Error("HTTP 404"), { status: 404 });
 
+const GRAPH_OUTPUT = new Set([
+  "values",
+  "updates",
+  "messages",
+  "custom",
+  "tools",
+  "lifecycle",
+]);
+
+/** The Agent Server's `stream_namespaces` rule, for events named `<mode>|<namespace>`. */
+function keepsNamespaces(namespaces: readonly string[] | undefined) {
+  return ({ event }: { event: string }) => {
+    const bar = event.indexOf("|");
+    const mode = bar === -1 ? event : event.slice(0, bar);
+    if (!namespaces?.length || !GRAPH_OUTPUT.has(mode)) return true;
+    const namespace = bar === -1 ? "" : event.slice(bar + 1);
+    return namespaces.some((conversation) => {
+      let rest: string | undefined;
+      if (conversation === "") rest = namespace;
+      else if (namespace === conversation) rest = "";
+      else if (namespace.startsWith(`${conversation}|`)) {
+        rest = namespace.slice(conversation.length + 1);
+      }
+      if (rest === undefined) return false;
+      return mode === "lifecycle" ? rest !== "" : !/(^|\|)tools:/.test(rest);
+    });
+  };
+}
+
 /**
  * A `Client` over in-memory threads, recording each request in `calls` as
- * `"<method> <thread id>"`.
+ * `"<method> <thread id>"`. With `streamNamespaces`, it is a server that
+ * filters streams by namespace: events have ids, and a join of a running run
+ * replays it from `lastEventId`.
  */
-export function fakeServer(threads: Record<string, Values> = {}) {
+export function fakeServer(
+  threads: Record<string, Values> = {},
+  { streamNamespaces = false } = {}
+) {
   const state = new Map(Object.entries(threads));
   const history = new Map<string, Values>();
   const threadHistory = new Map<string, unknown[]>();
@@ -58,53 +94,86 @@ export function fakeServer(threads: Record<string, Values> = {}) {
     return true;
   }
 
+  /** Each running run's stream, to follow from an event id, on a filtering server. */
+  const live = new Map<
+    string,
+    (options: Record<string, unknown>) => AsyncGenerator<StreamPart>
+  >();
+
   function startRun(
     threadId: string,
     payload: Record<string, unknown>,
     runId = `run-${(ids += 1)}`
   ) {
-    const queued: Array<{ event: string; data: unknown }> = [];
-    let wake = () => {};
+    const log: StreamPart[] = [];
+    const wakes = new Set<() => void>();
     let done = false;
-    const signal = payload.signal as AbortSignal | undefined;
-    signal?.addEventListener("abort", () => {
-      done = true;
-      wake();
-    });
+    const wakeAll = () => {
+      for (const wake of wakes) wake();
+      wakes.clear();
+    };
+    const push = (event: string, data: unknown) => {
+      log.push({
+        ...(streamNamespaces && { id: String(log.length + 1) }),
+        event,
+        data,
+      });
+      wakeAll();
+    };
     const run: FakeRun = {
       runId,
       threadId,
       payload,
-      send(event, data) {
-        queued.push({ event, data });
-        wake();
-      },
+      send: push,
       finish(values) {
         if (values != null) {
           state.set(threadId, values);
           const modes = payload.streamMode as string[] | undefined;
-          if (modes == null || modes.includes("values")) {
-            queued.push({ event: "values", data: values });
-          }
+          if (modes == null || modes.includes("values")) push("values", values);
         }
         done = true;
-        wake();
+        live.delete(runId);
+        wakeAll();
       },
     };
     runs.push(run);
+    push("metadata", { run_id: runId });
+
+    async function* follow(options: Record<string, unknown>) {
+      const signal = options.signal as AbortSignal | undefined;
+      const keep = keepsNamespaces(
+        options.streamNamespaces as string[] | undefined
+      );
+      const after = options.lastEventId as string | undefined;
+      let next = after == null || after === "-1" ? 0 : Number(after);
+      while (!signal?.aborted) {
+        while (next < log.length) {
+          const part = log[next];
+          next += 1;
+          if (keep(part)) yield part;
+        }
+        if (done) return;
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            signal?.removeEventListener("abort", wake);
+            resolve();
+          };
+          wakes.add(wake);
+          signal?.addEventListener("abort", wake, { once: true });
+        });
+      }
+    }
+    if (streamNamespaces) live.set(runId, follow);
+
     const onRunCreated = payload.onRunCreated as
       | ((run: { run_id: string; thread_id: string }) => void)
       | undefined;
     return (async function* () {
       onRunCreated?.({ run_id: runId, thread_id: threadId });
-      yield { event: "metadata", data: { run_id: runId } };
-      while (true) {
-        while (queued.length > 0) yield queued.shift()!;
-        if (done) return;
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-        });
-      }
+      yield* follow({
+        signal: payload.signal,
+        streamNamespaces: payload.streamNamespaces,
+      });
     })();
   }
 
@@ -157,9 +226,8 @@ export function fakeServer(threads: Record<string, Values> = {}) {
         payload: Record<string, unknown>
       ) => {
         calls.push(`joinStream ${threadId} ${runId}`);
-        return created.has(runId)
-          ? startRun(threadId, payload, runId)
-          : (async function* () {})();
+        if (created.has(runId)) return startRun(threadId, payload, runId);
+        return live.get(runId)?.(payload) ?? (async function* () {})();
       },
       async create(
         threadId: string,
@@ -184,7 +252,9 @@ export function fakeServer(threads: Record<string, Values> = {}) {
         calls.push(`cancel ${runId}`);
       },
     },
-    info: async () => ({ flags: { stream_lifecycle: true } }),
+    info: async () => ({
+      flags: { stream_lifecycle: true, stream_namespaces: streamNamespaces },
+    }),
   };
 
   const transport = {

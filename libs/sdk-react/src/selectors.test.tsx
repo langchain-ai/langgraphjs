@@ -471,6 +471,165 @@ it("gives a channel hook its target's own events, and the lifecycle events of th
   ]);
 });
 
+const payloads = (events: Event[]) =>
+  events.map(
+    (event) => (event.params.data as { payload: { n: number } }).payload.n
+  );
+
+async function streamingRun(server: ReturnType<typeof fakeServer>) {
+  const stream = await renderHook(() =>
+    useStream({ assistantId: "agent", client: server.client, threadId: "t1" })
+  );
+  await expect.poll(() => stream.result.current.isThreadLoading).toBe(false);
+  void stream.result.current.submit({ messages: [human("h1", "hi")] });
+  await expect.poll(() => server.runs.length).toBe(1);
+  return { stream, run: server.runs[0] };
+}
+
+it("gives a channel hook on a subgraph each event once while its panel streams, on a server that filters by namespace", async () => {
+  const server = fakeServer(
+    { t1: { messages: [] } },
+    { streamNamespaces: true }
+  );
+  const { result } = await renderHook(() => {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return {
+      stream,
+      panel: useMessages(stream, ["research:u2"]),
+      events: useChannel(stream, ["custom"], ["research:u2"]),
+    };
+  });
+  await expect.poll(() => result.current.stream.isThreadLoading).toBe(false);
+  void result.current.stream.submit({ messages: [human("h1", "hi")] });
+  await expect.poll(() => server.runs.length).toBe(1);
+  const [run] = server.runs;
+
+  run.send("messages|research:u2", [ai("r1", "reading"), {}]);
+  run.send("custom|research:u2", { n: 1 });
+  run.send("messages|research:u2", [ai("r2", "done"), {}]);
+
+  await expect.poll(() => result.current.panel.length).toBe(2);
+  await tick();
+  expect(payloads(result.current.events)).toEqual([1]);
+});
+
+it("reads a main-graph subgraph's channel events from the run's own stream, with no join or history read of its own", async () => {
+  const server = fakeServer(
+    { t1: { messages: [] } },
+    { streamNamespaces: true }
+  );
+  const { result } = await renderHook(() => {
+    const stream = useStream({
+      assistantId: "agent",
+      client: server.client,
+      threadId: "t1",
+    });
+    return { stream, events: useChannel(stream, ["custom"], ["research:u2"]) };
+  });
+  await expect.poll(() => result.current.stream.isThreadLoading).toBe(false);
+  void result.current.stream.submit({ messages: [human("h1", "hi")] });
+  await expect.poll(() => server.runs.length).toBe(1);
+
+  server.runs[0].send("custom|research:u2", { n: 1 });
+
+  await expect.poll(() => payloads(result.current.events)).toEqual([1]);
+  await tick();
+  expect(payloads(result.current.events)).toEqual([1]);
+  expect(
+    server.calls.filter((call) => /joinStream|research:u2/.test(call))
+  ).toEqual([]);
+});
+
+it("reads a subagent's subgraph's channel events from the subagent's join, which its panel holds, opening no other", async () => {
+  const server = fakeServer(
+    { t1: { messages: [] } },
+    { streamNamespaces: true }
+  );
+  const { stream, run } = await streamingRun(server);
+  run.send("lifecycle|tools:a", { event: "started" });
+  const panel = await renderHook(() =>
+    useMessages(stream.result.current, ["tools:a"])
+  );
+  run.send("messages|tools:a", [ai("s1", "looking"), {}]);
+  await expect.poll(() => panel.result.current.length).toBe(1);
+  const reads = () =>
+    server.calls.filter((call) => /joinStream|research:u4/.test(call));
+  expect(reads()).toEqual(["joinStream t1 run-1"]);
+
+  const { result } = await renderHook(() =>
+    useChannel(stream.result.current, ["custom"], ["tools:a", "research:u4"])
+  );
+  await tick();
+  run.send("custom|tools:a|research:u4", { n: 1 });
+
+  await expect.poll(() => payloads(result.current)).toEqual([1]);
+  expect(reads()).toEqual(["joinStream t1 run-1"]);
+});
+
+it("gives a channel hook with subgraphs the events of its target's subgraphs, and only the lifecycle of the subagents they start", async () => {
+  const server = fakeServer({ t1: { messages: [] } });
+  const { stream, run } = await streamingRun(server);
+  const { result } = await renderHook(() =>
+    useChannel(stream.result.current, ["custom", "lifecycle"], undefined, {
+      subgraphs: true,
+    })
+  );
+
+  run.send("custom", { n: 1 });
+  run.send("lifecycle|research:u2", { event: "started" });
+  run.send("custom|research:u2", { n: 2 });
+  run.send("lifecycle|research:u2|search:u3", { event: "started" });
+  run.send("custom|research:u2|search:u3", { n: 3 });
+  run.send("lifecycle|research:u2|tools:b", { event: "started" });
+  run.send("custom|research:u2|tools:b", { n: 4 });
+  run.send("lifecycle|research:u2|tools:b|model:m", { event: "started" });
+  run.send("custom", { n: 5 });
+
+  const seen = (events: Event[]) =>
+    events.map(({ method, params }) => [
+      params.namespace.join("|"),
+      method === "custom"
+        ? (params.data as { payload: { n: number } }).payload.n
+        : (params.data as { event: string }).event,
+    ]);
+  await expect.poll(() => seen(result.current).at(-1)).toEqual(["", 5]);
+  expect(seen(result.current)).toEqual([
+    ["", 1],
+    ["research:u2", "started"],
+    ["research:u2", 2],
+    ["research:u2|search:u3", "started"],
+    ["research:u2|search:u3", 3],
+    ["research:u2|tools:b", "started"],
+    ["", 5],
+  ]);
+});
+
+it("gives a channel hook with subgraphs on a subagent what its subgraphs streamed before the hook mounted, on a server that filters by namespace", async () => {
+  const server = fakeServer(
+    { t1: { messages: [] } },
+    { streamNamespaces: true }
+  );
+  const { stream, run } = await streamingRun(server);
+  run.send("lifecycle|tools:a", { event: "started" });
+  run.send("lifecycle|tools:a|research:u4", { event: "started" });
+  run.send("custom|tools:a|research:u4", { n: 1 });
+  await tick();
+
+  const { result } = await renderHook(() =>
+    useChannel(stream.result.current, ["custom"], ["tools:a"], {
+      subgraphs: true,
+    })
+  );
+  run.send("custom|tools:a", { n: 2 });
+  run.send("custom|tools:a|research:u4", { n: 3 });
+
+  await expect.poll(() => payloads(result.current)).toEqual([1, 2, 3]);
+});
+
 it("stops calling onEvent once disabled", async () => {
   const server = fakeServer({ t1: { messages: [] } });
   const onEvent = vi.fn();
