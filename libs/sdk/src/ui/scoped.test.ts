@@ -189,6 +189,25 @@ describe("ScopeRegistry", () => {
     registry.dispose();
   });
 
+  it("hands the channels no event of a filtered run's main-graph subgraph, which the run's own stream carries", async () => {
+    const { registry, client, onEvent } = setup(() => [
+      { id: "1", event: "custom|research:u2", data: { step: 1 } },
+      { id: "2", event: "custom|tools:a", data: { step: 2 } },
+      { id: "3", event: "custom|tools:a|research:u4", data: { step: 3 } },
+    ]);
+    registry.setRun("run-1", { filtered: true });
+    registry.acquire(["research:u2"]);
+    registry.acquire(["tools:a"]);
+    await vi.waitFor(() => expect(client.runs.joinStream).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onEvent.mock.calls).toEqual([
+      ["custom|tools:a", { step: 2 }],
+      ["custom|tools:a|research:u4", { step: 3 }],
+    ]);
+    registry.dispose();
+  });
+
   it("hands the channels nothing when the run's own stream carries the panels' events", async () => {
     const { registry, client, onEvent } = setup(() => [
       { id: "1", event: "custom|tools:a", data: { step: 1 } },

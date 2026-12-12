@@ -100,6 +100,9 @@ interface ScopeState {
 
 const EMPTY: ScopeSnapshot = { messages: [], values: undefined };
 
+/** What a filtered run's own stream carries: all but what its subagents stream. */
+const inRunStream = inNamespaces([""])!;
+
 /**
  * Ref-counted scopes of a run's subgraphs, such as subagent panels. All held
  * scopes share one join of the running run, from its start, filtered to
@@ -207,9 +210,9 @@ export class ScopeRegistry {
   /**
    * The run the engine streams now, or `undefined` when none does. Without
    * `subgraphs` the run publishes no subgraph events, so it has nothing to
-   * join. `filtered` says the run's own stream carries only the main
-   * conversation, so the channels get the scopes' events from their join.
-   * `values` says the run streams its subgraphs' state.
+   * join. `filtered` says the run's own stream leaves out what its subagents
+   * stream, so the channels get that from the scopes' join. `values` says the
+   * run streams its subgraphs' state.
    */
   setRun(
     runId: string | undefined,
@@ -328,6 +331,7 @@ export class ScopeRegistry {
         if (
           this.#route(id, event, data) &&
           this.#run?.filtered &&
+          !inRunStream({ event, data }) &&
           (id == null || !this.#emitted.has(id))
         ) {
           if (id != null) this.#emitted.add(id);
