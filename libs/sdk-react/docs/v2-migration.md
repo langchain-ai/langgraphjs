@@ -251,11 +251,11 @@ A custom transport only streams runs, so it can't load a saved thread (see [What
 
 - **1.x:** `useChannel` first replayed the run's earlier events from the server, and so did `useChannelEffect` with `replay: true`.
 - **2.0:** both get events from when they mount, and a hook on `tools` gets none from a run that was already streaming. `useChannel` drops its events when the stream moves to another thread. `replay` is deprecated and does nothing.
-- **Back:** none for events from before the page loaded. Call the hook in the component that calls `useStream`, so it sees each run this page starts from its beginning.
+- **Back:** none for events from before the page loaded. Call the hook in the component that calls `useStream`, so it sees each run this page starts from its beginning. For subgraphs, which a hook can target only once they have started, pass that hook `subgraphs: true`.
 
 ### Channel events
 
-- A hook gets the events at its target's namespace, and the `lifecycle` events of the subagents and subgraphs the target starts. 1.x's hook on the main conversation also got the `values`, `updates` and `custom` events of its direct subgraphs and subagents, and, with a Python graph, their `messages` and `tools` events too. To get those, pass the subgraph or subagent as the target.
+- A hook gets the events at its target's namespace, and the `lifecycle` events of the subagents and subgraphs the target starts. 1.x's hook on the main conversation also got the `values`, `updates` and `custom` events of its direct subgraphs and subagents, and, with a Python graph, their `messages` and `tools` events too. To get a subgraph's, pass `subgraphs: true`, which adds every subgraph below the target, or pass the subgraph as the target. To get a subagent's, pass the subagent as the target.
 - `messages` gives each message chunk as a `[chunk, metadata]` pair, as the Agent Server streams it, not 1.x's content-block events (`message-start`, `content-block-delta` and the rest).
 - `tools` keeps `tool-started`, `tool-finished` and `tool-error`, and `tool-progress` with `data` replaces `tool-output-delta`. Tool events need the server version under [Before you upgrade](#before-you-upgrade).
 - `lifecycle` has the events of subagents and subgraphs, and one event when a run ends: `completed`, `interrupted` or `failed`. No event says a run started.

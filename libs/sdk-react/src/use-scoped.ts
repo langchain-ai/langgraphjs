@@ -188,9 +188,8 @@ function rootScope(engine: StreamEngine): ScopeHandle {
 }
 
 /**
- * Hold the view of a target, for code that can't call hooks in a loop, such
- * as an adapter. A subagent's or subgraph's events stream to it while held.
- * Call `release()` when done.
+ * Hold the view of a target, which the selector hooks read. A subagent's or
+ * subgraph's events stream to it while held. Call `release()` when done.
  */
 export function subscribeScope(
   stream: StreamLike,

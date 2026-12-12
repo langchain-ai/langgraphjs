@@ -321,8 +321,11 @@ describe("useChannel — raw events", () => {
     expectTypeOf(events).toEqualTypeOf<Event[]>();
   });
 
-  test("accepts a target and bufferSize option", () => {
-    const events = useChannel(stream, ["custom"], subagent, { bufferSize: 50 });
+  test("accepts a target and the bufferSize and subgraphs options", () => {
+    const events = useChannel(stream, ["custom"], subagent, {
+      bufferSize: 50,
+      subgraphs: true,
+    });
     expectTypeOf(events).toEqualTypeOf<Event[]>();
   });
 });

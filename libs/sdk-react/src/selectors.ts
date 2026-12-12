@@ -138,32 +138,44 @@ export function useValues(
   return scopeKeyOf(stream, target) == null ? stream.values : scoped;
 }
 
-/**
- * Whether an event is the target's own. The subagents and subgraphs it starts
- * stream one level below it, and only their `lifecycle` events count, so the
- * main conversation sees them start and end.
- */
-function isTargetEvent(
-  event: ChannelEvent,
-  target: readonly string[]
-): boolean {
-  const { namespace } = event.params;
-  const below = namespace.length - target.length;
-  return (
-    (below === 0 || (below === 1 && event.method === "lifecycle")) &&
-    target.every((segment, i) => namespace[i] === segment)
-  );
+const isSubagent = (segment: string) => segment.startsWith("tools:");
+
+/** The innermost subagent a namespace is in, or `[]` for the main conversation. */
+function subagentOf(namespace: readonly string[]): readonly string[] {
+  let end = namespace.length;
+  while (end > 0 && !isSubagent(namespace[end - 1])) end -= 1;
+  return namespace.slice(0, end);
 }
 
 /**
- * Calls `onEvent` with each event of `channels` at the target's namespace, and
- * with the `lifecycle` events one level below it.
+ * Whether an event comes from the target's graph, or with `subgraphs` from a
+ * subgraph below it, or is a `lifecycle` event of the target or of a subagent
+ * or subgraph these start, so the target sees it start and end.
+ */
+function isTargetEvent(
+  event: ChannelEvent,
+  target: readonly string[],
+  subgraphs: boolean
+): boolean {
+  const { namespace } = event.params;
+  if (!target.every((segment, i) => namespace[i] === segment)) return false;
+  const below = namespace.slice(target.length);
+  // A `lifecycle` event is about its namespace's last segment.
+  const graph = event.method === "lifecycle" ? below.slice(0, -1) : below;
+  return subgraphs ? !graph.some(isSubagent) : graph.length === 0;
+}
+
+/**
+ * Calls `onEvent` with each event of `channels` at the target's namespace, or
+ * with `subgraphs` below it too, and with the `lifecycle` events of what starts
+ * there.
  */
 function useChannelListener(
   stream: StreamLike,
   channels: readonly Channel[],
   target: SelectorTarget,
   enabled: boolean,
+  subgraphs: boolean,
   onEvent: (event: Event) => void
 ): void {
   const engine = engineOf(stream);
@@ -179,11 +191,16 @@ function useChannelListener(
     let done = false;
     void resolveNamespace(stream, target).then((namespace) => {
       if (done || namespace == null) return;
-      // A filtered run streams a subagent's events only to its scope.
+      // A filtered run sends a subagent's events, its subgraphs' included,
+      // only to the subagent's scope. Its own stream carries the rest.
+      const subagent = subagentOf(namespace);
       const scope =
-        namespace.length > 0 ? engine.scopes.acquire(namespace) : undefined;
+        subagent.length > 0 ? engine.scopes.acquire(subagent) : undefined;
       const off = engine.onChannelEvent((event) => {
-        if (wanted.has(event.method) && isTargetEvent(event, namespace)) {
+        if (
+          wanted.has(event.method) &&
+          isTargetEvent(event, namespace, subgraphs)
+        ) {
           latest.current(event as Event);
         }
       });
@@ -196,7 +213,7 @@ function useChannelListener(
       done = true;
       stop?.();
     };
-  }, [engine, channelKey, key, enabled]);
+  }, [engine, channelKey, key, enabled, subgraphs]);
 }
 
 export interface UseChannelOptions {
@@ -207,6 +224,14 @@ export interface UseChannelOptions {
    */
   bufferSize?: number;
   /**
+   * Also the events of the subgraphs below the target, nested ones included.
+   * The subagents they start are targets of their own: only their
+   * `lifecycle` events come.
+   *
+   * @default false
+   */
+  subgraphs?: boolean;
+  /**
    * @deprecated Has no effect. The buffer collects events from when the hook
    * mounts, where 1.x also replayed the run's earlier events.
    */
@@ -215,7 +240,8 @@ export interface UseChannelOptions {
 
 /**
  * The events of `channels` at a target's namespace since the hook mounted,
- * and the `lifecycle` events of the subagents and subgraphs it starts.
+ * and the `lifecycle` events of the subagents and subgraphs it starts. With
+ * `subgraphs`, also the events of its subgraphs.
  * Cleared when the stream moves to another thread.
  * For messages, tool calls and values, prefer {@link useMessages},
  * {@link useToolCalls} and {@link useValues}. A `tools` channel adds that
@@ -233,7 +259,8 @@ export function useChannel(
     threadId: stream.threadId,
     events: EMPTY_EVENTS,
   });
-  useChannelListener(stream, channels, target, true, (event) => {
+  const subgraphs = options?.subgraphs ?? false;
+  useChannelListener(stream, channels, target, true, subgraphs, (event) => {
     const threadId = engineOf(stream).threadId ?? null;
     setBuffer((previous) => {
       const events = previous.threadId === threadId ? previous.events : [];
@@ -263,6 +290,14 @@ export interface UseChannelEffectOptions {
    */
   enabled?: boolean;
   /**
+   * Also the events of the subgraphs below the target, nested ones included.
+   * The subagents they start are targets of their own: only their
+   * `lifecycle` events come.
+   *
+   * @default false
+   */
+  subgraphs?: boolean;
+  /**
    * @deprecated Has no effect. Events arrive from when the hook mounts,
    * where 1.x also replayed the run's earlier events.
    */
@@ -287,6 +322,7 @@ export function useChannelEffect(
     channels,
     options.target,
     options.enabled ?? true,
+    options.subgraphs ?? false,
     (event) => {
       try {
         options.onEvent(event);
