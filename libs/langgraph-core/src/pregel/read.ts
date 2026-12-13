@@ -103,6 +103,35 @@ export type PregelNodeInputType = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type PregelNodeOutputType = any;
 
+/**
+ * Runs a node's writers as one step after the node body, in order, each
+ * getting the previous writer's output.
+ *
+ * `RunnableSequence` checks the abort signal before each step. With one step
+ * per writer, an abort raised by a failing parallel sibling could land after
+ * the node's state update was written but before a later writer (a `Command`
+ * goto, a conditional edge) ran. The task was then saved with its update but
+ * without its goto, and resuming treated it as finished, so the goto target
+ * never ran. Keeping the writers in one step means an abort either lands before
+ * any write (the task runs again on resume) or after all of them.
+ */
+function combineWriters(writers: Runnable[]): Runnable {
+  if (writers.length === 1) return writers[0];
+  return new RunnableCallable({
+    name: "writers",
+    func: async (input: unknown, config: RunnableConfig) => {
+      let output = input;
+      for (const writer of writers) {
+        output = await writer.invoke(output, config);
+      }
+      return output;
+    },
+    trace: false,
+    recurse: false,
+    bindContext: false,
+  });
+}
+
 export class PregelNode<
   RunInput = PregelNodeInputType,
   RunOutput = PregelNodeOutputType,
@@ -235,8 +264,7 @@ export class PregelNode<
     } else if (writers.length > 0) {
       return new RunnableSequence({
         first: this.bound,
-        middle: writers.slice(0, writers.length - 1),
-        last: writers[writers.length - 1],
+        last: combineWriters(writers),
         omitSequenceTags: true,
         tracePolicy: this.tracePolicy,
       });
