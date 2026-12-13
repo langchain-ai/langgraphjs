@@ -5,13 +5,13 @@ it to create and manage assistants, threads, runs, cron schedules, and the
 KV store — and, most importantly, to **stream** graph executions in real
 time.
 
-If you're building a UI on top of LangGraph, the framework-specific
-packages are thin wrappers around this SDK:
+If you're building a UI on top of LangGraph with React,
+[`@langchain/react`](../../sdk-react/docs/use-stream.md) is a thin wrapper
+around this SDK.
 
-- [`@langchain/react`](../../sdk-react/docs/use-stream.md)
-- [`@langchain/vue`](../../sdk-vue/docs/api-reference.md)
-- [`@langchain/svelte`](../../sdk-svelte/docs/use-stream.md)
-- [`@langchain/angular`](../../sdk-angular/docs/inject-stream.md)
+`@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x are
+deprecated. Apps on them move to their 0.4 line (npm tag `lts`), which
+streams with `client.runs.stream()`.
 
 Use the SDK directly when you need low-level control, run it from a
 non-browser environment (Node.js server, edge workers, scripts), or

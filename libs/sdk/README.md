@@ -68,13 +68,12 @@ follows every run on a thread. See [Streaming](./docs/streaming.md).
 
 ## Framework adapters
 
-If you're building a UI, use the framework-specific packages that
-wrap this SDK:
+If you're building a UI with React, use
+[`@langchain/react`](../sdk-react/docs/README.md), which wraps this SDK.
 
-- [`@langchain/langgraph-sdk/react`](../sdk-react/docs/README.md)
-- [`@langchain/langgraph-sdk/vue`](../sdk-vue/docs/README.md)
-- [`@langchain/langgraph-sdk/svelte`](../sdk-svelte/docs/README.md)
-- [`@langchain/langgraph-sdk/angular`](../sdk-angular/docs/README.md)
+`@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x are
+deprecated. Apps on them move to their 0.4 line (npm tag `lts`), which
+streams with `client.runs.stream()`.
 
 Use the SDK directly when you need low-level control, run it from a
 non-browser environment (Node.js server, edge workers, scripts), or

@@ -69,10 +69,7 @@ jobs:
             cua
             supervisor
             swarm
-            angular
             react
-            svelte
-            vue
             docs
             examples
             internal
