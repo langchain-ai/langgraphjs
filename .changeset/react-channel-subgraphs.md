@@ -1,5 +1,5 @@
 ---
-"@langchain/react": patch
+"@langchain/react": minor
 ---
 
 `useChannel` and `useChannelEffect` take `subgraphs: true`, which adds the events of the subgraphs below the target, nested ones included, and the `lifecycle` events of the subagents they start. A hook given a subgraph mounts only once `stream.subgraphs` lists it, so it misses what the subgraph streamed before. One hook with `subgraphs: true` on the main conversation, and one on each subagent, get every subgraph's events instead.
