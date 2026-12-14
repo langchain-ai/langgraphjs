@@ -13,7 +13,12 @@ import {
 import { RunnableConfig } from "@langchain/core/runnables";
 import { createClient } from "redis";
 import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
-import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
+import {
+  CHECKPOINT_PREFIX,
+  CHECKPOINT_WRITE_PREFIX,
+  WRITE_KEYS_ZSET_PREFIX,
+} from "./constants.js";
+import type { RedisSaverConfig } from "./index.js";
 
 export interface TTLConfig {
   defaultTTL?: number; // TTL in minutes
@@ -46,10 +51,13 @@ function deterministicStringify(obj: any): string {
   });
 }
 
-const SCHEMAS = [
+const getSchemas = (
+  checkpointPrefix: string,
+  checkpointWritePrefix: string
+) => [
   {
-    index: "checkpoints",
-    prefix: "checkpoint:",
+    index: `${checkpointPrefix}s`,
+    prefix: `${checkpointPrefix}:`,
     schema: {
       "$.thread_id": { type: "TAG", AS: "thread_id" },
       "$.checkpoint_ns": { type: "TAG", AS: "checkpoint_ns" },
@@ -62,8 +70,8 @@ const SCHEMAS = [
     },
   },
   {
-    index: "checkpoint_writes",
-    prefix: "checkpoint_write:",
+    index: `${checkpointWritePrefix}s`,
+    prefix: `${checkpointWritePrefix}:`,
     schema: {
       "$.thread_id": { type: "TAG", AS: "thread_id" },
       "$.checkpoint_ns": { type: "TAG", AS: "checkpoint_ns" },
@@ -88,20 +96,32 @@ const SCHEMAS = [
 export class ShallowRedisSaver extends BaseCheckpointSaver {
   private client: any;
   private ttlConfig?: TTLConfig;
+  private readonly checkpointPrefix: string;
+  private readonly checkpointWritePrefix: string;
+  private readonly schemas: ReturnType<typeof getSchemas>;
 
-  constructor(client: any, ttlConfig?: TTLConfig) {
+  constructor(client: any, config?: RedisSaverConfig) {
     super();
     this.client = client;
-    this.ttlConfig = ttlConfig;
+    this.ttlConfig = config;
+    const {
+      checkpointPrefix = CHECKPOINT_PREFIX,
+      checkpointWritePrefix = CHECKPOINT_WRITE_PREFIX,
+    } = config ?? {};
+    assertSafeKeyComponent("checkpointPrefix", checkpointPrefix);
+    assertSafeKeyComponent("checkpointWritePrefix", checkpointWritePrefix);
+    this.checkpointPrefix = checkpointPrefix;
+    this.checkpointWritePrefix = checkpointWritePrefix;
+    this.schemas = getSchemas(checkpointPrefix, checkpointWritePrefix);
   }
 
   static async fromUrl(
     url: string,
-    ttlConfig?: TTLConfig
+    config?: RedisSaverConfig
   ): Promise<ShallowRedisSaver> {
     const client = createClient({ url });
+    const saver = new ShallowRedisSaver(client, config);
     await client.connect();
-    const saver = new ShallowRedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
   }
@@ -137,7 +157,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     assertSafeKeyComponent("checkpoint_id", checkpointId);
 
     // In shallow mode, we use a single key per thread (no checkpoint_id in key)
-    const key = `checkpoint:${threadId}:${checkpointNs}:shallow`;
+    const key = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:shallow`;
 
     // Get the previous checkpoint to know what to clean up
     let prevCheckpointData: any = null;
@@ -216,7 +236,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     }
 
     // In shallow mode, we use a single key per thread
-    const key = `checkpoint:${threadId}:${checkpointNs}:shallow`;
+    const key = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:shallow`;
     const jsonDoc = await this.client.json.get(key);
 
     if (!jsonDoc) {
@@ -319,10 +339,14 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
       const limit = options?.limit ?? 10;
 
       try {
-        const results = await this.client.ft.search("checkpoints", query, {
-          LIMIT: { from: 0, size: limit * 2 }, // Get more since we'll deduplicate
-          SORTBY: { BY: "checkpoint_ts", DIRECTION: "DESC" },
-        });
+        const results = await this.client.ft.search(
+          `${this.checkpointPrefix}s`,
+          query,
+          {
+            LIMIT: { from: 0, size: limit * 2 }, // Get more since we'll deduplicate
+            SORTBY: { BY: "checkpoint_ts", DIRECTION: "DESC" },
+          }
+        );
 
         // In shallow mode, deduplicate by thread_id
         const seenThreads = new Set<string>();
@@ -369,7 +393,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
       } catch (error: any) {
         if (error.message?.includes("no such index")) {
           // Index doesn't exist yet, fall back to scanning all shallow checkpoints
-          const pattern = `checkpoint:*:*:shallow`;
+          const pattern = `${this.checkpointPrefix}:*:*:shallow`;
           const keys = await this.client.keys(pattern);
 
           if (keys.length === 0) {
@@ -454,7 +478,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
 
     // In shallow mode, we overwrite all writes for the task
     // First, clean up old writes for this task
-    const writePattern = `checkpoint_write:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:*`;
+    const writePattern = `${this.checkpointWritePrefix}:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:*`;
     const oldWriteKeys = await this.client.keys(writePattern);
     if (oldWriteKeys.length > 0) {
       await this.client.del(oldWriteKeys);
@@ -464,7 +488,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     const writeKeys: string[] = [];
     for (let idx = 0; idx < writes.length; idx++) {
       const [channel, value] = writes[idx];
-      const writeKey = `checkpoint_write:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:${idx}`;
+      const writeKey = `${this.checkpointWritePrefix}:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:${idx}`;
       writeKeys.push(writeKey);
 
       const writeDoc = {
@@ -504,7 +528,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     }
 
     // Update checkpoint to indicate it has writes
-    const checkpointKey = `checkpoint:${threadId}:${checkpointNs}:shallow`;
+    const checkpointKey = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:shallow`;
     const checkpointExists = await this.client.exists(checkpointKey);
     if (checkpointExists) {
       const currentDoc = await this.client.json.get(checkpointKey);
@@ -522,7 +546,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     assertSafeKeyComponent("thread_id", threadId);
 
     // Delete shallow checkpoints
-    const checkpointPattern = `checkpoint:${threadId}:*:shallow`;
+    const checkpointPattern = `${this.checkpointPrefix}:${threadId}:*:shallow`;
     const checkpointKeys = await this.client.keys(checkpointPattern);
 
     if (checkpointKeys.length > 0) {
@@ -530,7 +554,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     }
 
     // Delete writes
-    const writesPattern = `checkpoint_write:${threadId}:*`;
+    const writesPattern = `${this.checkpointWritePrefix}:${threadId}:*`;
     const writesKeys = await this.client.keys(writesPattern);
 
     if (writesKeys.length > 0) {
@@ -718,7 +742,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     oldCheckpointId: string
   ): Promise<void> {
     // Clean up old writes
-    const writePattern = `checkpoint_write:${threadId}:${checkpointNs}:${oldCheckpointId}:*`;
+    const writePattern = `${this.checkpointWritePrefix}:${threadId}:${checkpointNs}:${oldCheckpointId}:*`;
     const oldWriteKeys = await this.client.keys(writePattern);
     if (oldWriteKeys.length > 0) {
       await this.client.del(oldWriteKeys);
@@ -730,7 +754,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
 
     // Note: We don't clean up blob keys in shallow mode since we store inline
     // But for completeness, clean up any legacy blob keys if they exist
-    const blobPattern = `checkpoint_blob:${threadId}:${checkpointNs}:${oldCheckpointId}:*`;
+    const blobPattern = `${this.checkpointPrefix}_blob:${threadId}:${checkpointNs}:${oldCheckpointId}:*`;
     const oldBlobKeys = await this.client.keys(blobPattern);
     if (oldBlobKeys.length > 0) {
       await this.client.del(oldBlobKeys);
@@ -755,7 +779,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
   private async ensureIndexes(): Promise<void> {
     // Runs before every write, so send all the commands at once: one round trip.
     await Promise.all(
-      SCHEMAS.map(async (schema) => {
+      this.schemas.map(async (schema) => {
         try {
           // Try to create the index
           await this.client.ft.create(schema.index, schema.schema, {
