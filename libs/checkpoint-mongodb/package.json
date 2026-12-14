@@ -40,10 +40,10 @@
     "@types/better-sqlite3": "^7.6.12",
     "dotenv": "^16.3.1",
     "dpdm": "^3.12.0",
-    "rollup": "^4.62.3",
+    "rollup": "^4.70.2",
     "tsx": "^4.19.3",
     "typescript": "^4.9.5 || ^5.4.5",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",
