@@ -173,4 +173,3 @@ is safe anywhere in a consumer loop — the server's
 - Framework-specific higher-level flows (headless tools, automatic
   interrupt routing):
   - [`@langchain/react` interrupts](../../sdk-react/docs/interrupts.md)
-  - [`@langchain/svelte` interrupts](../../sdk-svelte/docs/interrupts.md)

@@ -146,9 +146,9 @@ jobs:
       - name: Test
         # Run non-browser tests directly with pnpm, bypassing turbo's build
         # dependency since build artifacts are already extracted.
-        # Browser tests (sdk-react, sdk-angular, sdk-vue, sdk-svelte) run in
-        # a dedicated job to avoid Chrome connection timeouts.
-        run: pnpm -r --if-present --filter='!@langchain/react' --filter='!@langchain/angular' --filter='!@langchain/vue' --filter='!@langchain/svelte' run test
+        # Browser tests (sdk-react) run in a dedicated job to avoid Chrome
+        # connection timeouts.
+        run: pnpm -r --if-present --filter='!@langchain/react' run test
 
   browser-tests:
     name: Browser Tests
