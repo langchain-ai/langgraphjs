@@ -1,5 +1,18 @@
 # @langchain/react
 
+## 2.1.0
+
+### Minor Changes
+
+- [#3587](https://github.com/langchain-ai/langgraphjs/pull/3587) [`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d) Thanks [@eliornl](https://github.com/eliornl)! - `useChannel` and `useChannelEffect` take `subgraphs: true`, which adds the events of the subgraphs below the target, nested ones included, and the `lifecycle` events of the subagents they start. A hook given a subgraph mounts only once `stream.subgraphs` lists it, so it misses what the subgraph streamed before. One hook with `subgraphs: true` on the main conversation, and one on each subagent, get every subgraph's events instead.
+  
+  A channel hook on a subgraph of the main graph no longer joins the run, or reads the subgraph's history when no run streams: the run's own stream carries its events. On Agent Server 0.19 and later, that join also gave the hook each of the subgraph's events twice. A hook on a subgraph inside a subagent shares the subagent's join instead of opening another.
+
+### Patch Changes
+
+- Updated dependencies [[`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d), [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840)]:
+  - @langchain/langgraph-sdk@1.18.2
+
 ## 2.0.1
 
 ### Patch Changes

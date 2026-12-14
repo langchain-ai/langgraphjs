@@ -1,5 +1,13 @@
 # @langchain/langgraph-sdk
 
+## 1.18.2
+
+### Patch Changes
+
+- [#3587](https://github.com/langchain-ai/langgraphjs/pull/3587) [`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator` hands channel listeners each event of a main-graph subgraph once. On a server that filters by namespace (Agent Server 0.19 and later), a run's own stream carries its subgraphs, and a scope held on one, such as a panel showing it, joined the run and handed the listeners the subgraph's events a second time. The scopes' join now hands them only what the run's subagents stream, which the run's own stream leaves out.
+
+- [#3584](https://github.com/langchain-ai/langgraphjs/pull/3584) [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840) Thanks [@eliornl](https://github.com/eliornl)! - `client.threads.stream()` now prints a deprecation warning with `console.warn` the first time it is called in a process. The warning says it is removed in the next major, names the replacements (`client.runs.stream()`, `client.runs.joinStream()` and `client.threads.joinStream()`) and links https://docs.langchain.com/oss/javascript/migrate/event-streaming. `StreamController` from `@langchain/langgraph-sdk/stream` calls `client.threads.stream()`, so it prints the warning too. The calls `RemoteGraph` from `@langchain/langgraph` makes for `streamEvents({ version: "v3" })` skip it, since their users never call `client.threads.stream()` themselves.
+
 ## 1.18.1
 
 ### Patch Changes
