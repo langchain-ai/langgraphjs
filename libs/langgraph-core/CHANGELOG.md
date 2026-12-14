@@ -1,5 +1,13 @@
 # @langchain/langgraph
 
+## 1.8.1
+
+### Patch Changes
+
+- [#3584](https://github.com/langchain-ai/langgraphjs/pull/3584) [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840) Thanks [@eliornl](https://github.com/eliornl)! - `RemoteGraph.streamEvents({ version: "v3" })` marks its `client.threads.stream()` calls, so the SDK's deprecation warning for that method, which would send its users to a call they never made, doesn't fire for them.
+- Updated dependencies [[`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d), [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840)]:
+  - @langchain/langgraph-sdk@1.18.2
+
 ## 1.8.0
 
 ### Minor Changes
