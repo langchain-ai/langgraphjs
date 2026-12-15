@@ -22,8 +22,8 @@
  * `StreamOrchestrator` from `@langchain/langgraph-sdk/ui`, which streams
  * with `client.runs.stream()`. Apps on `@langchain/react`, `@langchain/vue`,
  * `@langchain/svelte` or `@langchain/angular` 1.x run on it through the
- * framework package: move React to 2.0, and Vue, Svelte or Angular to their
- * 0.4 line (npm tag `lts`). See
+ * framework package: move React to 2.0. Vue, Svelte and Angular are no
+ * longer maintained, so move those apps to `client.runs.stream()`. See
  * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  *
  * @module
