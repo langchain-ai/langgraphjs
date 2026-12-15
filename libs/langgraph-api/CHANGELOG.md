@@ -1,5 +1,13 @@
 # @langchain/langgraph-api
 
+## 1.10.2
+
+### Patch Changes
+
+- [#3602](https://github.com/langchain-ai/langgraphjs/pull/3602) [`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b) Thanks [@eliornl](https://github.com/eliornl)! - The warning for the deprecated thread stream routes no longer sends `@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x apps to the package's `lts` line (0.4.x). Those packages are no longer maintained, so it moves their apps to `client.runs.stream` from `@langchain/langgraph-sdk` instead: https://docs.langchain.com/oss/javascript/migrate/event-streaming#stream-from-a-deployment
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.2
+
 ## 1.10.1
 
 ### Patch Changes

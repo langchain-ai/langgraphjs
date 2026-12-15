@@ -1,5 +1,11 @@
 # @langchain/langgraph-sdk
 
+## 1.18.3
+
+### Patch Changes
+
+- [#3602](https://github.com/langchain-ai/langgraphjs/pull/3602) [`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b) Thanks [@eliornl](https://github.com/eliornl)! - `@langchain/vue`, `@langchain/svelte` and `@langchain/angular` are no longer maintained, so the README and the deprecation notes on `HttpAgentServerAdapter`, `StreamController` and the `@langchain/langgraph-sdk/stream` entry no longer send their apps to the `lts` line (0.4.x). They point those apps at `client.runs.stream()` instead: https://docs.langchain.com/oss/javascript/migrate/event-streaming#stream-from-a-deployment
+
 ## 1.18.2
 
 ### Patch Changes
