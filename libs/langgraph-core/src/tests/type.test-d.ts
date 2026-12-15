@@ -71,7 +71,7 @@ describe("StateGraph with contextSchema", () => {
 
     // configurable should accept arbitrary keys without requiring context fields
     // (runtime will fail Zod validation without context, but types should compile)
-    expect(
+    await expect(
       graph.invoke(
         { input: "hello" },
         {
