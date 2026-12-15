@@ -1,10 +1,19 @@
+import { lookup } from "node:dns";
+import { get as httpGet, type IncomingMessage } from "node:http";
+import { get as httpsGet } from "node:https";
+import { BlockList, isIP } from "node:net";
 import {
-  AIMessageChunk,
   BaseMessage,
+  isAIMessage,
   SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
 import { RunnableLambda } from "@langchain/core/runnables";
+import {
+  isCloudMetadata,
+  isPrivateIp,
+  validateSafeUrl,
+} from "@langchain/core/utils/ssrf";
 import { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { ChatOpenAI } from "@langchain/openai";
 import {
@@ -12,7 +21,7 @@ import {
   CUAState,
   getConfigurationWithDefaults,
 } from "../types.js";
-import { isComputerCallToolMessage } from "../utils.js";
+import { getToolOutputs, isComputerCallToolMessage } from "../utils.js";
 
 const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
   switch (env) {
@@ -27,58 +36,152 @@ const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
   }
 };
 
-/**
- * Converts an image URL to a base64 string. This is because OpenAI's
- * computer use API does not support external image URLs, so all requests
- * must be base64.
- *
- * @param imageUrl - The URL of the image to convert.
- * @returns The base64 string representation of the image.
- */
-async function imageUrlToBase64(imageUrl: string): Promise<string> {
-  const response = await fetch(imageUrl);
-  const buffer = await response.arrayBuffer();
-  const base64 = Buffer.from(buffer).toString("base64");
-  return `data:image/png;base64,${base64}`;
+const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+const IMAGE_TIMEOUT_MS = 10_000;
+const MAX_IMAGE_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const GLOBAL_UNICAST_IPV6 = new BlockList();
+GLOBAL_UNICAST_IPV6.addSubnet("2000::", 3, "ipv6");
+
+function isBlockedAddress(hostname: string, address: string): boolean {
+  return (
+    isPrivateIp(address) ||
+    isCloudMetadata(hostname, address) ||
+    (isIP(address) === 6 && !GLOBAL_UNICAST_IPV6.check(address, "ipv6"))
+  );
 }
 
-/**
- * Conditionally updates the content of a tool message if it is a computer call output.
- * If the message is a tool message with a computer call output type and a URL content,
- * it converts the URL to a base64 string.
- *
- * @param message - The message to update.
- * @returns The updated message.
- */
-async function conditionallyUpdateToolMessageContent(
-  message: BaseMessage
-): Promise<BaseMessage> {
+function requestImage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+  validateSafeUrl(url.href, { allowHttp: true });
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.username || url.password || isBlockedAddress(hostname, hostname)) {
+    throw new Error("Screenshot URL has a blocked destination or credentials.");
+  }
+
+  const get = url.protocol === "https:" ? httpsGet : httpGet;
+  return new Promise((resolve, reject) => {
+    get(
+      url,
+      {
+        signal,
+        agent: false,
+        lookup: (host, options, callback) => {
+          lookup(host, { ...options, all: true }, (error, addresses) => {
+            if (error) {
+              callback(error, "");
+              return;
+            }
+            const firstAddress = addresses[0];
+            if (
+              !firstAddress ||
+              addresses.some(({ address }) => isBlockedAddress(host, address))
+            ) {
+              callback(
+                new Error(
+                  "Screenshot host did not resolve to a public address."
+                ),
+                ""
+              );
+            } else if (options.all) {
+              callback(null, addresses);
+            } else {
+              callback(null, firstAddress.address, firstAddress.family);
+            }
+          });
+        },
+      },
+      resolve
+    ).once("error", reject);
+  });
+}
+
+async function imageUrlToBase64(imageUrl: URL): Promise<string> {
+  const signal = AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+  let url = imageUrl;
+  for (let redirects = 0; ; redirects += 1) {
+    const response = await requestImage(url, signal);
+    const status = response.statusCode ?? 0;
+    if (REDIRECT_STATUSES.has(status)) {
+      response.destroy();
+      if (!response.headers.location || redirects === MAX_IMAGE_REDIRECTS) {
+        throw new Error(
+          "Screenshot request exceeded its redirect limit or is missing a redirect destination."
+        );
+      }
+      url = new URL(response.headers.location, url);
+      continue;
+    }
+    if (
+      status < 200 ||
+      status >= 300 ||
+      Number(response.headers["content-length"]) > MAX_IMAGE_BYTES
+    ) {
+      response.destroy();
+      throw new Error(
+        "Screenshot response was unsuccessful or exceeded the byte limit."
+      );
+    }
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > MAX_IMAGE_BYTES) {
+        response.destroy();
+        throw new Error("Screenshot response exceeded the byte limit.");
+      }
+      chunks.push(chunk);
+    }
+    return `data:image/png;base64,${Buffer.concat(chunks, size).toString("base64")}`;
+  }
+}
+
+function getPrecedingComputerCall(
+  message: BaseMessage | undefined,
+  previous: BaseMessage | undefined
+) {
   if (
-    message.getType() === "tool" &&
-    message.additional_kwargs?.type === "computer_call_output" &&
-    typeof message.content === "string" &&
-    isUrl(message.content)
+    message &&
+    isComputerCallToolMessage(message) &&
+    previous &&
+    isAIMessage(previous) &&
+    getToolOutputs(previous)?.some(
+      ({ call_id }) => call_id === message.tool_call_id
+    )
   ) {
+    return { message, previous };
+  }
+  return undefined;
+}
+
+const formatToolMessage = RunnableLambda.from(
+  async ({
+    message,
+    previous,
+  }: {
+    message: BaseMessage;
+    previous: BaseMessage | undefined;
+  }) => {
+    const call = getPrecedingComputerCall(message, previous);
+    if (!call || typeof call.message.content !== "string") {
+      return message;
+    }
+
+    let url: URL;
+    try {
+      url = new URL(call.message.content);
+    } catch {
+      return message;
+    }
+    if (url.protocol === "data:") {
+      return message;
+    }
     return new ToolMessage({
-      ...(message as ToolMessage),
-      content: await imageUrlToBase64(message.content),
+      ...call.message,
+      content: await imageUrlToBase64(url),
     });
   }
-
-  return message;
-}
-
-const conditionallyUpdateToolMessageContentRunnable = RunnableLambda.from(
-  conditionallyUpdateToolMessageContent
 ).withConfig({ runName: "conditionally-update-tool-message-content" });
-
-function isUrl(value: string): boolean {
-  try {
-    return !!new URL(value);
-  } catch {
-    return false;
-  }
-}
 
 // Scrapybara does not allow for configuring this. Must use a hardcoded value.
 const DEFAULT_DISPLAY_WIDTH = 1024;
@@ -104,60 +207,50 @@ export async function callModel(
 ) {
   const configuration = getConfigurationWithDefaults(config);
 
-  const lastMessage = state.messages[state.messages.length - 1];
-  let previousResponseId: string | undefined;
-  const isLastMessageComputerCallOutput =
-    isComputerCallToolMessage(lastMessage);
-  if (isLastMessageComputerCallOutput && !configuration.zdrEnabled) {
-    // Assume if the last message is a tool message, the second to last will be an AI message
-    const secondToLast = state.messages[state.messages.length - 2];
-    previousResponseId = secondToLast.response_metadata.id;
-  }
+  const lastIndex = state.messages.length - 1;
+  const lastCall = getPrecedingComputerCall(
+    state.messages[lastIndex],
+    state.messages[lastIndex - 1]
+  );
+  const responseId = lastCall?.previous.response_metadata.id;
+  const previousResponseId =
+    !configuration.zdrEnabled && typeof responseId === "string"
+      ? responseId
+      : undefined;
 
   const model = new ChatOpenAI({
     model: "computer-use-preview",
     useResponsesApi: true,
-  })
-    .bindTools([
+  }).bindTools(
+    [
       {
         type: "computer_use_preview",
         display_width: DEFAULT_DISPLAY_WIDTH,
         display_height: DEFAULT_DISPLAY_HEIGHT,
         environment: _getOpenAIEnvFromStateEnv(configuration.environment),
       },
-    ])
-    .bind({
+    ],
+    {
       truncation: "auto",
       previous_response_id: previousResponseId,
-    });
+    }
+  );
 
-  /** @inline */
-  type AIMessageChunkOpenAI = AIMessageChunk & {
-    additional_kwargs: {
-      tool_outputs?: {
-        call_id: string;
-        action: { type: string; display_width: number; display_height: number };
-      }[];
-    };
-  };
-
-  let response: AIMessageChunkOpenAI;
-  if (isLastMessageComputerCallOutput && !configuration.zdrEnabled) {
-    const formattedMessage =
-      await conditionallyUpdateToolMessageContentRunnable.invoke(lastMessage);
-    response = (await model.invoke([formattedMessage])) as AIMessageChunkOpenAI;
-  } else {
-    const formattedMessagesPromise = state.messages.map((m) =>
-      conditionallyUpdateToolMessageContentRunnable.invoke(m)
-    );
-    const prompt = _promptToSysMessage(configuration.prompt);
-    response = (await model.invoke([
-      ...(prompt ? [prompt] : []),
-      ...(await Promise.all(formattedMessagesPromise)),
-    ])) as AIMessageChunkOpenAI;
+  if (lastCall && previousResponseId) {
+    const formattedMessage = await formatToolMessage.invoke(lastCall);
+    return { messages: await model.invoke([formattedMessage]) };
   }
 
+  const formattedMessages = await Promise.all(
+    state.messages.map((message, index) =>
+      formatToolMessage.invoke({ message, previous: state.messages[index - 1] })
+    )
+  );
+  const prompt = _promptToSysMessage(configuration.prompt);
   return {
-    messages: response,
+    messages: await model.invoke([
+      ...(prompt ? [prompt] : []),
+      ...formattedMessages,
+    ]),
   };
 }
