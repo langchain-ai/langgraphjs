@@ -68,6 +68,19 @@ export type SettledPregelTask = {
   signalAborted?: boolean;
 };
 
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal?.addEventListener("abort", finish, { once: true });
+  });
+}
+
 export async function _runWithRetry<
   N extends PropertyKey,
   C extends PropertyKey,
@@ -178,9 +191,9 @@ export async function _runWithRetry<
         (resolvedRetryPolicy.jitter ?? DEFAULT_JITTER)
           ? interval + Math.random() * 1000
           : interval;
-      // sleep before retrying
-      // eslint-disable-next-line no-promise-executor-return
-      await new Promise((resolve) => setTimeout(resolve, sleepMs));
+      // The runner waits for cancelled siblings to settle before reporting a failure.
+      await waitForRetry(sleepMs, signal);
+      if (signal?.aborted) break;
       // log the retry
       const errorName =
         (error as Error).name ??
