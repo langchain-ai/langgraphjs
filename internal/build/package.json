@@ -11,9 +11,9 @@
   },
   "dependencies": {
     "@arethetypeswrong/core": "^0.18.5",
-    "@tsconfig/recommended": "^1.0.10",
+    "@tsconfig/recommended": "^1.0.14",
     "@typescript/native-preview": "^7.0.0-dev.20250730.1",
-    "prettier": "^3.6.2",
+    "prettier": "^3.10.2",
     "publint": "^0.3.12",
     "tsdown": "^0.21.1",
     "tsx": "^4.20.3",

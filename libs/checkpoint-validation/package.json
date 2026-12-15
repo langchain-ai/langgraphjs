@@ -46,7 +46,7 @@
     "redis": "^6.4.0",
     "@testcontainers/mongodb": "^12.2.2",
     "@testcontainers/postgresql": "^12.2.2",
-    "@tsconfig/recommended": "^1.0.3",
+    "@tsconfig/recommended": "^1.0.14",
     "@types/yargs": "^17.0.33",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^16.3.1",
@@ -54,7 +54,7 @@
     "mongodb": "^7.8.0",
     "pg": "^8.23.1",
     "rollup": "^4.62.3",
-    "typescript": "^4.9.5 || ^5.4.5"
+    "typescript": "^7.0.2"
   },
   "publishConfig": {
     "access": "public",
