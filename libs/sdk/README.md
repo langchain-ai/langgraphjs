@@ -71,9 +71,9 @@ follows every run on a thread. See [Streaming](./docs/streaming.md).
 If you're building a UI with React, use
 [`@langchain/react`](../sdk-react/docs/README.md), which wraps this SDK.
 
-`@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x are
-deprecated. Apps on them move to their 0.4 line (npm tag `lts`), which
-streams with `client.runs.stream()`.
+`@langchain/vue`, `@langchain/svelte` and `@langchain/angular` are no
+longer maintained. Apps on them move to `client.runs.stream()`: see
+[Stream from a deployment](https://docs.langchain.com/oss/javascript/migrate/event-streaming#stream-from-a-deployment).
 
 Use the SDK directly when you need low-level control, run it from a
 non-browser environment (Node.js server, edge workers, scripts), or

@@ -76,7 +76,8 @@ export interface HttpAgentServerAdapterOptions {
  * `FetchStreamTransport` from `@langchain/langgraph-sdk/ui` for a backend of
  * your own. `@langchain/react`, `@langchain/vue`, `@langchain/svelte` and
  * `@langchain/angular` 1.x export it as a custom transport: move React to
- * 2.0, and Vue, Svelte or Angular to their 0.4 line (npm tag `lts`). See
+ * 2.0. Vue, Svelte and Angular are no longer maintained, so move those apps
+ * to `client.runs.stream()`. See
  * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class HttpAgentServerAdapter implements AgentServerAdapter {

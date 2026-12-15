@@ -17,7 +17,7 @@ export const warnDeprecatedRoute = (
       logger.warn(
         `A client called ${route}. This route is deprecated and will be removed in a coming release. ` +
           "@langchain/react 1.x apps call it: upgrade them to @langchain/react 2.0 (https://docs.langchain.com/oss/javascript/migrate/react-v2). " +
-          "@langchain/vue, @langchain/svelte and @langchain/angular 1.x apps call it too: move them to the package's lts line (0.4.x). " +
+          "@langchain/vue, @langchain/svelte and @langchain/angular 1.x apps call it too: those packages are no longer maintained, so move the apps to client.runs.stream from @langchain/langgraph-sdk (https://docs.langchain.com/oss/javascript/migrate/event-streaming#stream-from-a-deployment). " +
           `Other clients should stream runs with POST /threads/:thread_id/runs/stream and rejoin with ${rejoinRoute} (https://docs.langchain.com/oss/javascript/migrate/event-streaming).`
       );
     }
