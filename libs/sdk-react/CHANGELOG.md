@@ -1,5 +1,12 @@
 # @langchain/react
 
+## 2.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b)]:
+  - @langchain/langgraph-sdk@1.18.3
+
 ## 2.1.0
 
 ### Minor Changes
