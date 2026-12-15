@@ -1235,9 +1235,9 @@ it("streams a custom transport's run and answers its interrupt through it, with 
   );
   void result.current.submit({ messages: [human("h1", "hi")] });
   await expect.poll(() => server.runs.length).toBe(1);
-  expect(result.current.messages.map((message) => message.content)).toEqual([
-    "hi",
-  ]);
+  await expect
+    .poll(() => result.current.messages.map((message) => message.content))
+    .toEqual(["hi"]);
 
   server.runs[0].send("values", { messages: [human("h1", "hi")], step: 1 });
   await expect.poll(() => result.current.values.step).toBe(1);
@@ -1673,6 +1673,7 @@ it("gives StreamProvider's children a stream over its custom transport", async (
   void result.current.submit({ messages: [human("h1", "hi")] });
 
   await expect.poll(() => server.runs.length).toBe(1);
+  await expect.poll(() => result.current.threadId).toEqual(expect.any(String));
   expect(server.calls).toEqual([`transport ${result.current.threadId}`]);
 });
 
@@ -1789,6 +1790,7 @@ it("narrows a custom transport's streamed values to stateKeys", async () => {
   );
   void result.current.submit({ messages: [human("h1", "hi")] });
   await expect.poll(() => server.runs.length).toBe(1);
+  await expect.poll(() => result.current.isLoading).toBe(true);
 
   server.runs[0].finish({ messages: [human("h1", "hi")], todos: [], step: 1 });
 
