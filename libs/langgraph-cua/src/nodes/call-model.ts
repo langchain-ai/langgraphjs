@@ -42,11 +42,18 @@ const MAX_IMAGE_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const GLOBAL_UNICAST_IPV6 = new BlockList();
 GLOBAL_UNICAST_IPV6.addSubnet("2000::", 3, "ipv6");
+const NON_PUBLIC_IPV4 = new BlockList();
+NON_PUBLIC_IPV4.addSubnet("100.64.0.0", 10);
+NON_PUBLIC_IPV4.addSubnet("192.0.0.0", 24);
+NON_PUBLIC_IPV4.addSubnet("198.18.0.0", 15);
+NON_PUBLIC_IPV4.addSubnet("224.0.0.0", 4);
+NON_PUBLIC_IPV4.addSubnet("240.0.0.0", 4);
 
 function isBlockedAddress(hostname: string, address: string): boolean {
   return (
     isPrivateIp(address) ||
     isCloudMetadata(hostname, address) ||
+    (isIP(address) === 4 && NON_PUBLIC_IPV4.check(address)) ||
     (isIP(address) === 6 && !GLOBAL_UNICAST_IPV6.check(address, "ipv6"))
   );
 }
