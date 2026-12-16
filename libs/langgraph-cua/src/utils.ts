@@ -7,11 +7,7 @@ import {
   WindowsInstance,
 } from "scrapybara";
 import { getEnvironmentVariable } from "@langchain/core/utils/env";
-import {
-  isAIMessage,
-  BaseMessage,
-  ToolMessage,
-} from "@langchain/core/messages";
+import { AIMessage, BaseMessage, ToolMessage } from "@langchain/core/messages";
 import { getConfigurationWithDefaults } from "./types.js";
 
 /**
@@ -98,22 +94,18 @@ export async function stopInstance(
  * @returns {ResponseComputerToolCall[] | undefined} The tool outputs from the message, or undefined if there are none.
  */
 export function getToolOutputs(
-  message: BaseMessage | undefined
+  message: AIMessage
 ): ResponseComputerToolCall[] | undefined {
-  if (!message || !isAIMessage(message)) {
-    return undefined;
-  }
   const toolOutputs = message.additional_kwargs?.tool_outputs
     ? message.additional_kwargs?.tool_outputs
     : message.response_metadata?.output;
 
-  if (!Array.isArray(toolOutputs) || !toolOutputs.length) {
+  if (!toolOutputs || !toolOutputs.length) {
     return undefined;
   }
 
   return toolOutputs.filter(
-    (output) =>
-      output?.type === "computer_call" && typeof output.call_id === "string"
+    (output: Record<string, unknown>) => output.type === "computer_call"
   );
 }
 
