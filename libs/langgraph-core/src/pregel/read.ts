@@ -114,15 +114,28 @@ export type PregelNodeOutputType = any;
  * without its goto, and resuming treated it as finished, so the goto target
  * never ran. Keeping the writers in one step means an abort either lands before
  * any write (the task runs again on resume) or after all of them.
+ *
+ * The writers also run without the task's abort signal: an async conditional
+ * edge path is otherwise raced against it, so a sibling failing while the path
+ * awaits would still split the update from the route. Buffering the writes
+ * instead would hide the node's update from the path, which reads it back as
+ * fresh state. Node timeouts and run cancellation don't rely on this signal,
+ * so they still apply to the writers.
  */
 function combineWriters(writers: Runnable[]): Runnable {
   if (writers.length === 1) return writers[0];
   return new RunnableCallable({
     name: "writers",
     func: async (input: unknown, config: RunnableConfig) => {
+      // Replace rather than drop the signal, so one inherited through the
+      // implicit (AsyncLocalStorage) config isn't picked up again.
+      const writerConfig: RunnableConfig = {
+        ...config,
+        signal: new AbortController().signal,
+      };
       let output = input;
       for (const writer of writers) {
-        output = await writer.invoke(output, config);
+        output = await writer.invoke(output, writerConfig);
       }
       return output;
     },

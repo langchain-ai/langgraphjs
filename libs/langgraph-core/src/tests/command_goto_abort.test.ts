@@ -102,4 +102,65 @@ describe("Command goto when a parallel sibling fails", () => {
       "right",
     ]);
   });
+
+  it("saves a node's update and its async conditional edge together", async () => {
+    // The sibling throws while the path function of a's conditional edge is
+    // awaiting, so the abort lands after a's update was written.
+    let releaseRoute!: () => void;
+    let routeEntered = new Promise<void>((resolve) => {
+      releaseRoute = resolve;
+    });
+    const run = { failRight: true, calls: { b: 0 } };
+    const checkpointer = new MemorySaver();
+    const graph = new StateGraph(State)
+      .addNode("a", () => ({ log: ["a"] }))
+      .addNode("b", () => {
+        run.calls.b += 1;
+        return { log: ["b"] };
+      })
+      .addNode("right", async () => {
+        if (run.failRight) {
+          await routeEntered;
+          throw new Error("right failed");
+        }
+        return { log: ["right"] };
+      })
+      .addConditionalEdges("a", async (state: typeof State.State) => {
+        releaseRoute();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        // The path still sees a's own update.
+        return state.log.includes("a") ? "b" : END;
+      })
+      .addEdge(START, "a")
+      .addEdge(START, "right")
+      .addEdge("b", END)
+      .addEdge("right", END)
+      .compile({ checkpointer });
+    const config = { configurable: { thread_id: "2" } };
+
+    await expect(graph.invoke({ log: [] }, config)).rejects.toThrow(
+      "right failed"
+    );
+
+    const tuple = await checkpointer.getTuple(config);
+    const channelsByTask = new Map<string, string[]>();
+    for (const [taskId, channel] of tuple?.pendingWrites ?? []) {
+      channelsByTask.set(taskId, [
+        ...(channelsByTask.get(taskId) ?? []),
+        channel,
+      ]);
+    }
+    for (const channels of channelsByTask.values()) {
+      if (channels.includes("log")) {
+        expect(channels).toContain("branch:to:b");
+      }
+    }
+
+    run.failRight = false;
+    routeEntered = Promise.resolve();
+    const result = await graph.invoke(null, config);
+
+    expect(run.calls.b).toBe(1);
+    expect([...result.log].sort()).toEqual(["a", "b", "right"]);
+  });
 });
