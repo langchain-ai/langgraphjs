@@ -137,11 +137,11 @@ type NodeAction<S, U, C extends StateDefinition> = RunnableLike<
 function _coerceBranchPath<IO>(
   path: LangChainRunnableLike<IO, BranchPathReturnValue>
 ): Runnable<IO, BranchPathReturnValue> {
-  if (typeof path === "function") {
+  if (typeof path === "function" && !("langsmith:traceable" in path)) {
     return new RunnableCallable({
       func: path,
-      name: "condition",
-      trace: false,
+      // Keep the traced run name conditional paths have always had.
+      name: "RunnableLambda",
     }) as unknown as Runnable<IO, BranchPathReturnValue>;
   }
   return _coerceToRunnable(path);
