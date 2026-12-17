@@ -44,7 +44,7 @@ async function conditionallyUpdateToolMessageContent(
     message.additional_kwargs?.type === "computer_call_output" &&
     typeof message.content === "string" &&
     isUrl(message.content) &&
-    !message.content.startsWith("data:")
+    new URL(message.content).protocol !== "data:"
   ) {
     return new ToolMessage({
       ...(message as ToolMessage),
