@@ -127,6 +127,26 @@ type NodeAction<S, U, C extends StateDefinition> = RunnableLike<
   LangGraphRunnableConfig<StateType<C>>
 >;
 
+/**
+ * Coerce a conditional edge path into a Runnable without wrapping plain
+ * functions in `RunnableLambda`, whose `_invoke` decrements `recursionLimit`
+ * before calling the function. Conditional edge paths run at the graph level
+ * like node functions (which are also `RunnableCallable`), so they must see
+ * the same `recursionLimit` in their config as the nodes do.
+ */
+function _coerceBranchPath<IO>(
+  path: LangChainRunnableLike<IO, BranchPathReturnValue>
+): Runnable<IO, BranchPathReturnValue> {
+  if (typeof path === "function") {
+    return new RunnableCallable({
+      func: path,
+      name: "condition",
+      trace: false,
+    }) as unknown as Runnable<IO, BranchPathReturnValue>;
+  }
+  return _coerceToRunnable(path);
+}
+
 export class Branch<
   IO,
   N extends string,
@@ -140,7 +160,7 @@ export class Branch<
     if (Runnable.isRunnable(options.path)) {
       this.path = options.path as Runnable<IO, BranchPathReturnValue>;
     } else {
-      this.path = _coerceToRunnable(
+      this.path = _coerceBranchPath(
         options.path as LangChainRunnableLike<IO, BranchPathReturnValue>
       );
     }
@@ -478,7 +498,7 @@ export class Graph<
       "Adding an edge to a graph that has already been compiled. This will not be reflected in the compiled graph."
     );
     if (!Runnable.isRunnable(options.path)) {
-      options.path = _coerceToRunnable(
+      options.path = _coerceBranchPath(
         options.path as LangChainRunnableLike<RunInput, BranchPathReturnValue>
       );
     }
