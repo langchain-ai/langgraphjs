@@ -176,6 +176,52 @@ export function getCallerAbortSignals(signal: AbortSignal): AbortSignal[] {
 }
 
 /**
+ * Signals that a runner aborts when one of a step's tasks fails, to stop the
+ * task's siblings.
+ */
+const siblingFailureSignals = new WeakSet<AbortSignal>();
+
+/**
+ * Marks a runner's sibling-failure signal, so
+ * {@link withoutSiblingFailureSignals} can leave it out.
+ * @internal
+ */
+export function registerSiblingFailureSignal(signal: AbortSignal): void {
+  siblingFailureSignals.add(signal);
+}
+
+/**
+ * Rebuilds a signal built by {@link combineAbortSignals}, however many times it
+ * was combined, without the runners' sibling-failure signals. Run cancellation
+ * and step and node timeouts still abort it. A signal that wasn't built here is
+ * returned as is.
+ * @internal
+ */
+export function withoutSiblingFailureSignals(signal: AbortSignal | undefined): {
+  signal: AbortSignal | undefined;
+  dispose?: () => void;
+} {
+  if (signal === undefined || siblingFailureSignals.has(signal)) {
+    return { signal: undefined };
+  }
+  const sources = combinedSignalSources.get(signal);
+  if (!sources) return { signal };
+  const disposers: (() => void)[] = [];
+  const kept = sources.map((source) => {
+    const rebuilt = withoutSiblingFailureSignals(source);
+    if (rebuilt.dispose) disposers.push(rebuilt.dispose);
+    return rebuilt.signal;
+  });
+  if (kept.every((s, i) => s === sources[i])) return { signal };
+  const combined = combineAbortSignals(...kept);
+  if (combined.dispose) disposers.push(combined.dispose);
+  return {
+    signal: combined.signal,
+    dispose: () => disposers.forEach((dispose) => dispose()),
+  };
+}
+
+/**
  * Combine multiple abort signals into a single abort signal.
  * @param signals - The abort signals to combine.
  * @returns A combined abort signal and a dispose function to remove the abort listener if unused.

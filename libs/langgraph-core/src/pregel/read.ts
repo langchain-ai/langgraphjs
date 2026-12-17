@@ -11,6 +11,7 @@ import {
 import { CONFIG_KEY_READ } from "../constants.js";
 import { ChannelWrite } from "./write.js";
 import { RunnableCallable } from "../utils.js";
+import { withoutSiblingFailureSignals } from "./utils/index.js";
 import type { CachePolicy, RetryPolicy, TimeoutPolicy } from "./utils/index.js";
 import type { TracePolicy } from "@langchain/core/tracers/tracer_langchain";
 
@@ -115,29 +116,34 @@ export type PregelNodeOutputType = any;
  * never ran. Keeping the writers in one step means an abort either lands before
  * any write (the task runs again on resume) or after all of them.
  *
- * The writers also run without the task's abort signal: an async conditional
- * edge path is otherwise raced against it, so a sibling failing while the path
- * awaits would still split the update from the route. Buffering the writes
- * instead would hide the node's update from the path, which reads it back as
- * fresh state. Node timeouts and run cancellation don't rely on this signal,
- * so they still apply to the writers.
+ * The writers' signal also leaves out sibling failures: an async conditional
+ * edge path is raced against it, so a sibling failing while the path awaits
+ * would still split the update from the route. Buffering the writes instead
+ * would hide the node's update from the path, which reads it back as fresh
+ * state. Run cancellation and step and node timeouts still abort the writers,
+ * so work inside the path (e.g. an LLM router) stops with the run.
  */
 function combineWriters(writers: Runnable[]): Runnable {
   if (writers.length === 1) return writers[0];
   return new RunnableCallable({
     name: "writers",
     func: async (input: unknown, config: RunnableConfig) => {
-      // Replace rather than drop the signal, so one inherited through the
-      // implicit (AsyncLocalStorage) config isn't picked up again.
+      const { signal, dispose } = withoutSiblingFailureSignals(config.signal);
+      // Always set a signal, so the task's signal isn't picked up again from
+      // the implicit (AsyncLocalStorage) config.
       const writerConfig: RunnableConfig = {
         ...config,
-        signal: new AbortController().signal,
+        signal: signal ?? new AbortController().signal,
       };
-      let output = input;
-      for (const writer of writers) {
-        output = await writer.invoke(output, writerConfig);
+      try {
+        let output = input;
+        for (const writer of writers) {
+          output = await writer.invoke(output, writerConfig);
+        }
+        return output;
+      } finally {
+        dispose?.();
       }
-      return output;
     },
     trace: false,
     recurse: false,

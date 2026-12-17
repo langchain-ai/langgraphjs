@@ -9,6 +9,7 @@ import {
   CachePolicy,
   combineAbortSignals,
   getCallerAbortSignals,
+  registerSiblingFailureSignal,
   registerTaskAbortSignal,
   patchConfigurable,
   RetryPolicy,
@@ -142,6 +143,7 @@ export class PregelRunner {
 
     const exceptionSignalController = new AbortController();
     const exceptionSignal = exceptionSignalController.signal;
+    registerSiblingFailureSignal(exceptionSignal);
     const stepTimeoutSignal = timeout
       ? AbortSignal.timeout(timeout)
       : undefined;

@@ -1,4 +1,5 @@
 import { MemorySaver } from "@langchain/langgraph-checkpoint";
+import type { RunnableConfig } from "@langchain/core/runnables";
 import { describe, expect, it } from "vitest";
 
 import { Annotation, StateGraph } from "../graph/index.js";
@@ -163,4 +164,75 @@ describe("Command goto when a parallel sibling fails", () => {
     expect(run.calls.b).toBe(1);
     expect([...result.log].sort()).toEqual(["a", "b", "right"]);
   });
+
+  // Leaving sibling failures out of the writers' signal must not hide run
+  // cancellation or timeouts from work inside a conditional edge path.
+  type StopOptions = {
+    abort?: boolean;
+    stepTimeout?: number;
+    nodeTimeout?: number;
+  };
+  it.each([
+    ["the run is aborted", { abort: true }],
+    ["the step times out", { stepTimeout: 50 }],
+    ["the node times out", { nodeTimeout: 50 }],
+  ] as const)(
+    "aborts an async conditional edge path when %s",
+    async (_name, opts: StopOptions) => {
+      let pathEntered!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        pathEntered = resolve;
+      });
+      let pathAborted!: () => void;
+      const aborted = new Promise<"aborted">((resolve) => {
+        pathAborted = () => resolve("aborted");
+      });
+      const builder = new StateGraph(State)
+        .addNode("a", () => ({ log: ["a"] }), {
+          timeout: opts.nodeTimeout,
+        })
+        .addNode("b", () => ({ log: ["b"] }))
+        .addConditionalEdges(
+          "a",
+          (_state: typeof State.State, config: RunnableConfig) =>
+            new Promise<string>((resolve) => {
+              pathEntered();
+              const timer = setTimeout(() => resolve("b"), 2000);
+              config.signal?.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(timer);
+                  pathAborted();
+                },
+                { once: true }
+              );
+            })
+        )
+        .addEdge(START, "a")
+        .addEdge("b", END);
+      const graph = builder.compile();
+      if (opts.stepTimeout !== undefined) graph.stepTimeout = opts.stepTimeout;
+
+      const controller = new AbortController();
+      const run = graph.invoke(
+        { log: [] },
+        opts.abort ? { signal: controller.signal } : undefined
+      );
+      const settled = run.then(
+        () => "resolved",
+        () => "rejected"
+      );
+      await entered;
+      if (opts.abort) controller.abort();
+
+      expect(await settled).toBe("rejected");
+      const outcome = await Promise.race([
+        aborted,
+        new Promise<"still running">((resolve) => {
+          setTimeout(() => resolve("still running"), 500);
+        }),
+      ]);
+      expect(outcome).toBe("aborted");
+    }
+  );
 });
