@@ -91,6 +91,17 @@ export async function imageUrlToBase64(imageUrl: URL): Promise<string> {
       continue;
     }
 
+    if (status < 200 || status >= 300) {
+      response.destroy();
+      throw new Error(`Screenshot request failed with status ${status}.`);
+    }
+
+    const contentLength = Number(response.headers["content-length"]);
+    if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+      response.destroy();
+      throw new Error("Screenshot response exceeded the byte limit.");
+    }
+
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of response) {

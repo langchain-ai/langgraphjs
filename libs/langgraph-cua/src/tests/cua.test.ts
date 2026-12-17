@@ -63,6 +63,18 @@ test.each([
     chunks: [],
     error: "URL missing hostname.",
   },
+  {
+    status: 403,
+    headers: {},
+    chunks: [Buffer.from("<Error><Code>AccessDenied</Code></Error>")],
+    error: "Screenshot request failed with status 403.",
+  },
+  {
+    status: 200,
+    headers: { "content-length": String(17 * 1024 * 1024) },
+    chunks: [],
+    error: "Screenshot response exceeded the byte limit.",
+  },
 ])(
   "Rejects an invalid screenshot response (status $status)",
   async ({ status, headers, chunks, error }) => {
