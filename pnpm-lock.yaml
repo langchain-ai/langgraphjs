@@ -62,7 +62,7 @@ overrides:
   shell-quote: '>=1.11.0 <2'
   tmp@>=0.2.0 <0.2.6: '>=0.2.6 <0.3'
   uuid@>=10 <11.1.1: '>=11.1.1 <12'
-  ws@>=8 <8.21.0: '>=8.21.0 <9'
+  ws@>=8 <8.23.0: '>=8.23.0 <9'
   sharp@<0.35.5: '>=0.35.5 <0.36'
   source-map-js: '>=1.2.2 <2'
   tinypool: '>=2.1.2 <3'
@@ -7693,7 +7693,7 @@ packages:
       '@opentelemetry/exporter-trace-otlp-proto': '*'
       '@opentelemetry/sdk-trace-base': '*'
       openai: '*'
-      ws: '>=8.21.0 <9'
+      ws: '>=8.23.0 <9'
     peerDependenciesMeta:
       '@opentelemetry/api':
         optional: true
@@ -8514,7 +8514,7 @@ packages:
     resolution: {integrity: sha512-p99EFNsA/yX6UhVO93f5kJsDRLAg+CTA2RBqdHK4RtK8u5IJw32Hyb2dTGKbnnFmnuoBv5r7Z2CURI9sGZpSuA==}
     hasBin: true
     peerDependencies:
-      ws: '>=8.21.0 <9'
+      ws: '>=8.23.0 <9'
       zod: 4.6.6
     peerDependenciesMeta:
       ws:
@@ -8531,7 +8531,7 @@ packages:
       '@smithy/signature-v4': '>=5.4.0 <6'
       google-auth-library: '>=9.15.1 <12'
       undici: '>=6.29.1 <7'
-      ws: ^8.21.0
+      ws: '>=8.23.0 <9'
       zod: 4.6.6
     peerDependenciesMeta:
       '@aws-sdk/credential-provider-node':
@@ -10486,18 +10486,6 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   ws@8.23.2:
     resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
@@ -11223,7 +11211,7 @@ snapshots:
     dependencies:
       '@hono/node-server': 2.1.8(hono@4.13.16)
       hono: 4.13.16
-      ws: 8.21.0
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -20227,8 +20215,6 @@ snapshots:
       strip-ansi: 7.2.0
 
   wrappy@1.0.2: {}
-
-  ws@8.21.0: {}
 
   ws@8.23.2: {}
 
