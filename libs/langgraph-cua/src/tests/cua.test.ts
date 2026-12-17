@@ -1,14 +1,26 @@
 import { afterEach, test, expect, vi } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { Annotation } from "@langchain/langgraph";
 import { CUAState, CUAUpdate } from "../types.js";
 import { createCua } from "../index.js";
 import { imageUrlToBase64 } from "../nodes/download-screenshot.js";
 
-const { httpsGet } = vi.hoisted(() => ({ httpsGet: vi.fn() }));
+const { httpsGet, dnsLookup } = vi.hoisted(() => ({
+  httpsGet: vi.fn(),
+  dnsLookup: vi.fn(),
+}));
 vi.mock("node:https", () => ({ get: httpsGet }));
+vi.mock("node:dns", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:dns")>()),
+  lookup: dnsLookup,
+}));
 
-afterEach(() => httpsGet.mockReset());
+afterEach(() => {
+  httpsGet.mockReset();
+  dnsLookup.mockReset();
+});
 
 test("Can extend the state with a custom annotation", () => {
   const CustomAnnotation = Annotation.Root({
@@ -72,3 +84,32 @@ test.each([
     expect(body.destroyed).toBe(true);
   }
 );
+
+test("Does not request a screenshot from a private destination", async () => {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url ?? "");
+    res.end();
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  dnsLookup.mockImplementation((_host, _options, callback) =>
+    callback(null, [{ address: "127.0.0.1", family: 4 }])
+  );
+  try {
+    for (const url of [
+      `http://127.0.0.1:${port}/`,
+      `http://[::1]:${port}/`,
+      "http://169.254.169.254/latest/meta-data/",
+      `http://screenshots.example:${port}/`,
+    ]) {
+      await expect(imageUrlToBase64(new URL(url))).rejects.toThrow();
+    }
+  } finally {
+    server.close();
+  }
+  expect(requests).toEqual([]);
+  expect(httpsGet).not.toHaveBeenCalled();
+});

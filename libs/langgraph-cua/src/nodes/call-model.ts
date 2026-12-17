@@ -28,30 +28,44 @@ const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
   }
 };
 
-const conditionallyUpdateToolMessageContentRunnable = RunnableLambda.from(
-  async (message: BaseMessage): Promise<BaseMessage> => {
-    if (
-      !isComputerCallToolMessage(message) ||
-      typeof message.content !== "string"
-    ) {
-      return message;
-    }
-
-    let url: URL;
-    try {
-      url = new URL(message.content);
-    } catch {
-      return message;
-    }
-    if (url.protocol === "data:") {
-      return message;
-    }
+/**
+ * Conditionally updates the content of a tool message if it is a computer call output.
+ * If the message is a tool message with a computer call output type and a URL content,
+ * it converts the URL to a base64 string.
+ *
+ * @param message - The message to update.
+ * @returns The updated message.
+ */
+async function conditionallyUpdateToolMessageContent(
+  message: BaseMessage
+): Promise<BaseMessage> {
+  if (
+    message.getType() === "tool" &&
+    message.additional_kwargs?.type === "computer_call_output" &&
+    typeof message.content === "string" &&
+    isUrl(message.content) &&
+    !message.content.startsWith("data:")
+  ) {
     return new ToolMessage({
-      ...message,
-      content: await imageUrlToBase64(url),
+      ...(message as ToolMessage),
+      content: await imageUrlToBase64(new URL(message.content)),
     });
   }
+
+  return message;
+}
+
+const conditionallyUpdateToolMessageContentRunnable = RunnableLambda.from(
+  conditionallyUpdateToolMessageContent
 ).withConfig({ runName: "conditionally-update-tool-message-content" });
+
+function isUrl(value: string): boolean {
+  try {
+    return !!new URL(value);
+  } catch {
+    return false;
+  }
+}
 
 // Scrapybara does not allow for configuring this. Must use a hardcoded value.
 const DEFAULT_DISPLAY_WIDTH = 1024;
