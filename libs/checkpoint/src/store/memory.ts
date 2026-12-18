@@ -200,6 +200,7 @@ export class InMemoryStore extends BaseStore {
 
     if (op.value === null) {
       namespaceMap.delete(op.key);
+      if (namespaceMap.size === 0) this.data.delete(namespaceKey);
     } else {
       const now = new Date();
       if (namespaceMap.has(op.key)) {
