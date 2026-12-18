@@ -7446,12 +7446,17 @@ describe("StreamOrchestrator runs", () => {
     it("a submit's own streamMode goes as it is", async () => {
       withInfo(() => Promise.resolve({ flags: {} }));
       mockRunStream(undefined, { ended: Promise.resolve() });
-      const orch = orchestrator();
+      const orch = orchestrator({ onUpdateEvent: vi.fn() });
+      orch.trackStreamMode("messages-tuple", "values");
       orch.initThreadId("t1");
 
       await orch.submit({ messages: [] }, { streamMode: ["tools"] });
+      await orch.submit({ messages: [] });
 
-      expect(sentModes()).toContain("tools");
+      expect(sentModes(0)).toEqual(["tools"]);
+      expect(sentModes(1)).toEqual(
+        expect.arrayContaining(["values", "updates", "messages-tuple"])
+      );
       orch.dispose();
     });
 
