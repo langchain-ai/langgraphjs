@@ -50,6 +50,7 @@ export class SubagentDiscovery {
   #map = new Map<string, MutableSubagent>();
   #taskIdByObservedNamespace = new Map<string, string>();
   #observedOwnNamespaces = new Set<string>();
+  #boundByTaskInput = new Set<string>();
   // Index from `taskInput` (the `description` arg) to a FIFO queue of
   // pending parent `tool_call_id`s. Bridges the wire's missing link
   // between a deepagents `task` dispatch and its subagent execution
@@ -149,6 +150,7 @@ export class SubagentDiscovery {
     this.#map.clear();
     this.#taskIdByObservedNamespace.clear();
     this.#observedOwnNamespaces.clear();
+    this.#boundByTaskInput.clear();
     this.#toolCallIdByTaskInput.clear();
     this.store.setValue(EMPTY_SUBAGENT_MAP);
   }
@@ -327,7 +329,8 @@ export class SubagentDiscovery {
     const namespaceKeyed = namespaceKey(namespace);
     const toolCallId =
       this.#taskIdByObservedNamespace.get(namespaceKeyed) ??
-      last.slice("tools:".length);
+      (isToolNamespaceSegment(last) ? last.slice("tools:".length) : undefined);
+    if (toolCallId == null) return false;
     const existing = this.#map.get(toolCallId);
     if (existing == null) return false;
 
@@ -336,6 +339,8 @@ export class SubagentDiscovery {
       this.#observedOwnNamespaces.add(toolCallId);
     } else if (
       this.#observedOwnNamespaces.has(toolCallId) ||
+      (this.#boundByTaskInput.has(toolCallId) &&
+        this.#taskIdByObservedNamespace.get(namespaceKeyed) !== toolCallId) ||
       (!this.#taskIdByObservedNamespace.has(namespaceKeyed) &&
         !shouldPromoteToObservedNamespace(existing))
     ) {
@@ -371,7 +376,13 @@ export class SubagentDiscovery {
     if (text == null) return;
     const toolCallId = this.#toolCallIdByTaskInput.get(text)?.shift();
     if (toolCallId == null) return;
+    for (const [key, id] of this.#taskIdByObservedNamespace) {
+      if (id === toolCallId && key !== namespaceKeyed) {
+        this.#taskIdByObservedNamespace.delete(key);
+      }
+    }
     this.#taskIdByObservedNamespace.set(namespaceKeyed, toolCallId);
+    this.#boundByTaskInput.add(toolCallId);
   }
 }
 
@@ -409,8 +420,7 @@ function taskWorkNamespace(
   toolCallId: string,
   eventNamespace: readonly string[]
 ): readonly string[] {
-  const last = eventNamespace.at(-1);
-  if (last != null && isToolNamespaceSegment(last)) return [...eventNamespace];
+  if (isConcreteToolNamespace(eventNamespace)) return [...eventNamespace];
   return [`tools:${toolCallId}`];
 }
 
