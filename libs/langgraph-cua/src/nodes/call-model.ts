@@ -13,6 +13,7 @@ import {
   getConfigurationWithDefaults,
 } from "../types.js";
 import { isComputerCallToolMessage } from "../utils.js";
+import { imageUrlToBase64 } from "./download-screenshot.js";
 
 const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
   switch (env) {
@@ -26,21 +27,6 @@ const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
       throw new Error(`Invalid environment: ${env}`);
   }
 };
-
-/**
- * Converts an image URL to a base64 string. This is because OpenAI's
- * computer use API does not support external image URLs, so all requests
- * must be base64.
- *
- * @param imageUrl - The URL of the image to convert.
- * @returns The base64 string representation of the image.
- */
-async function imageUrlToBase64(imageUrl: string): Promise<string> {
-  const response = await fetch(imageUrl);
-  const buffer = await response.arrayBuffer();
-  const base64 = Buffer.from(buffer).toString("base64");
-  return `data:image/png;base64,${base64}`;
-}
 
 /**
  * Conditionally updates the content of a tool message if it is a computer call output.
@@ -57,11 +43,12 @@ async function conditionallyUpdateToolMessageContent(
     message.getType() === "tool" &&
     message.additional_kwargs?.type === "computer_call_output" &&
     typeof message.content === "string" &&
-    isUrl(message.content)
+    isUrl(message.content) &&
+    new URL(message.content).protocol !== "data:"
   ) {
     return new ToolMessage({
       ...(message as ToolMessage),
-      content: await imageUrlToBase64(message.content),
+      content: await imageUrlToBase64(new URL(message.content)),
     });
   }
 
