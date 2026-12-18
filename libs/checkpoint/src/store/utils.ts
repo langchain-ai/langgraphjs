@@ -110,6 +110,41 @@ function isFilterOperators(obj: unknown): obj is FilterOperators {
   );
 }
 
+/** Compare JSON operands by value, independent of object key order. */
+function equalFilterValues(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left)) {
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => equalFilterValues(value, right[index]))
+    );
+  }
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    Array.isArray(right)
+  )
+    return false;
+  // Non-JSON objects retain reference equality.
+  const isRecord = (value: object) => {
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  };
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const entries = Object.entries(left);
+  return (
+    entries.length === Object.keys(right).length &&
+    entries.every(
+      ([key, value]) =>
+        Object.prototype.hasOwnProperty.call(right, key) &&
+        equalFilterValues(value, (right as Record<string, unknown>)[key])
+    )
+  );
+}
+
 /**
  * Compare values for filtering, supporting operator-based comparisons.
  */
@@ -123,9 +158,9 @@ export function compareValues(
       const value = filterValue[op as keyof FilterOperators];
       switch (op) {
         case "$eq":
-          return itemValue === value;
+          return equalFilterValues(itemValue, value);
         case "$ne":
-          return itemValue !== value;
+          return !equalFilterValues(itemValue, value);
         case "$gt":
           return Number(itemValue) > Number(value);
         case "$gte":
@@ -135,9 +170,19 @@ export function compareValues(
         case "$lte":
           return Number(itemValue) <= Number(value);
         case "$in":
-          return Array.isArray(value) ? value.includes(itemValue) : false;
+          return Array.isArray(value)
+            ? value.includes(itemValue) ||
+                value.some((candidate) =>
+                  equalFilterValues(itemValue, candidate)
+                )
+            : false;
         case "$nin":
-          return Array.isArray(value) ? !value.includes(itemValue) : true;
+          return Array.isArray(value)
+            ? !value.includes(itemValue) &&
+                !value.some((candidate) =>
+                  equalFilterValues(itemValue, candidate)
+                )
+            : true;
         default:
           return false;
       }
