@@ -101,6 +101,62 @@ describe.each(channels)("input to a %s channel", (_, channel) => {
   });
 });
 
+describe("input to a StateGraph with a narrower input schema", () => {
+  it.each([
+    ["a message object", () => new HumanMessage("ignored")],
+    ["a tool message without a tool call ID", () => ({
+      role: "tool",
+      content: "ignored",
+    })],
+  ])("leaves %s on an excluded channel untouched", async (_, excluded) => {
+    const Input = Annotation.Root({
+      messages: Annotation({
+        reducer: messagesStateReducer,
+        default: () => [],
+      }),
+    });
+    const Output = Annotation.Root({
+      ...Input.spec,
+      internalMessages: new DeltaChannel(messagesDeltaReducer),
+    });
+    const State = Annotation.Root({
+      ...Output.spec,
+      topic: Annotation<string>(),
+    });
+    const checkpointer = new MemorySaver();
+    const graph = new StateGraph({ state: State, input: Input, output: Output })
+      .addNode("noop", () => ({}))
+      .addEdge(START, "noop")
+      .compile({ checkpointer });
+    const config = { configurable: { thread_id: "t" } };
+    const ignored = excluded();
+    const input = {
+      messages: [{ role: "user", content: "hello" }],
+      internalMessages: [ignored],
+    };
+    const { messages, internalMessages } = await graph.invoke(input, config);
+    expect(internalMessages ?? []).toEqual([]);
+    const id = messages[0].id;
+    expect(id).toEqual(expect.any(String));
+
+    const inputConfig = await inputCheckpoint(graph, config);
+    const saved = await checkpointer.getTuple(inputConfig);
+    const savedInput = saved?.checkpoint.channel_values[START];
+    expect(savedInput).toMatchObject({
+      messages: [{ content: "hello", id }],
+      internalMessages: [{ content: "ignored" }],
+    });
+    const savedIgnored = (
+      savedInput as { internalMessages: { id?: string }[] }
+    ).internalMessages[0];
+    expect(savedIgnored.id).toBeUndefined();
+    expect((ignored as { id?: string }).id).toBeUndefined();
+
+    await graph.invoke(null, inputConfig);
+    expect(await messageIds(graph, config)).toEqual([id]);
+  });
+});
+
 describe("input to a root messages channel", () => {
   it("keeps its ids when replayed", async () => {
     const graph = new MessageGraph()
