@@ -449,13 +449,7 @@ export class FileSystemAssistants implements AssistantsRepo {
   }
 
   async *search(
-    options: {
-      graph_id?: string;
-      name?: string;
-      metadata?: Metadata;
-      limit: number;
-      offset: number;
-    },
+    options: Parameters<AssistantsRepo["search"]>[0],
     auth: AuthContext | undefined
   ): AsyncGenerator<{ assistant: Assistant; total: number }> {
     const [filters] = await handleAuthEvent(auth, "assistants:search", {
@@ -465,6 +459,8 @@ export class FileSystemAssistants implements AssistantsRepo {
       offset: options.offset,
     });
 
+    const sortBy = options.sort_by ?? "created_at";
+    const direction = options.sort_order === "asc" ? 1 : -1;
     yield* this.conn.withGenerator(async function* (STORE) {
       const filtered = Object.values(STORE.assistants)
         .filter((assistant) => {
@@ -498,9 +494,15 @@ export class FileSystemAssistants implements AssistantsRepo {
           return true;
         })
         .sort((a, b) => {
-          const aCreatedAt = a["created_at"]?.getTime() ?? 0;
-          const bCreatedAt = b["created_at"]?.getTime() ?? 0;
-          return bCreatedAt - aCreatedAt;
+          if (sortBy === "created_at" || sortBy === "updated_at") {
+            const aTime = a[sortBy]?.getTime() ?? 0;
+            const bTime = b[sortBy]?.getTime() ?? 0;
+            return direction * (aTime - bTime);
+          }
+
+          const aValue = a[sortBy] ?? a.graph_id;
+          const bValue = b[sortBy] ?? b.graph_id;
+          return direction * aValue.localeCompare(bValue);
         });
 
       // Calculate total count before pagination
