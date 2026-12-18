@@ -3,7 +3,11 @@ import {
   CONFIG_KEY_RESUMING,
   CONFIG_KEY_SCRATCHPAD,
 } from "../constants.js";
-import { isGraphBubbleUp, isParentCommand } from "../errors.js";
+import {
+  isGraphBubbleUp,
+  isInvalidResume,
+  isParentCommand,
+} from "../errors.js";
 import type { LangGraphRunnableConfig } from "./runnable_types.js";
 import { runAttemptWithTimeout } from "./timeout.js";
 import { PregelExecutableTask, type PregelScratchpad } from "./types.js";
@@ -149,7 +153,7 @@ export async function _runWithRetry<
           });
         }
       }
-      if (isGraphBubbleUp(error)) {
+      if (isGraphBubbleUp(error) || isInvalidResume(error)) {
         break;
       }
       if (resolvedRetryPolicy === undefined) {

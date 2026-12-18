@@ -130,6 +130,59 @@ describe("interrupt responseSchema", () => {
     }
   );
 
+  it.each(["error handler", "retry policy"] as const)(
+    "rejects an invalid resume with a configured %s",
+    async (recovery) => {
+      let attempts = 0;
+      const useHandler = recovery === "error handler";
+      const graph = new StateGraph(State)
+        .addNode(
+          "node",
+          () => {
+            attempts += 1;
+            return {
+              answer: interrupt("approve?", { responseSchema: ZOD_SCHEMA }),
+            };
+          },
+          useHandler
+            ? { errorHandler: () => ({ answer: "fallback" }) }
+            : {
+                retryPolicy: {
+                  maxAttempts: 2,
+                  initialInterval: 0,
+                  jitter: false,
+                  logWarning: false,
+                  retryOn: () => true,
+                },
+              }
+        )
+        .addEdge(START, "node")
+        .compile({ checkpointer: new MemorySaver() });
+      const config = { configurable: { thread_id: "1" } };
+      await graph.invoke({ answer: null }, config);
+      const [pending] = (await graph.getState(config)).tasks[0].interrupts;
+      const resumeWith = (value: unknown) =>
+        useHandler ? { [pending.id ?? ""]: value } : value;
+
+      await expect(
+        graph.invoke(
+          new Command({ resume: resumeWith({ approved: "nope" }) }),
+          config
+        )
+      ).rejects.toSatisfy(isInvalidResume);
+      expect(attempts).toBe(2);
+      expect((await graph.getState(config)).tasks[0].interrupts).toEqual([
+        pending,
+      ]);
+      await expect(
+        graph.invoke(
+          new Command({ resume: resumeWith({ approved: true }) }),
+          config
+        )
+      ).resolves.toEqual({ answer: { approved: true, note: "" } });
+    }
+  );
+
   it("marks only resume validation errors as invalid resumes", async () => {
     const graph = buildGraph(ZOD_SCHEMA);
     const config = { configurable: { thread_id: "1" } };
