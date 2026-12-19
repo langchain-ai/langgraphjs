@@ -202,7 +202,10 @@ function _default(obj: any): any {
       value: obj.value,
     };
   } else if (obj instanceof Set || obj instanceof Map) {
-    return _encodeConstructorArgs(obj.constructor, undefined, [
+    // Encode the base class explicitly: a subclass name would not match the
+    // closed set of constructor records the reviver accepts, so the value
+    // would come back as an inert record instead of a Set or Map.
+    return _encodeConstructorArgs(obj instanceof Set ? Set : Map, undefined, [
       Array.from(obj),
     ]);
   } else if (obj instanceof RegExp) {
