@@ -12,6 +12,34 @@ import {
 } from "./messages_reducer.js";
 
 describe("messagesStateReducer", () => {
+  it("reduces only the updates after the last history reset", () => {
+    const clear = () => new RemoveMessage({ id: REMOVE_ALL_MESSAGES });
+    const final = new AIMessage({ id: "answer", content: "final" });
+    const suffix = [
+      new AIMessage({ id: "answer", content: "draft" }),
+      new HumanMessage({ id: "temp", content: "transient" }),
+      new RemoveMessage({ id: "temp" }),
+      final,
+    ];
+    const before = [new HumanMessage({ id: "old", content: "old" })];
+    const discarded = [clear(), new RemoveMessage({ id: "already-cleared" })];
+
+    const result = messagesStateReducer(before, [...discarded, clear(), ...suffix]);
+    expect(result).toEqual([final]);
+    expect(before).toHaveLength(1);
+  });
+
+  it("rejects a removal that refers to the cleared history", () => {
+    const old = new HumanMessage({ id: "old", content: "old" });
+    const updates = [
+      new RemoveMessage({ id: REMOVE_ALL_MESSAGES }),
+      new RemoveMessage({ id: "old" }),
+    ];
+    expect(() => messagesStateReducer([old], updates)).toThrow(
+      "Attempting to delete a message with an ID that doesn't exist ('old')"
+    );
+  });
+
   it("should add a single message", () => {
     const left = [new HumanMessage({ id: "1", content: "Hello" })];
     const right = new AIMessage({ id: "2", content: "Hi there!" });
