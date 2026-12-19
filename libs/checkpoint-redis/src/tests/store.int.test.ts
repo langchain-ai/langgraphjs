@@ -311,6 +311,26 @@ describe("RedisStore", () => {
     });
   });
 
+  it("uses the query encoder when queries and documents have different embeddings", async () => {
+    const embed = {
+      embedDocuments: async (texts: string[]) =>
+        texts.map((text) => (text === "reset your password" ? [1, 0] : [0, 1])),
+      embedQuery: async (query: string) =>
+        query === "cannot sign in" ? [1, 0] : [0, 1],
+    };
+    const vectorStore = new RedisStore(client, { index: { dims: 2, embed } });
+    await vectorStore.setup();
+    const namespace = ["help"];
+    await vectorStore.put(namespace, "account", { text: "reset your password" });
+    await vectorStore.put(namespace, "orders", { text: "track an order" });
+
+    const results = await vectorStore.search(namespace, {
+      query: "cannot sign in",
+      limit: 1,
+    });
+    expect(results.map((item) => item.key)).toEqual(["account"]);
+  });
+
   describe("RedisStore with Vector Search", () => {
     let vectorStore: RedisStore;
     let vectorCleanup: () => Promise<void>;

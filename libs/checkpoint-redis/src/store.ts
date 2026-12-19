@@ -668,7 +668,10 @@ export class RedisStore {
 
     // Handle vector search if query is provided
     if (options?.query && this.indexConfig && this.embeddings) {
-      const [embedding] = await this.embeddings.embedDocuments([options.query]);
+      const embedding =
+        typeof this.embeddings.embedQuery === "function"
+          ? await this.embeddings.embedQuery(options.query)
+          : (await this.embeddings.embedDocuments([options.query]))[0];
 
       // Build KNN query
       // For prefix search, use wildcard since we want to match any document starting with this prefix
