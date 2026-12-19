@@ -375,3 +375,19 @@ it("Should replace circular JSON inputs", async () => {
     `{"a":{"b":{"a":"[Circular]"}},"b":{"a":"[Circular]"}}`
   );
 });
+
+
+it("round-trips Set and Map subclasses as base Set and Map", async () => {
+  class MySet extends Set<number> {}
+  class MyMap extends Map<string, number> {}
+  const serializer = new JsonPlusSerializer();
+  const [type, serialized] = await serializer.dumpsTyped({
+    set: new MySet([1, 2]),
+    map: new MyMap([["a", 1]]),
+  });
+  const loaded = await serializer.loadsTyped(type, serialized);
+  expect(loaded.set).toBeInstanceOf(Set);
+  expect([...loaded.set]).toEqual([1, 2]);
+  expect(loaded.map).toBeInstanceOf(Map);
+  expect([...loaded.map]).toEqual([["a", 1]]);
+});
