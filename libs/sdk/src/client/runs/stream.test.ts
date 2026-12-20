@@ -1,3 +1,4 @@
+import type { LangChainTracer } from "@langchain/core/tracers/tracer_langchain";
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { Client } from "../../client.js";
 import { MaxReconnectAttemptsError } from "../../utils/stream.js";
@@ -165,6 +166,31 @@ describe("Client streaming with retry", () => {
       expect(body.input).toEqual({ message: "test input" });
       expect(body.stream_mode).toEqual(["values", "updates"]);
       expect(body.assistant_id).toBe("assistant-1");
+      expect(body).not.toHaveProperty("langsmith_tracer");
+    });
+
+    test("sends _langsmithTracer as langsmith_tracer in the request body", async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response(createSSEResponseBody([]), {
+          headers: { "content-type": "text/event-stream" },
+        })
+      );
+
+      const stream = client.runs.stream("thread-1", "assistant-1", {
+        _langsmithTracer: {
+          projectName: "test-project",
+          exampleId: "example-1",
+        } as LangChainTracer,
+      });
+
+      await gatherStream(stream);
+
+      const [, init] = mockFetch.mock.calls[0];
+      const body = JSON.parse(init.body as string);
+      expect(body.langsmith_tracer).toEqual({
+        project_name: "test-project",
+        example_id: "example-1",
+      });
     });
 
     test("sends checkpointId as checkpoint_id in the request body", async () => {
