@@ -118,4 +118,114 @@ describe("resuming a subgraph", () => {
       b: 1,
     });
   });
+
+  it.each(["sync", "async", "exit"] as const)(
+    "resumes a retried subgraph's checkpoint instead of asking again (durability: %s)",
+    async (durability) => {
+      let asks = 0;
+      const checked: string[] = [];
+      let shouldFail = true;
+
+      const attempt = new StateGraph(State)
+        .addNode("ask", () => {
+          asks += 1;
+          return { log: [`ask:${interrupt("How much?")}`] };
+        })
+        .addNode("check", (state) => {
+          const answer = state.log.at(-1)!;
+          checked.push(answer);
+          if (shouldFail) {
+            shouldFail = false;
+            throw new Error("service unavailable");
+          }
+          return { log: [`ok:${answer}`] };
+        })
+        .addEdge(START, "ask")
+        .addEdge("ask", "check")
+        .compile();
+
+      const graph = new StateGraph(State)
+        .addNode("attempt", attempt, {
+          retryPolicy: {
+            maxAttempts: 2,
+            initialInterval: 0,
+            jitter: false,
+            logWarning: false,
+          },
+        })
+        .addEdge(START, "attempt")
+        .compile({ checkpointer: new MemorySaver() });
+      const config = { configurable: { thread_id: "1" }, durability };
+
+      const paused = await graph.invoke({ log: [] }, config);
+      expect(isInterrupted(paused)).toBe(true);
+
+      const result = await graph.invoke(new Command({ resume: "5" }), config);
+
+      expect(isInterrupted(result)).toBe(false);
+      expect(asks).toBe(2);
+      expect(checked).toEqual(["ask:5", "ask:5"]);
+      expect(result.log).toEqual(["ask:5", "ok:ask:5"]);
+    }
+  );
+
+  it("resumes each subgraph in order when a node calling several subgraphs is retried", async () => {
+    const runs = { first: 0, secondAsk: 0, secondCheck: 0 };
+    let shouldFail = true;
+
+    const first = new StateGraph(State)
+      .addNode("step", () => {
+        runs.first += 1;
+        return { log: ["first"] };
+      })
+      .addEdge(START, "step")
+      .compile();
+
+    const second = new StateGraph(State)
+      .addNode("ask", () => {
+        runs.secondAsk += 1;
+        return { log: [`second:${interrupt("Confirm?")}`] };
+      })
+      .addNode("check", () => {
+        runs.secondCheck += 1;
+        if (shouldFail) {
+          shouldFail = false;
+          throw new Error("transient failure");
+        }
+        return { log: ["checked"] };
+      })
+      .addEdge(START, "ask")
+      .addEdge("ask", "check")
+      .compile();
+
+    const graph = new StateGraph(State)
+      .addNode(
+        "work",
+        async (state, config) => {
+          const afterFirst = await first.invoke(state, config);
+          return second.invoke(afterFirst, config);
+        },
+        {
+          subgraphs: [first, second],
+          retryPolicy: {
+            maxAttempts: 2,
+            initialInterval: 0,
+            jitter: false,
+            logWarning: false,
+          },
+        }
+      )
+      .addEdge(START, "work")
+      .compile({ checkpointer: new MemorySaver() });
+    const config = { configurable: { thread_id: "1" } };
+
+    const paused = await graph.invoke({ log: [] }, config);
+    expect(isInterrupted(paused)).toBe(true);
+
+    const result = await graph.invoke(new Command({ resume: "yes" }), config);
+
+    expect(isInterrupted(result)).toBe(false);
+    expect(runs).toEqual({ first: 1, secondAsk: 2, secondCheck: 2 });
+    expect(result.log).toEqual(["first", "second:yes", "checked"]);
+  });
 });

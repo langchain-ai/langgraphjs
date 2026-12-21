@@ -197,12 +197,15 @@ export async function _runWithRetry<
 
       // signal subgraphs to resume (if available)
       config = patchConfigurable(config, { [CONFIG_KEY_RESUMING]: true });
-      // A retry reruns the node from its first line, so its interrupt() calls
-      // count from the first again to reuse the answers its task already has,
-      // rather than asking again under an id the next resume can't match.
+      // A retry reruns the node from its first line, so its interrupt() and
+      // subgraph calls count from the first again to reuse the task's answers
+      // and subgraph namespaces.
       const scratchpad: PregelScratchpad | undefined =
         config.configurable?.[CONFIG_KEY_SCRATCHPAD];
-      if (scratchpad !== undefined) scratchpad.interruptCounter = -1;
+      if (scratchpad !== undefined) {
+        scratchpad.interruptCounter = -1;
+        scratchpad.subgraphCounter = 0;
+      }
 
       if (config.executionInfo != null) {
         config.executionInfo = {
