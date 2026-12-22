@@ -1,5 +1,13 @@
 # @langchain/langgraph-api
 
+## 1.10.3
+
+### Patch Changes
+
+- [#3625](https://github.com/langchain-ai/langgraphjs/pull/3625) [`78c4244`](https://github.com/langchain-ai/langgraphjs/commit/78c4244e0bdfcaf2053f3a1247c62a084cee0808) Thanks [@saad-supports-langchain](https://github.com/saad-supports-langchain)! - A server tracing to an agent (`LANGSMITH_AGENT_ID` / `LANGSMITH_AGENT_ENVIRONMENT`) reports it in `/info` as `langsmith_agent`, and its runs no longer claim the `default` project as their tracing session, so Studio finds their traces
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.3
+
 ## 1.10.2
 
 ### Patch Changes

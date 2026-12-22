@@ -1,6 +1,6 @@
 {
   "name": "@langchain/langgraph",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "LangGraph",
   "type": "module",
   "engines": {
