@@ -82,6 +82,8 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
 
   namespaceOptions?: StreamNamespaceOptions;
 
+  private disposed = false;
+
   constructor(
     streamFn: (streamChunk: StreamChunk) => void,
     namespaceOptions?: StreamNamespaceOptions
@@ -91,6 +93,15 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
     this.namespaceOptions = namespaceOptions;
   }
 
+  dispose() {
+    this.disposed = true;
+    this.streamFn = () => {};
+    this.metadatas = {};
+    this.seen = {};
+    this.emittedChatModelRunIds = {};
+    this.stableMessageIdMap = {};
+  }
+
   _emit(
     meta: Meta,
     message: BaseMessage,
@@ -98,6 +109,7 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
     dedupe = false,
     outputIdx?: number
   ) {
+    if (this.disposed) return;
     if (
       dedupe &&
       message.id !== undefined &&
@@ -152,6 +164,7 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
     metadata?: Record<string, unknown>,
     name?: string
   ) {
+    if (this.disposed) return;
     if (
       metadata &&
       // Include legacy LangGraph SDK tag
@@ -222,6 +235,7 @@ export class StreamMessagesHandler extends BaseCallbackHandler {
     _runType?: string,
     name?: string
   ) {
+    if (this.disposed) return;
     if (
       metadata !== undefined &&
       name === metadata.langgraph_node &&

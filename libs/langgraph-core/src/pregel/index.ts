@@ -2620,9 +2620,13 @@ export class Pregel<
       subgraphs: streamSubgraphs ?? false,
     };
 
+    let messageStreamer:
+      | StreamMessagesHandler
+      | StreamProtocolMessagesHandler
+      | undefined;
     // set up messages stream mode
     if (streamMode.includes("messages")) {
-      const messageStreamer = isV3
+      messageStreamer = isV3
         ? new StreamProtocolMessagesHandler((chunk) => stream.push(chunk))
         : new StreamMessagesHandler(
             (chunk) => stream.push(chunk),
@@ -2640,9 +2644,10 @@ export class Pregel<
       }
     }
 
+    let toolStreamer: StreamToolsHandler | undefined;
     // set up tools stream mode
     if (streamMode.includes("tools")) {
-      const toolStreamer = new StreamToolsHandler(
+      toolStreamer = new StreamToolsHandler(
         (chunk) => stream.push(chunk),
         // streamEvents v3 reads tool events under their full namespace.
         isV3 ? undefined : namespaceOptions
@@ -2659,6 +2664,7 @@ export class Pregel<
       }
     }
 
+    const ownsWriter = config.writer === undefined;
     config.writer ??= (chunk: unknown) => {
       if (!streamMode.includes("custom")) return;
       const ns = (
@@ -2805,58 +2811,78 @@ export class Pregel<
           // https://developer.mozilla.org/en-US/docs/Web/API/ReadableStreamDefaultController/close
           stream.close();
         }
+        if (loop?.stream && loop.stream !== stream) {
+          loop.stream.close();
+        }
       }
     };
     const runLoopPromise = createAndRunLoop();
 
     try {
-      for await (const chunk of stream) {
-        if (chunk === undefined) {
-          throw new Error("Data structure error.");
-        }
-        const [namespace, mode, payload] = chunk;
-        const isStreamEvents = "version" in (options ?? {});
-        const includeChunk =
-          streamMode.includes(mode) ||
-          (mode === "checkpoints" &&
-            isCheckpointEnvelope(payload) &&
-            (isV3 ||
-              (isStreamEvents &&
-                streamSubgraphs &&
-                streamMode.includes("values"))));
-        if (includeChunk) {
-          if (streamEncoding === "text/event-stream") {
-            if (streamSubgraphs) {
-              yield [namespace, mode, payload];
-            } else {
-              yield [null, mode, payload];
+      try {
+        for await (const chunk of stream) {
+          if (chunk === undefined) {
+            throw new Error("Data structure error.");
+          }
+          const [namespace, mode, payload] = chunk;
+          const isStreamEvents = "version" in (options ?? {});
+          const includeChunk =
+            streamMode.includes(mode) ||
+            (mode === "checkpoints" &&
+              isCheckpointEnvelope(payload) &&
+              (isV3 ||
+                (isStreamEvents &&
+                  streamSubgraphs &&
+                  streamMode.includes("values"))));
+          if (includeChunk) {
+            if (streamEncoding === "text/event-stream") {
+              if (streamSubgraphs) {
+                yield [namespace, mode, payload];
+              } else {
+                yield [null, mode, payload];
+              }
+              continue;
             }
-            continue;
-          }
-          if (streamSubgraphs && !streamModeSingle) {
-            yield [namespace, mode, payload];
-          } else if (!streamModeSingle) {
-            yield [mode, payload];
-          } else if (streamSubgraphs) {
-            yield [namespace, payload];
-          } else {
-            yield payload;
+            if (streamSubgraphs && !streamModeSingle) {
+              yield [namespace, mode, payload];
+            } else if (!streamModeSingle) {
+              yield [mode, payload];
+            } else if (streamSubgraphs) {
+              yield [namespace, payload];
+            } else {
+              yield payload;
+            }
           }
         }
+      } catch (e) {
+        await runManager?.handleChainError(loopError);
+        throw e;
+      } finally {
+        await runLoopPromise;
       }
-    } catch (e) {
-      await runManager?.handleChainError(loopError);
-      throw e;
+      await runManager?.handleChainEnd(
+        loop?.output ?? {},
+        runId, // run_id
+        undefined, // run_type
+        undefined, // tags
+        undefined // metadata
+      );
     } finally {
-      await runLoopPromise;
+      messageStreamer?.dispose();
+      toolStreamer?.dispose();
+      if (ownsWriter) {
+        delete config.writer;
+      }
+      const loopConfigurable = loop?.config?.configurable;
+      if (
+        options?.subgraphs &&
+        loop !== undefined &&
+        loopConfigurable !== undefined &&
+        loopConfigurable[CONFIG_KEY_STREAM] === loop.stream
+      ) {
+        delete loopConfigurable[CONFIG_KEY_STREAM];
+      }
     }
-    await runManager?.handleChainEnd(
-      loop?.output ?? {},
-      runId, // run_id
-      undefined, // run_type
-      undefined, // tags
-      undefined // metadata
-    );
   }
 
   /**
