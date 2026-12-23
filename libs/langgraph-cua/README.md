@@ -1,5 +1,8 @@
 # 🤖 LangGraph.js Computer Use Agent (CUA)
 
+> [!WARNING]
+> `@langchain/langgraph-cua` is deprecated. For new agent projects, use [Deep Agents](https://docs.langchain.com/oss/javascript/deepagents/overview). Deep Agents is not a drop-in replacement for the Scrapybara integration.
+
 > [!TIP]
 > Looking for the Python version? [Check out the repo here](https://github.com/langchain-ai/langgraph-cua-py).
 

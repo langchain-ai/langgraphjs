@@ -146,6 +146,7 @@ interface CreateCuaParams<
  *
  * @param params The parameters for the Computer Use Agent.
  * @returns The configured graph.
+ * @deprecated Use Deep Agents for new agent projects.
  */
 export function createCua<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
