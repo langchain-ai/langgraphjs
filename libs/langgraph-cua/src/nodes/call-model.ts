@@ -104,20 +104,19 @@ export async function callModel(
   const model = new ChatOpenAI({
     model: "computer-use-preview",
     useResponsesApi: true,
-  }).bindTools(
-    [
+  })
+    .bindTools([
       {
         type: "computer_use_preview",
         display_width: DEFAULT_DISPLAY_WIDTH,
         display_height: DEFAULT_DISPLAY_HEIGHT,
         environment: _getOpenAIEnvFromStateEnv(configuration.environment),
       },
-    ],
-    {
+    ])
+    .bind({
       truncation: "auto",
       previous_response_id: previousResponseId,
-    }
-  );
+    });
 
   /** @inline */
   type AIMessageChunkOpenAI = AIMessageChunk & {

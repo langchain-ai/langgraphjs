@@ -7,17 +7,18 @@ test.skip("Can invoke the computer preview model", async () => {
   const model = new ChatOpenAI({
     model: "computer-use-preview",
     useResponsesApi: true,
-  }).bindTools(
-    [
+  })
+    .bindTools([
       {
         type: "computer-preview",
         display_width: 768,
         display_height: 1024,
         environment: "browser",
       },
-    ],
-    { truncation: "auto" }
-  );
+    ])
+    .bind({
+      truncation: "auto",
+    });
 
   const response = await model.invoke([
     {
