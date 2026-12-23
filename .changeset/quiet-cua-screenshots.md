@@ -2,4 +2,4 @@
 "@langchain/langgraph-cua": patch
 ---
 
-Secure screenshot downloads with a deadline, a byte limit, and destination checks that reject private storage URLs and URLs with embedded credentials.
+Keep computer-use screenshots inline and reject remote screenshot URLs. Omit the deprecated `uploadScreenshot` option and migrate saved screenshot messages to inline images before resuming those threads.

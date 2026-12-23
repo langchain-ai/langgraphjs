@@ -1,10 +1,4 @@
-import {
-  AIMessageChunk,
-  BaseMessage,
-  SystemMessage,
-  ToolMessage,
-} from "@langchain/core/messages";
-import { RunnableLambda } from "@langchain/core/runnables";
+import { AIMessageChunk, SystemMessage } from "@langchain/core/messages";
 import { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { ChatOpenAI } from "@langchain/openai";
 import {
@@ -13,7 +7,6 @@ import {
   getConfigurationWithDefaults,
 } from "../types.js";
 import { isComputerCallToolMessage } from "../utils.js";
-import { imageUrlToBase64 } from "./download-screenshot.js";
 
 const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
   switch (env) {
@@ -27,45 +20,6 @@ const _getOpenAIEnvFromStateEnv = (env: CUAEnvironment) => {
       throw new Error(`Invalid environment: ${env}`);
   }
 };
-
-/**
- * Conditionally updates the content of a tool message if it is a computer call output.
- * If the message is a tool message with a computer call output type and a URL content,
- * it converts the URL to a base64 string.
- *
- * @param message - The message to update.
- * @returns The updated message.
- */
-async function conditionallyUpdateToolMessageContent(
-  message: BaseMessage
-): Promise<BaseMessage> {
-  if (
-    message.getType() === "tool" &&
-    message.additional_kwargs?.type === "computer_call_output" &&
-    typeof message.content === "string" &&
-    isUrl(message.content) &&
-    new URL(message.content).protocol !== "data:"
-  ) {
-    return new ToolMessage({
-      ...(message as ToolMessage),
-      content: await imageUrlToBase64(new URL(message.content)),
-    });
-  }
-
-  return message;
-}
-
-const conditionallyUpdateToolMessageContentRunnable = RunnableLambda.from(
-  conditionallyUpdateToolMessageContent
-).withConfig({ runName: "conditionally-update-tool-message-content" });
-
-function isUrl(value: string): boolean {
-  try {
-    return !!new URL(value);
-  } catch {
-    return false;
-  }
-}
 
 // Scrapybara does not allow for configuring this. Must use a hardcoded value.
 const DEFAULT_DISPLAY_WIDTH = 1024;
@@ -92,14 +46,24 @@ export async function callModel(
   const configuration = getConfigurationWithDefaults(config);
 
   const lastMessage = state.messages[state.messages.length - 1];
-  let previousResponseId: string | undefined;
-  const isLastMessageComputerCallOutput =
-    isComputerCallToolMessage(lastMessage);
-  if (isLastMessageComputerCallOutput && !configuration.zdrEnabled) {
-    // Assume if the last message is a tool message, the second to last will be an AI message
-    const secondToLast = state.messages[state.messages.length - 2];
-    previousResponseId = secondToLast.response_metadata.id;
+  const onlyLatestScreenshot =
+    lastMessage &&
+    isComputerCallToolMessage(lastMessage) &&
+    !configuration.zdrEnabled;
+  const messages = onlyLatestScreenshot ? [lastMessage] : state.messages;
+  for (const message of messages) {
+    if (
+      isComputerCallToolMessage(message) &&
+      (typeof message.content !== "string" ||
+        !/^data:image\/[^;,]+;base64,/i.test(message.content))
+    ) {
+      throw new Error("Computer-use screenshots must be inline base64 images.");
+    }
   }
+
+  const previousResponseId = onlyLatestScreenshot
+    ? state.messages[state.messages.length - 2]?.response_metadata.id
+    : undefined;
 
   const model = new ChatOpenAI({
     model: "computer-use-preview",
@@ -128,21 +92,13 @@ export async function callModel(
     };
   };
 
-  let response: AIMessageChunkOpenAI;
-  if (isLastMessageComputerCallOutput && !configuration.zdrEnabled) {
-    const formattedMessage =
-      await conditionallyUpdateToolMessageContentRunnable.invoke(lastMessage);
-    response = (await model.invoke([formattedMessage])) as AIMessageChunkOpenAI;
-  } else {
-    const formattedMessagesPromise = state.messages.map((m) =>
-      conditionallyUpdateToolMessageContentRunnable.invoke(m)
-    );
-    const prompt = _promptToSysMessage(configuration.prompt);
-    response = (await model.invoke([
-      ...(prompt ? [prompt] : []),
-      ...(await Promise.all(formattedMessagesPromise)),
-    ])) as AIMessageChunkOpenAI;
-  }
+  const prompt = onlyLatestScreenshot
+    ? undefined
+    : _promptToSysMessage(configuration.prompt);
+  const response = (await model.invoke([
+    ...(prompt ? [prompt] : []),
+    ...messages,
+  ])) as AIMessageChunkOpenAI;
 
   return {
     messages: response,

@@ -1,5 +1,12 @@
 # @langchain/langgraph-cli
 
+## 1.10.3
+
+### Patch Changes
+
+- Updated dependencies [[`78c4244`](https://github.com/langchain-ai/langgraphjs/commit/78c4244e0bdfcaf2053f3a1247c62a084cee0808)]:
+  - @langchain/langgraph-api@1.10.3
+
 ## 1.10.2
 
 ### Patch Changes

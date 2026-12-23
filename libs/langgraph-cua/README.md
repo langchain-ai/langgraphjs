@@ -215,24 +215,9 @@ By using state modifiers, you can:
 - Customize the default behavior of the agent
 - Implement domain-specific functionality
 
-### Screenshot Upload
+### Screenshots
 
-The `uploadScreenshot` parameter allows you to upload screenshots to a storage service (e.g., an image hosting service) and return the URL. This is useful, because storing screenshots in the state object can quickly consume your LangGraph server's disk space.
-
-Return a publicly routable HTTP(S) URL without embedded username or password credentials; presigned URLs are supported. The same restrictions apply to redirects. If your storage is reachable only over a private network, omit `uploadScreenshot` to keep screenshots inline as base64 instead.
-
-```typescript
-import { createCua } from "@langgraph/cua";
-
-const cuaGraph = createCua({
-  uploadScreenshot: async (base64Screenshot) => {
-    // Upload screenshot to storage service
-    const publicImageUrl = await uploadToS3(base64Screenshot);
-    return publicImageUrl;
-  },
-});
-```
-
+Omit `uploadScreenshot` to keep screenshots inline as base64. CUA no longer downloads screenshot URLs. If a saved thread contains screenshot URLs, start a new thread or migrate those messages to inline images before resuming it. The deprecated `uploadScreenshot` option will be removed in v2.
 
 ## Auth States
 
