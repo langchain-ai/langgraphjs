@@ -1,5 +1,13 @@
 # @langchain/langgraph
 
+## 1.8.2
+
+### Patch Changes
+
+- [#3624](https://github.com/langchain-ai/langgraphjs/pull/3624) [`9ff353a`](https://github.com/langchain-ai/langgraphjs/commit/9ff353a70d87221e06647253495a50aeeac32f89) Thanks [@thushanth-bengre-langchain](https://github.com/thushanth-bengre-langchain)! - fix(langgraph): stop `addConditionalEdges` from writing to `Object.prototype` when the source node name is an inherited key such as `__proto__`, and reject edges and interrupts that name inherited keys at compile time
+
+- [#3610](https://github.com/langchain-ai/langgraphjs/pull/3610) [`eeecff3`](https://github.com/langchain-ai/langgraphjs/commit/eeecff32682fe99f9dbeecce4aae7fcb940f8db8) Thanks [@richardscarrott](https://github.com/richardscarrott)! - `ToolNode` adds the tool call's id to the config metadata it runs each tool with, as `lc_tool_call_id`
+
 ## 1.8.1
 
 ### Patch Changes

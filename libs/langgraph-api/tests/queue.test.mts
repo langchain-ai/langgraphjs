@@ -148,6 +148,8 @@ it.each([
     vi.stubEnv("LANGSMITH_PROJECT", project);
     vi.stubEnv("LANGCHAIN_PROJECT", legacy);
     vi.stubEnv("LANGCHAIN_SESSION", undefined);
+    vi.stubEnv("LANGSMITH_AGENT_ID", undefined);
+    vi.stubEnv("LANGSMITH_AGENT_ENVIRONMENT", undefined);
 
     const { ops, createRun } = await openOps();
     const run = await createRun({
@@ -160,6 +162,36 @@ it.each([
       (await ops.runs.get(run.run_id, run.thread_id, undefined))
         ?.langsmith_session_name
     ).toBe(expected);
+  }
+);
+
+it.each([
+  ["true", undefined, { id: "demo-agent", environment: "LOCAL" }, null],
+  ["true", "project", null, "project"],
+  ["false", undefined, null, null],
+])(
+  "reports the agent the server traces to (tracing=%s, project=%s)",
+  async (tracing, project, agent, sessionName) => {
+    for (const key of [
+      "LANGSMITH_TRACING_V2",
+      "LANGCHAIN_TRACING_V2",
+      "LANGCHAIN_TRACING",
+      "LANGCHAIN_PROJECT",
+      "LANGCHAIN_SESSION",
+    ]) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv("LANGSMITH_TRACING", tracing);
+    vi.stubEnv("LANGSMITH_PROJECT", project);
+    vi.stubEnv("LANGSMITH_AGENT_ID", "demo-agent");
+    vi.stubEnv("LANGSMITH_AGENT_ENVIRONMENT", "local");
+
+    const response = await meta.request("/info");
+    expect((await response.json()).langsmith_agent).toEqual(agent);
+
+    const { createRun } = await openOps();
+    const run = await createRun({});
+    expect(run.langsmith_session_name).toBe(sessionName);
   }
 );
 
