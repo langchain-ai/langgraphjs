@@ -104,6 +104,41 @@ describe("InMemoryCache", () => {
     });
   });
 
+  describe("namespace keys that look alike", () => {
+    it("should not merge namespaces that differ only by a comma", async () => {
+      await cache.set([
+        { key: [["a,b"], "key1"], value: "value1", ttl: 1000 },
+        { key: [["a", "b"], "key1"], value: "value2", ttl: 1000 },
+      ]);
+
+      expect(await cache.get([[["a,b"], "key1"]])).toEqual([
+        { key: [["a,b"], "key1"], value: "value1" },
+      ]);
+      expect(await cache.get([[["a", "b"], "key1"]])).toEqual([
+        { key: [["a", "b"], "key1"], value: "value2" },
+      ]);
+
+      await cache.clear([["a,b"]]);
+      expect(await cache.get([[["a", "b"], "key1"]])).toEqual([
+        { key: [["a", "b"], "key1"], value: "value2" },
+      ]);
+    });
+
+    it("should store keys that collide with Object prototype members", async () => {
+      await cache.set([
+        { key: [["__proto__"], "__proto__"], value: "value1", ttl: 1000 },
+        { key: [["ns"], "toString"], value: "value2", ttl: 1000 },
+      ]);
+
+      expect(await cache.get([[["__proto__"], "__proto__"]])).toEqual([
+        { key: [["__proto__"], "__proto__"], value: "value1" },
+      ]);
+      expect(await cache.get([[["ns"], "toString"]])).toEqual([
+        { key: [["ns"], "toString"], value: "value2" },
+      ]);
+    });
+  });
+
   describe("clear operations", () => {
     it("should clear specific namespace", async () => {
       const pairs = [
