@@ -5,6 +5,7 @@ import {
 } from "@langchain/core/runnables";
 import { PregelNode } from "../pregel/read.js";
 import { ChannelWrite } from "../pregel/write.js";
+import { CONFIG_KEY_SEND } from "../constants.js";
 
 describe("PregelNode", () => {
   describe("getWriters", () => {
@@ -85,7 +86,7 @@ describe("PregelNode", () => {
       ]);
     });
 
-    it("should return a RunnableSequence of writers if there are multiple writers (custom bound)", () => {
+    it("should return a RunnableSequence of the bound and one step for all writers if there are multiple writers (custom bound)", async () => {
       const channelWrite1 = new ChannelWrite([
         { channel: "channel1", value: 1, skipNone: false },
       ]);
@@ -101,11 +102,23 @@ describe("PregelNode", () => {
 
       // call method / assertions
       const runnableSequence = pregelNode.getNode() as RunnableSequence;
-      expect(runnableSequence.steps).toEqual([
-        new RunnablePassthrough(),
-        channelWrite1,
-        channelWrite2,
-        new RunnablePassthrough(),
+      // The writers run as a single step, so an abort between steps can't
+      // save some of a task's writes without the rest.
+      expect(runnableSequence.steps).toHaveLength(2);
+      expect(runnableSequence.steps[0]).toEqual(new RunnablePassthrough());
+      expect(runnableSequence.steps[1].getName()).toBe("writers");
+
+      const writes: [string, unknown][] = [];
+      const output = await runnableSequence.invoke("input", {
+        configurable: {
+          [CONFIG_KEY_SEND]: (values: [string, unknown][]) =>
+            writes.push(...values),
+        },
+      });
+      expect(output).toBe("input");
+      expect(writes).toEqual([
+        ["channel1", 1],
+        ["channel2", 2],
       ]);
     });
 
