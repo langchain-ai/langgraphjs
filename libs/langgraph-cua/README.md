@@ -217,7 +217,7 @@ By using state modifiers, you can:
 
 ### Screenshots
 
-Omit `uploadScreenshot` to keep screenshots inline as base64. CUA no longer downloads screenshot URLs. If a saved thread contains screenshot URLs, start a new thread or migrate those messages to inline images before resuming it. The deprecated `uploadScreenshot` option will be removed in v2.
+Screenshots are always inline as base64. The deprecated `uploadScreenshot` option is accepted but ignored with a warning; omit it before it is removed in v2. CUA no longer downloads screenshot URLs. If a saved thread contains screenshot URLs, start a new thread or migrate those messages to inline images before resuming it.
 
 ## Auth States
 

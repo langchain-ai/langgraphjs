@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 import { ToolMessage } from "@langchain/core/messages";
 import { Annotation } from "@langchain/langgraph";
 import { CUAState, CUAUpdate } from "../types.js";
@@ -47,7 +47,14 @@ test("Rejects a remote screenshot instead of downloading it", async () => {
   ).rejects.toThrow("Computer-use screenshots must be inline base64 images.");
 });
 
-test("Rejects the deprecated screenshot upload option", () => {
-  expect(() => createCua({ uploadScreenshot: async (screenshot) => screenshot }))
-    .toThrow("The uploadScreenshot option is no longer supported.");
+test("Accepts the deprecated screenshot upload option with a warning", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const uploadScreenshot = vi.fn(async (screenshot: string) => screenshot);
+    expect(createCua({ uploadScreenshot })).toBeDefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("uploadScreenshot"));
+    expect(uploadScreenshot).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
 });

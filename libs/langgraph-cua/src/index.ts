@@ -136,7 +136,7 @@ interface CreateCuaParams<
    */
   stateModifier?: StateModifier;
   /**
-   * @deprecated Omit this option to keep screenshots inline; this option will be removed in v2.
+   * @deprecated Ignored; screenshots are always inline. Omit this option before it is removed in v2.
    */
   uploadScreenshot?: (screenshot: string) => Promise<string>;
 }
@@ -164,8 +164,8 @@ export function createCua<
   stateModifier,
 }: CreateCuaParams<StateModifier> = {}) {
   if (uploadScreenshot !== undefined) {
-    throw new Error(
-      "The uploadScreenshot option is no longer supported. Omit it to keep screenshots inline."
+    console.warn(
+      "The uploadScreenshot option is deprecated and ignored. Screenshots stay inline. Remove this option before v2."
     );
   }
 
