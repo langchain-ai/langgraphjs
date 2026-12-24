@@ -68,6 +68,7 @@ import {
   isInterrupted,
   NULL_TASK_ID,
   PUSH,
+  RESUME,
   CONFIG_KEY_DURABILITY,
   CONFIG_KEY_CHECKPOINT_NS,
   type CommandInstance,
@@ -1123,7 +1124,7 @@ export class Pregel<
       // Apply pending writes to the appropriate tasks
       for (const [taskId, channel, value] of saved.pendingWrites) {
         // Skip special channels and tasks not in nextTasks
-        if ([ERROR, INTERRUPT, SCHEDULED].includes(channel)) {
+        if ([ERROR, INTERRUPT, SCHEDULED, RESUME].includes(channel)) {
           continue;
         }
         if (!(taskId in nextTaskById)) {
@@ -1549,7 +1550,7 @@ export class Pregel<
           }
           // apply writes from tasks that already ran
           for (const [taskId, k, v] of saved.pendingWrites || []) {
-            if ([ERROR, INTERRUPT, SCHEDULED].includes(k)) {
+            if ([ERROR, INTERRUPT, SCHEDULED, RESUME].includes(k)) {
               continue;
             }
             if (!(taskId in nextTasks)) {
@@ -1829,7 +1830,7 @@ export class Pregel<
         // apply writes
         for (const [tid, k, v] of saved.pendingWrites) {
           if (
-            [ERROR, INTERRUPT, SCHEDULED].includes(k) ||
+            [ERROR, INTERRUPT, SCHEDULED, RESUME].includes(k) ||
             nextTasks[tid] === undefined
           ) {
             continue;
