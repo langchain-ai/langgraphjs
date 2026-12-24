@@ -136,10 +136,7 @@ interface CreateCuaParams<
    */
   stateModifier?: StateModifier;
   /**
-   * A custom function to handle uploading screenshots to an external
-   * store, instead of saving them as base64 in state.
-   * Must accept a base64 string and return a URL.
-   * @default undefined
+   * @deprecated Ignored; screenshots are always inline. Omit this option before it is removed in v2.
    */
   uploadScreenshot?: (screenshot: string) => Promise<string>;
 }
@@ -166,6 +163,12 @@ export function createCua<
   uploadScreenshot,
   stateModifier,
 }: CreateCuaParams<StateModifier> = {}) {
+  if (uploadScreenshot !== undefined) {
+    console.warn(
+      "The uploadScreenshot option is deprecated and ignored. Screenshots stay inline. Remove this option before v2."
+    );
+  }
+
   // Validate timeout_hours is within acceptable range
   if (timeoutHours < 0.01 || timeoutHours > 24) {
     throw new Error("timeoutHours must be between 0.01 and 24");
@@ -188,9 +191,7 @@ export function createCua<
     .addNode("createVMInstance", createVMInstance)
     .addNode("nodeBeforeAction", nodeBefore)
     .addNode("nodeAfterAction", nodeAfter)
-    .addNode("takeComputerAction", (state, config) =>
-      takeComputerAction(state, config, { uploadScreenshot })
-    )
+    .addNode("takeComputerAction", takeComputerAction)
     .addEdge(START, "callModel")
     .addConditionalEdges("callModel", takeActionOrEnd, [
       "createVMInstance",
