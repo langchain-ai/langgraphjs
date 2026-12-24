@@ -147,6 +147,19 @@ for (const path of ["/assistants/search", "/threads/search"] as const) {
       expect(page.total).toBe(String(offset + SEED_COUNT));
     });
 
+    it("omits the cursor on an exactly full final page", async () => {
+      const only = await search(path, { limit: SEED_COUNT });
+      expect(only.items).toHaveLength(SEED_COUNT);
+      expect(only.next).toBeNull();
+
+      const last = await search(path, {
+        limit: DEFAULT_LIMIT,
+        offset: SEED_COUNT - DEFAULT_LIMIT,
+      });
+      expect(last.items).toHaveLength(DEFAULT_LIMIT);
+      expect(last.next).toBeNull();
+    });
+
     it("omits the cursor when limit equals the total but the page is partial", async () => {
       const offset = 10;
       const page = await search(path, { limit: SEED_COUNT, offset });

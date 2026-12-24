@@ -104,7 +104,7 @@ api.post(
         total = item.total;
       }
     }
-    if (result.length === limit) {
+    if (result.length === limit && offset + result.length < total) {
       c.res.headers.set("X-Pagination-Next", String(offset + result.length));
     }
     if (total === payload.limit) {
