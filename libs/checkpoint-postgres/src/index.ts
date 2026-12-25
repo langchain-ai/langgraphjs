@@ -20,6 +20,7 @@ import pg from "pg";
 import { parse as parseArray } from "postgres-array";
 
 import { getMigrations } from "./migrations.js";
+import { createPool } from "./pool.js";
 import {
   type DeltaStage1Row,
   type DeltaStage2Row,
@@ -69,8 +70,6 @@ const _ensureCompleteOptions = (
     schema: options?.schema ?? _defaultOptions.schema,
   };
 };
-
-const { Pool } = pg;
 
 /** Checkpoints per stage-1 page, as Python's `_DELTA_PAGE_SIZE`. */
 const DELTA_PAGE_SIZE = 1024;
@@ -239,7 +238,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
     connString: string,
     options?: Partial<PostgresSaverOptions>
   ): PostgresSaver {
-    const pool = new Pool({ connectionString: connString });
+    const pool = createPool({ connectionString: connString });
     return new PostgresSaver(pool, undefined, options);
   }
 
