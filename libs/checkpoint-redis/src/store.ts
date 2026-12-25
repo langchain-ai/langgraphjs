@@ -1,4 +1,4 @@
-import { createClient, createCluster } from "redis";
+import type { createClient, createCluster } from "redis";
 
 /** A conventional Redis connection. */
 export type RedisClientConnection = ReturnType<typeof createClient>;
@@ -18,6 +18,7 @@ import {
   type SearchOperation,
 } from "@langchain/langgraph-checkpoint";
 
+import { connectClient, connectCluster } from "./client.js";
 import { hasDottedLabel, isWithinNamespace } from "./namespace.js";
 import { escapeRediSearchTagValue } from "./utils.js";
 
@@ -360,8 +361,7 @@ export class RedisStore {
     connString: string,
     config?: StoreConfig
   ): Promise<RedisStore> {
-    const client = createClient({ url: connString });
-    await client.connect();
+    const client = await connectClient(connString);
     const store = new RedisStore(client, config);
     await store.setup();
     return store;
@@ -371,8 +371,7 @@ export class RedisStore {
     rootNodes: Array<{ url: string }>,
     config?: StoreConfig
   ): Promise<RedisStore> {
-    const client = createCluster({ rootNodes });
-    await client.connect();
+    const client = await connectCluster(rootNodes);
     const store = new RedisStore(client, config);
     await store.setup();
     return store;
