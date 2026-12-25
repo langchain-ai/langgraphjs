@@ -1688,6 +1688,12 @@ export class PregelLoop {
     );
 
     if (!pushed) return;
+
+    // A retried parent asks for its tasks again. Keep the one it already has:
+    // its writes are the ones that get committed, a new copy's never would be.
+    const existing = this.tasks[pushed.id];
+    if (existing !== undefined) return existing;
+
     if (
       this.interruptBefore?.length > 0 &&
       shouldInterrupt(this.checkpoint, this.interruptBefore, [pushed])

@@ -593,7 +593,9 @@ async function call(
 
   if (existingPromise !== undefined) {
     // If the parent task was retried, the next task might already be running
-    return existingPromise;
+    const { result, error } = await existingPromise;
+    if (error) throw error;
+    return result;
   }
 
   if (nextTask.writes.length > 0) {
