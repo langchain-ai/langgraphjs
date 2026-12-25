@@ -419,9 +419,7 @@ export class PregelRunner {
       if (
         settledError !== undefined &&
         !isGraphBubbleUp(settledError) &&
-        !this.loop.isErrorHandlerNode(String(settledPregelTask.name)) &&
-        this.loop.getErrorHandlerNode(String(settledPregelTask.name)) !==
-          undefined
+        this._shouldRouteToErrorHandler(settledPregelTask, settledError)
       ) {
         const handlerTask = this.loop.scheduleErrorHandler(
           settledPregelTask,
@@ -457,13 +455,14 @@ export class PregelRunner {
   }
 
   /**
-   * Whether a failed task should record {@link ERROR_SOURCE_NODE} provenance.
+   * Whether to schedule a node error handler and record its provenance.
    */
   private _shouldRouteToErrorHandler(
-    task: PregelExecutableTask<string, string>
+    task: PregelExecutableTask<string, string>,
+    error: Error
   ): boolean {
     const name = String(task.name);
-    if (this.loop.isErrorHandlerNode(name)) {
+    if (isInvalidResume(error) || this.loop.isErrorHandlerNode(name)) {
       return false;
     }
     return this.loop.getErrorHandlerNode(name) !== undefined;
@@ -500,7 +499,7 @@ export class PregelRunner {
         this.loop.putWrites(task.id, task.writes);
       } else {
         task.writes.push([ERROR, { message: error.message, name: error.name }]);
-        if (this._shouldRouteToErrorHandler(task)) {
+        if (this._shouldRouteToErrorHandler(task, error)) {
           task.writes.push([ERROR_SOURCE_NODE, String(task.name)]);
           this.handledExceptions.add(error);
         }
