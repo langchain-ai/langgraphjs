@@ -11,7 +11,7 @@ import {
   uuid6,
 } from "@langchain/langgraph-checkpoint";
 import { RunnableConfig } from "@langchain/core/runnables";
-import { createClient } from "redis";
+import { connectClient } from "./client.js";
 import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
 import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
 
@@ -99,8 +99,7 @@ export class ShallowRedisSaver extends BaseCheckpointSaver {
     url: string,
     ttlConfig?: TTLConfig
   ): Promise<ShallowRedisSaver> {
-    const client = createClient({ url });
-    await client.connect();
+    const client = await connectClient(url);
     const saver = new ShallowRedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
