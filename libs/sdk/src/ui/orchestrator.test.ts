@@ -14,6 +14,7 @@ import {
   type StreamOrchestratorOptions,
 } from "./orchestrator.js";
 import type { AnyStreamOptions } from "./types.js";
+import { isUnknownInterruptError } from "../stream/refusal.js";
 import { ThreadCache } from "./thread-cache.js";
 import { queueTask } from "./utils.js";
 import { Client } from "../client.js";
@@ -6447,6 +6448,26 @@ describe("StreamOrchestrator runs", () => {
         orch.dispose();
       }
     );
+
+    it("reports the refusal fields of an UnknownInterruptError", async () => {
+      const refusal = answeredElsewhere("i1");
+      const data = { ...refusal.data, reason: "ambiguous", pending_ids: ["i2"] };
+      mockRunStream([{ ...refusal, data }], { ended: Promise.resolve() });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+
+      await orch.respond("yes", { interruptId: "i1" });
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+
+      expect(isUnknownInterruptError(orch.error)).toBe(true);
+      expect(orch.error).toMatchObject({
+        reason: "ambiguous",
+        interruptIds: ["i1"],
+        pendingIds: ["i2"],
+        cause: data,
+      });
+      orch.dispose();
+    });
 
     it("stop() cancels a run respond() started", async () => {
       mockRunStream();
