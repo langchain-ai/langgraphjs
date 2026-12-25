@@ -1,4 +1,5 @@
 import pg from "pg";
+import type { Item } from "@langchain/langgraph-checkpoint";
 import { TTLConfig, IndexConfig } from "./types.js";
 
 /**
@@ -47,23 +48,42 @@ export class DatabaseCore {
     return new Date(Date.now() + effectiveTtl * 60 * 1000);
   }
 
+  /**
+   * Restart the TTL of items that were just read. Items without a TTL keep none.
+   *
+   * An item's TTL is not stored, but every write and refresh sets `updated_at`, so
+   * `expires_at - updated_at` is the TTL the item was given.
+   */
   async refreshTtl(
     client: pg.PoolClient,
-    namespacePath: string,
-    key: string
+    items: Pick<Item, "namespace" | "key">[],
+    refresh = this.ttlConfig?.refreshOnRead
   ): Promise<void> {
-    if (!this.ttlConfig?.refreshOnRead) return;
+    if (!refresh || items.length === 0) return;
 
-    const expiresAt = this.calculateExpiresAt();
-    if (expiresAt) {
-      await client.query(
-        `
-        UPDATE "${this.schema}".store 
-        SET expires_at = $3, updated_at = CURRENT_TIMESTAMP
-        WHERE namespace_path = $1 AND key = $2
-      `,
-        [namespacePath, key, expiresAt]
-      );
-    }
+    // Skip a row that another query has locked: that query sets the TTL itself, and
+    // concurrent reads of the same items cannot deadlock.
+    // The TTL is added in seconds: if it were added in days, each read would move it by
+    // an hour when the clocks change before it ends, in the time zone of the session.
+    await client.query(
+      `
+      UPDATE "${this.schema}".store
+      SET expires_at = CURRENT_TIMESTAMP
+            + EXTRACT(EPOCH FROM expires_at - updated_at) * INTERVAL '1 second',
+          updated_at = CURRENT_TIMESTAMP
+      WHERE (namespace_path, key) IN (
+        SELECT s.namespace_path, s.key
+        FROM "${this.schema}".store s
+        JOIN unnest($1::text[], $2::text[]) AS r(namespace_path, key)
+          USING (namespace_path, key)
+        WHERE s.expires_at IS NOT NULL
+        FOR UPDATE OF s SKIP LOCKED
+      )
+    `,
+      [
+        items.map((item) => item.namespace.join(":")),
+        items.map((item) => item.key),
+      ]
+    );
   }
 }

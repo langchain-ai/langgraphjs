@@ -82,13 +82,15 @@ export class SearchOperations {
 
     const result = await client.query(sqlQuery, params);
 
-    return result.rows.map((row) => ({
+    const items = result.rows.map((row) => ({
       namespace: row.namespace_path.split(":"),
       key: row.key,
       value: row.value,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
+    await this.core.refreshTtl(client, items);
+    return items;
   }
 
   async executeVectorSearch(
@@ -159,7 +161,7 @@ export class SearchOperations {
 
     const result = await client.query(sqlQuery, params);
 
-    return result.rows.map((row) => ({
+    const items = result.rows.map((row) => ({
       namespace: row.namespace_path.split(":"),
       key: row.key,
       value: row.value,
@@ -167,6 +169,8 @@ export class SearchOperations {
       updatedAt: row.updated_at,
       score: 1 - parseFloat(row.similarity_score), // Convert distance to similarity
     }));
+    await this.core.refreshTtl(client, items);
+    return items;
   }
 
   async textSearch(
@@ -246,17 +250,7 @@ export class SearchOperations {
         score: row.score || undefined,
       }));
 
-      // Refresh TTL for returned items if requested
-      if (refreshTtl || this.core.ttlConfig?.refreshOnRead) {
-        for (const item of items) {
-          await this.core.refreshTtl(
-            client,
-            item.namespace.join(":"),
-            item.key
-          );
-        }
-      }
-
+      await this.core.refreshTtl(client, items, refreshTtl);
       return items;
     });
   }
@@ -270,6 +264,7 @@ export class SearchOperations {
       offset?: number;
       similarityThreshold?: number;
       distanceMetric?: "cosine" | "l2" | "inner_product";
+      refreshTtl?: boolean;
     } = {}
   ): Promise<SearchItem[]> {
     if (!this.core.indexConfig) {
@@ -288,6 +283,7 @@ export class SearchOperations {
         offset = 0,
         similarityThreshold = 0.0,
         distanceMetric = "cosine",
+        refreshTtl,
       } = options;
 
       // Generate query embedding
@@ -380,7 +376,7 @@ export class SearchOperations {
 
       const result = await client.query(sqlQuery, params);
 
-      return result.rows.map((row) => ({
+      const items = result.rows.map((row) => ({
         namespace: row.namespace_path.split(":"),
         key: row.key,
         value: row.value,
@@ -388,6 +384,8 @@ export class SearchOperations {
         updatedAt: row.updated_at || new Date(),
         score: parseFloat(row.similarity_score),
       }));
+      await this.core.refreshTtl(client, items, refreshTtl);
+      return items;
     });
   }
 
@@ -400,6 +398,7 @@ export class SearchOperations {
       offset?: number;
       vectorWeight?: number; // 0.0 to 1.0, weight for vector search vs text search
       similarityThreshold?: number;
+      refreshTtl?: boolean;
     } = {}
   ): Promise<SearchItem[]> {
     if (!this.core.indexConfig) {
@@ -418,6 +417,7 @@ export class SearchOperations {
         offset = 0,
         vectorWeight = 0.7,
         similarityThreshold = 0.0,
+        refreshTtl,
       } = options;
 
       // Generate query embedding
@@ -486,7 +486,7 @@ export class SearchOperations {
 
       const result = await client.query(sqlQuery, params);
 
-      return result.rows.map((row) => ({
+      const items = result.rows.map((row) => ({
         namespace: row.namespace_path.split(":"),
         key: row.key,
         value: row.value,
@@ -494,6 +494,8 @@ export class SearchOperations {
         updatedAt: row.updated_at || new Date(),
         score: parseFloat(row.hybrid_score),
       }));
+      await this.core.refreshTtl(client, items, refreshTtl);
+      return items;
     });
   }
 }
