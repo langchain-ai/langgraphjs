@@ -89,6 +89,9 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
 
   #handled = 0;
 
+  /** Invalidates deferred terminal callbacks when the controller rebinds. */
+  #generation = 0;
+
   /** Notified once `isLoading` actually settles to `false` on a terminal event. */
   readonly #onSettled: (() => void) | undefined;
 
@@ -149,6 +152,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
    * are not stale relative to the old thread's.
    */
   reset(): void {
+    this.#generation += 1;
     this.#lastTerminalLifecycleSeq = -1;
     this.#endedRunIds.clear();
   }
@@ -197,6 +201,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
         this.#lastTerminalLifecycleSeq = seq;
       }
       const handled = ++this.#handled;
+      const generation = this.#generation;
       // Flip `isLoading=false` on the next macrotask so synchronous
       // consumers iterating events get one tick to observe terminal
       // state (the final values snapshot etc.) before the loading
@@ -205,7 +210,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
       // runs, or history replay of interrupted → running), or a newer
       // terminal whose own reset will settle the flag.
       this.#defer(() => {
-        if (this.#isDisposed()) return;
+        if (this.#isDisposed() || generation !== this.#generation) return;
         if (this.#handled > handled) return;
         const wasLoading = this.#store.getSnapshot().isLoading;
         this.#store.setState((s) =>
