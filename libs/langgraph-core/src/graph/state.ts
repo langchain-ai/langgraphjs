@@ -38,6 +38,10 @@ import {
   NamedBarrierValueAfterFinish,
 } from "../channels/named_barrier_value.js";
 import { EphemeralValue } from "../channels/ephemeral_value.js";
+import {
+  STATE_GRAPH_INPUT_KEYS,
+  StateGraphInputChannel,
+} from "../channels/state_graph_input.js";
 import { RunnableCallable } from "../utils.js";
 import {
   isCommand,
@@ -1555,7 +1559,7 @@ export class StateGraph<
       nodes: {} as Record<N | typeof START, PregelNode<S, U>>,
       channels: {
         ...this.channels,
-        [START]: new EphemeralValue(),
+        [START]: new StateGraphInputChannel(),
       } as Record<N | typeof START | typeof END | string, BaseChannel>,
       inputChannels: START,
       outputChannels,
@@ -1911,14 +1915,12 @@ export class CompiledStateGraph<
       }
     }
 
+    const isRoot = outputKeys[0] === ROOT;
     const stateWriteEntries: (ChannelWriteTupleEntry | ChannelWriteEntry)[] = [
       {
         value: PASSTHROUGH,
         mapper: new RunnableCallable({
-          func:
-            outputKeys.length && outputKeys[0] === ROOT
-              ? _getRoot
-              : _getUpdates,
+          func: isRoot ? _getRoot : _getUpdates,
           trace: false,
           recurse: false,
           bindContext: false,
@@ -1928,6 +1930,10 @@ export class CompiledStateGraph<
 
     // add node and output channel
     if (key === START) {
+      const channel = this.channels[START];
+      if (channel && STATE_GRAPH_INPUT_KEYS in channel) {
+        channel[STATE_GRAPH_INPUT_KEYS] = isRoot ? ROOT : new Set(outputKeys);
+      }
       this.nodes[key] = new PregelNode<S, U>({
         tags: [TAG_HIDDEN],
         triggers: [START],
