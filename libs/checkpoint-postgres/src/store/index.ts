@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import {
   BaseStore,
   type Operation,
@@ -32,10 +32,9 @@ import {
   StoreMigrationConfig,
 } from "./store-migrations.js";
 import { getStoreTablesWithSchema } from "./sql.js";
+import { createPool } from "../pool.js";
 
 export type * from "./modules/types.js";
-
-const { Pool } = pg;
 
 /**
  * PostgreSQL implementation of the BaseStore interface.
@@ -62,10 +61,11 @@ export class PostgresStore extends BaseStore {
     super();
 
     // Create connection pool
-    const pool =
+    const pool = createPool(
       typeof config.connectionOptions === "string"
-        ? new Pool({ connectionString: config.connectionOptions })
-        : new Pool(config.connectionOptions);
+        ? { connectionString: config.connectionOptions }
+        : config.connectionOptions
+    );
 
     // Initialize core and modules
     this.core = new DatabaseCore(
