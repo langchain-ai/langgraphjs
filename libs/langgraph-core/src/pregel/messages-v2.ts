@@ -166,9 +166,20 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
   // subagents dispatched in parallel from a single tools step.
   awaitHandlers = true;
 
+  private disposed = false;
+
   constructor(streamFn: (streamChunk: StreamChunk) => void) {
     super();
     this.streamFn = streamFn;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.streamFn = () => {};
+    this.metadatas = {};
+    this.seen = {};
+    this.streamedRunIds.clear();
+    this.stableMessageIdMap = {};
   }
 
   private normalizeMessageId(message: BaseMessage, runId: string | undefined) {
@@ -214,6 +225,7 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
     runId: string | undefined,
     dedupe = false
   ) {
+    if (this.disposed) return;
     const existingId =
       message.id ??
       (runId != null ? this.stableMessageIdMap[runId] : undefined);
@@ -306,6 +318,7 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
     metadata?: Record<string, unknown>,
     name?: string
   ) {
+    if (this.disposed) return;
     if (
       metadata &&
       (!tags || (!tags.includes(TAG_NOSTREAM) && !tags.includes("nostream")))
@@ -379,6 +392,7 @@ export class StreamProtocolMessagesHandler extends BaseCallbackHandler {
     _runType?: string,
     name?: string
   ) {
+    if (this.disposed) return;
     if (
       metadata !== undefined &&
       name === metadata.langgraph_node &&
