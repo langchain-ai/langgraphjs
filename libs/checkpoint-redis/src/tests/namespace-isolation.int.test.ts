@@ -128,6 +128,28 @@ describe("namespace isolation", () => {
     }
   });
 
+  it.each([
+    "user:123",
+    "a)",
+    "me@host",
+    "100%",
+    "C:\\Users\\bob",
+    "user\\:123",
+    "id:1E5",
+    "-",
+  ])("replaces and deletes the document under %s", async (label) => {
+    const { client } = container;
+    await store.put([label], "punctuation", { text: "1" });
+    await store.put([label], "punctuation", { text: "2" });
+    const docs = await stored(client, label, "punctuation");
+    expect(docs.map((doc) => doc.value)).toEqual([{ text: "2" }]);
+
+    await store.delete([label], "punctuation");
+    for (const kind of ["store", "store_vectors"]) {
+      expect(await stored(client, label, "punctuation", kind)).toEqual([]);
+    }
+  });
+
   it("refreshes the TTL of the namespace's own documents only", async () => {
     const { client } = container;
     const ttl = new RedisStore(client, { index, ttl: { defaultTTL: 10 } });
@@ -504,5 +526,69 @@ describe("an existing store", () => {
     await store.put(["old", "n8"], "k8", { v: "new" });
     const copies = await stored(client, "old.n8", "k8");
     expect(copies.map((doc) => doc.value)).toEqual([{ v: "new" }]);
+  });
+
+  it("removes all the copies that earlier versions left of an item", async () => {
+    const { client } = container;
+    const store = new RedisStore(client);
+    const addCopies = async () => {
+      // The oldest one last
+      for (let v = 150; v > 0; v--) {
+        await client.json.set(`store:copy${v}`, "$", {
+          prefix: "old.user:123",
+          key: "k",
+          value: { v },
+          created_at: v,
+          updated_at: v,
+        });
+      }
+    };
+
+    await addCopies();
+    await store.put(["old", "user:123"], "k", { v: "new" });
+    expect(await stored(client, "old.user:123", "k")).toMatchObject([
+      { value: { v: "new" }, created_at: 1 },
+    ]);
+
+    await addCopies();
+    await store.delete(["old", "user:123"], "k");
+    expect(await stored(client, "old.user:123", "k")).toEqual([]);
+  });
+});
+
+describe("a new store", () => {
+  let container: Awaited<ReturnType<typeof createRedisContainer>>;
+
+  beforeAll(async () => {
+    container = await createRedisContainer();
+  }, 120_000);
+
+  afterAll(async () => {
+    await container?.cleanup();
+  });
+
+  it("stores items before setup(), which then indexes them", async () => {
+    const store = new RedisStore(container.client);
+    await store.delete(["early"], "k");
+    await store.put(["early"], "k", { v: 1 });
+    await store.setup();
+    await expect
+      .poll(async () => (await store.get(["early"], "k"))?.value)
+      .toEqual({ v: 1 });
+  });
+
+  it("replaces and deletes an item whose key 150 child namespaces use", async () => {
+    const store = new RedisStore(container.client);
+    await store.setup();
+    // With updates: until Redis cleans up, the entries that they leave in the
+    // index make all the matches rank the same
+    for (let i = 0; i < 160; i++) {
+      await store.put(["users", `u${i % 150}`], "profile", {});
+    }
+    for (const v of [1, 2, 3]) await store.put(["users"], "profile", { v });
+    expect((await store.get(["users"], "profile"))?.value).toEqual({ v: 3 });
+
+    await store.delete(["users"], "profile");
+    expect(await store.get(["users"], "profile")).toBeNull();
   });
 });
