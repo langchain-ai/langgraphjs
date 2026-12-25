@@ -19,7 +19,11 @@ import {
 } from "@langchain/langgraph-checkpoint";
 
 import { hasDottedLabel, isWithinNamespace } from "./namespace.js";
-import { escapeRediSearchTagValue } from "./utils.js";
+import {
+  escapeRediSearchTagValue,
+  isMissingIndexError,
+  splitRediSearchWords,
+} from "./utils.js";
 
 // Type guard functions for operations
 export function isPutOperation(op: Operation): op is PutOperation {
@@ -535,46 +539,56 @@ export class RedisStore {
     let createdAt = now; // Will be overridden if document exists
 
     // Delete existing document if it exists
-    // For TEXT fields, we need to match all tokens (split by dots and hyphens)
-    const tokens = prefix.split(/[.-]/).filter((t) => t.length > 0);
-    const prefixQuery =
-      tokens.length > 0 ? `@prefix:(${tokens.join(" ")})` : "*";
+    // For TEXT fields, we need to match all words
+    const words = splitRediSearchWords(prefix);
 
     // For TAG fields in curly braces, escape special characters
-    const escapedKey = this.escapeTagValue(key);
-    const existingQuery = `(${prefixQuery}) (@key:{${escapedKey}})`;
+    const keyQuery = `(@key:{${this.escapeTagValue(key)}})`;
+    const existingQuery =
+      words.length > 0
+        ? `(@prefix:(${words.join(" ")})) ${keyQuery}`
+        : keyQuery;
     try {
-      const existing = await this.client.ft.search("store", existingQuery, {
-        LIMIT: { from: 0, size: 1 },
-      });
+      let more: boolean;
+      do {
+        more = false;
+        const existing = await this.client.ft.search("store", existingQuery, {
+          LIMIT: { from: 0, size: 1 },
+        });
 
-      const match = await this.findExact(existing, existingQuery, prefix);
-      if (match) {
-        const oldDocId = match.id;
-        // Preserve the original created_at timestamp
-        const existingDoc = await this.client.json.get(oldDocId);
-        if (
-          existingDoc &&
-          typeof existingDoc === "object" &&
-          "created_at" in existingDoc
-        ) {
-          createdAt = (existingDoc as any).created_at;
-        }
-        await this.client.del(oldDocId);
-
-        // Also delete associated vector if it exists
-        if (this.indexConfig) {
-          const oldUuid = oldDocId.split(":").pop();
-          const oldVectorKey = `${STORE_VECTOR_PREFIX}${REDIS_KEY_SEPARATOR}${oldUuid}`;
-          try {
-            await this.client.del(oldVectorKey);
-          } catch {
-            // Vector might not exist
+        const match = await this.findExact(existing, existingQuery, prefix);
+        if (match) {
+          const oldDocId = match.id;
+          // Preserve the original created_at timestamp
+          const existingDoc = await this.client.json.get(oldDocId);
+          if (
+            existingDoc &&
+            typeof existingDoc === "object" &&
+            "created_at" in existingDoc
+          ) {
+            createdAt = Math.min(createdAt, (existingDoc as any).created_at);
           }
+
+          // Also delete associated vector if it exists. It goes first: if that
+          // fails, a retry still finds the document, and through it the vector
+          if (this.indexConfig) {
+            const oldUuid = oldDocId.split(":").pop();
+            const oldVectorKey = `${STORE_VECTOR_PREFIX}${REDIS_KEY_SEPARATOR}${oldUuid}`;
+            await this.client.del(oldVectorKey);
+          }
+          const deleted = await this.client.del(oldDocId);
+
+          // Usually that was the only one. Where the lookup used to fail, each
+          // put() left another copy: remove them all, like the Python store
+          more = deleted > 0 && existing.total > 1;
         }
+      } while (more);
+    } catch (error) {
+      // Index might not exist yet. After any other error, the existing document
+      // may still be there
+      if (!isMissingIndexError(error)) {
+        throw error;
       }
-    } catch {
-      // Index might not exist yet
     }
 
     // Handle delete operation
@@ -1010,8 +1024,11 @@ export class RedisStore {
             }
           );
           stats.vectorDocuments = vectorResult.total || 0;
-        } catch {
+        } catch (error) {
           // Vector index might not exist
+          if (!isMissingIndexError(error)) {
+            throw error;
+          }
           stats.vectorDocuments = 0;
         }
 
@@ -1072,11 +1089,7 @@ export class RedisStore {
       // Also refresh vector key if it exists
       const docUuid = docId.split(":").pop();
       const vectorKey = `${STORE_VECTOR_PREFIX}${REDIS_KEY_SEPARATOR}${docUuid}`;
-      try {
-        await this.client.expire(vectorKey, ttlSeconds);
-      } catch {
-        // Vector key might not exist
-      }
+      await this.client.expire(vectorKey, ttlSeconds);
     }
   }
 
