@@ -84,6 +84,27 @@ describe("PostgresStore Batch Operations", () => {
       "Namespace cannot be empty"
     );
   });
+
+  it("should run a text search in a batch on the client the batch holds", async () => {
+    // Given a pool with no second client to take
+    const singleClientStore = new PostgresStore({
+      connectionOptions: {
+        connectionString: dbConnectionString,
+        max: 1,
+        connectionTimeoutMillis: 2_000,
+      },
+    });
+    testStores.push(singleClientStore);
+    await singleClientStore.put(["docs"], "item1", { text: "hello world" });
+
+    // When
+    const [items] = await singleClientStore.batch([
+      { namespacePrefix: ["docs"], query: "hello" },
+    ]);
+
+    // Then
+    expect(items.map((item) => item.key)).toEqual(["item1"]);
+  });
 });
 
 // Helper for mock embedding

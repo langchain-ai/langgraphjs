@@ -31,8 +31,11 @@ export class DatabaseCore {
   }
 
   async withClient<T>(
-    operation: (client: pg.PoolClient) => Promise<T>
+    operation: (client: pg.PoolClient) => Promise<T>,
+    heldClient?: pg.PoolClient
   ): Promise<T> {
+    if (heldClient) return operation(heldClient);
+
     const client = await this.pool.connect();
     try {
       return await operation(client);
