@@ -40,10 +40,7 @@ export class CrudOperations {
 
     const row = result.rows[0];
 
-    // Refresh TTL if configured
-    if (this.core.ttlConfig?.refreshOnRead) {
-      await this.core.refreshTtl(client, namespacePath, operation.key);
-    }
+    await this.core.refreshTtl(client, [operation]);
 
     return {
       namespace: row.namespace_path.split(":"),
