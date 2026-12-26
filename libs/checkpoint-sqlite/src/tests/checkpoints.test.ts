@@ -222,6 +222,9 @@ describe("SqliteSaver", () => {
     );
   });
 
+  const ids = (tuples: CheckpointTuple[]) =>
+    tuples.map((t) => t.config.configurable?.thread_id).sort();
+
   it("should filter on arbitrary metadata keys, not just CheckpointMetadata keys", async () => {
     const sqliteSaver = SqliteSaver.fromConnString(":memory:");
 
@@ -258,11 +261,37 @@ describe("SqliteSaver", () => {
       return tuples;
     };
 
-    const ids = (tuples) => tuples.map(t => t.config.configurable?.thread_id).sort();
     expect(ids(await collect({ tenant_id: "acme" }))).toEqual(["1", "2"]);
     expect((await collect({ env: "prod" })).length).toBe(2);
     expect((await collect({ tenant_id: "acme", env: "prod" })).length).toBe(1);
     expect((await collect({ tenant_id: "missing" })).length).toBe(0);
+  });
+
+  it("matches dots and brackets literally in metadata keys", async () => {
+    const saver = SqliteSaver.fromConnString(":memory:");
+    const put = (threadId: string, metadata: Record<string, unknown>) =>
+      saver.put({ configurable: { thread_id: threadId } }, emptyCheckpoint(), {
+        source: "update",
+        step: 0,
+        parents: {},
+        ...metadata,
+      });
+    const flat = uuid6(0);
+    const filter = {
+      "process.version": process.version,
+      "argv[0]": process.argv[0],
+    };
+    await put(flat, filter);
+    await put(uuid6(1), {
+      process: { version: process.version },
+      argv: [process.argv[0]],
+    });
+
+    const matches: CheckpointTuple[] = [];
+    for await (const tuple of saver.list({}, { filter })) {
+      matches.push(tuple);
+    }
+    expect(ids(matches)).toEqual([flat]);
   });
 
   it("should delete thread", async () => {
