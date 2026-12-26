@@ -137,8 +137,9 @@ function useThreadHistory<StateType extends Record<string, unknown>>(
       const client = clientRef.current;
       const key = getFetchHistoryKey(client, threadId, limit);
 
+      // Clearing the selected thread also invalidates any in-flight read.
+      const readId = ++latestReadRef.current;
       if (threadId != null) {
-        const readId = ++latestReadRef.current;
         setState((state) => {
           if (state.key === key) return { ...state, isLoading: true };
           return { key, data: undefined, error: undefined, isLoading: true };
@@ -156,7 +157,9 @@ function useThreadHistory<StateType extends Record<string, unknown>>(
           },
           (error) => {
             setState((state) => {
-              if (state.key !== key) return state;
+              if (state.key !== key || readId !== latestReadRef.current) {
+                return state;
+              }
               return {
                 key,
                 data: state.data,
@@ -164,7 +167,9 @@ function useThreadHistory<StateType extends Record<string, unknown>>(
                 isLoading: false,
               };
             });
-            if (!readOptions.quiet) onErrorRef.current?.(error);
+            if (readId === latestReadRef.current && !readOptions.quiet) {
+              onErrorRef.current?.(error);
+            }
             return Promise.reject(error);
           }
         );

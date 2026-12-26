@@ -300,6 +300,75 @@ describe("useStream (old engine) joinStream", () => {
   });
 });
 
+describe("useStream (old engine) obsolete history errors", () => {
+  it.each([true, false])(
+    "ignores a previous thread's failed read (fetchStateHistory=%s)",
+    async (fetchStateHistory) => {
+      const client = createClient();
+      const options = {
+        fetchStateHistory,
+        onError: vi.fn(),
+        onFinish: (_state: unknown) => {},
+      };
+      serve(client, threadState({ messages: [message("initial")] }));
+      const view = await renderStream(client, { ...options, threadId: "t1" });
+
+      let rejectOld!: (error: Error) => void;
+      const oldRead = new Promise<never>((_, reject) => {
+        rejectOld = reject;
+      });
+      const reader = fetchStateHistory
+        ? client.threads.getHistory
+        : client.threads.getState;
+      reader.mockReturnValueOnce(oldRead);
+
+      mockJoin(client, [
+        { event: "values", data: { messages: [message("old")] } },
+      ]);
+      let joining!: Promise<void>;
+      await act(async () => {
+        joining = view.current.joinStream("run-1");
+      });
+      await settle();
+      expect(reader).toHaveBeenCalledTimes(2);
+
+      const fresh = threadState({ messages: [message("fresh")] });
+      serve(client, fresh);
+      await view.rerender({ ...options, threadId: "t2" });
+      expect(view.current.messages).toEqual(fresh.values.messages);
+
+      await act(async () => {
+        rejectOld(new Error("stale failure"));
+        await joining;
+      });
+      expect(view.current.messages).toEqual(fresh.values.messages);
+      expect(view.current.error).toBeUndefined();
+      expect(options.onError).not.toHaveBeenCalled();
+    }
+  );
+
+  it("still reports the current thread's failed read", async () => {
+    const client = createClient();
+    const onError = vi.fn();
+    serve(client, threadState({ messages: [message("initial")] }));
+    const view = await renderStream(client, {
+      threadId: "t1",
+      fetchStateHistory: true,
+      onError,
+    });
+    const error = new Error("current failure");
+    client.threads.getHistory.mockRejectedValueOnce(error);
+    mockJoin(client, [
+      { event: "values", data: { messages: [message("current")] } },
+    ]);
+    await act(async () => {
+      await view.current.joinStream("run-1");
+    });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(view.current.error).toBe(error);
+  });
+});
+
 describe("useStream (old engine) submit onError", () => {
   afterEach(() => {
     vi.restoreAllMocks();
