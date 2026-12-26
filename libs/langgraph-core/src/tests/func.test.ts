@@ -208,6 +208,57 @@ export function runFuncTests(
           expect(attempts).toBe(3);
         });
 
+        // The first attempt fails after `charge` finished, or while it is running.
+        it.each([
+          { state: "finished", cached: false },
+          { state: "running", cached: false },
+          { state: "running", cached: true },
+        ])(
+          "a node retry reuses its $state task (cached: $cached)",
+          async ({ state, cached }) => {
+            let runs = 0;
+            const charge = task(
+              { name: "charge", ...(cached && { cache: { ttl: 60_000 } }) },
+              async (id: string) => {
+                runs += 1;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                return `receipt-${id}-${runs}`;
+              }
+            );
+
+            let attempts = 0;
+            const graph = new StateGraph(Annotation.Root({ out: Annotation }))
+              .addNode(
+                "pay",
+                async () => {
+                  const receipt = charge("a");
+                  if (state === "finished") await receipt;
+                  attempts += 1;
+                  if (attempts === 1) throw new Error("unavailable");
+                  return { out: await receipt };
+                },
+                {
+                  retryPolicy: {
+                    maxAttempts: 2,
+                    initialInterval: 0,
+                    jitter: false,
+                    logWarning: false,
+                  },
+                }
+              )
+              .addEdge(START, "pay")
+              .compile({ checkpointer, cache: new InMemoryCache() });
+            const config = { configurable: { thread_id } };
+
+            const first = await graph.invoke({ out: null }, config);
+            expect(first.out).toEqual("receipt-a-1");
+            expect(runs).toBe(1);
+
+            const second = await graph.invoke({ out: null }, config);
+            expect(second.out).toEqual(cached ? "receipt-a-1" : "receipt-a-2");
+          }
+        );
+
         it("should send updates immediately when streaming", async () => {
           let lastIdx = null;
 
