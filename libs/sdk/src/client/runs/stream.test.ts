@@ -879,6 +879,35 @@ describe("Client streaming with retry", () => {
       ]);
     });
 
+    test.each(["Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed"])(
+      "keeps reconnecting a run join while the reconnect fetch fails with %j",
+      async (message) => {
+        client = new Client({
+          apiUrl: "http://localhost:8000",
+          callerOptions: { fetch: mockFetch, maxRetries: 1 },
+        });
+        mockFetch.mockResolvedValueOnce(dropAfter([firstEvent]));
+        mockFetch.mockRejectedValue(new TypeError(message));
+        const onReconnect = vi.fn();
+
+        const consume = gatherStream(
+          client.runs.joinStream("thread-1", "run-1", {
+            maxReconnectAttempts: 3,
+            reconnectDelayMs: () => 0,
+            onReconnect,
+          })
+        ).catch((caught: unknown) => caught);
+        await vi.runAllTimersAsync();
+
+        expect(await consume).toBeInstanceOf(MaxReconnectAttemptsError);
+        // All three configured reconnects are made, whichever message the
+        // browser gives the failed fetch.
+        expect(onReconnect.mock.calls.map(([event]) => event.attempt)).toEqual([
+          1, 2, 3,
+        ]);
+      }
+    );
+
     test("a run join takes the same reconnect options", async () => {
       const onReconnect = vi.fn();
       const onConnected = vi.fn();
