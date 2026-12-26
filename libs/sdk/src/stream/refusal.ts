@@ -13,7 +13,7 @@ export interface StrictResumeRefusal {
  * with strict resume refuses the answer.
  */
 export type UnknownInterruptError = Error &
-  StrictResumeRefusal & { name: "UnknownInterruptError" };
+  StrictResumeRefusal & { name: "UnknownInterruptError"; code?: string };
 
 export function isUnknownInterruptError(
   error: unknown

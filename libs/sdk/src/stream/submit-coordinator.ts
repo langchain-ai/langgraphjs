@@ -85,9 +85,22 @@ export type { SubmissionQueueEntry, SubmissionQueueSnapshot };
 export type TerminalResult = {
   event: "completed" | "failed" | "interrupted" | "aborted";
   error?: string;
+  /**
+   * Machine-readable failure code from a root `failed` lifecycle frame,
+   * when the server sent a non-empty string `code`.
+   */
+  code?: string;
   /** Set when strict resume refused the answer before the run did anything. */
   refusal?: StrictResumeRefusal;
 };
+
+/** Attach a lifecycle `code` only when it is a non-empty string. */
+function withLifecycleCode(error: Error, code: string | undefined): Error {
+  if (typeof code === "string" && code.length > 0) {
+    return Object.assign(error, { code });
+  }
+  return error;
+}
 
 function terminalReason(event: TerminalResult["event"]): RunExecutionReason {
   if (event === "completed") return "success";
@@ -572,8 +585,9 @@ export class SubmitCoordinator<
       terminalSettled = true;
       settleEvent = terminal.event;
       if (terminal.event === "failed" && !abort.signal.aborted) {
-        const runError = new Error(
-          terminal.error ?? "Run failed with no error message"
+        const runError = withLifecycleCode(
+          new Error(terminal.error ?? "Run failed with no error message"),
+          terminal.code
         );
         this.#rootStore.setState((s) => ({ ...s, error: runError }));
         try {
@@ -723,9 +737,12 @@ export class SubmitCoordinator<
       if (terminal.event === "failed" && !abort.signal.aborted) {
         const message = terminal.error ?? "Run failed with no error message";
         reportError(
-          terminal.refusal == null
-            ? new Error(message)
-            : unknownInterruptError(message, terminal.refusal)
+          withLifecycleCode(
+            terminal.refusal == null
+              ? new Error(message)
+              : unknownInterruptError(message, terminal.refusal),
+            terminal.code
+          )
         );
       }
       settleOptimisticOnce(abort.signal.aborted ? "aborted" : terminal.event);
