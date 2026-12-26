@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Embeddings, EmbeddingsParams } from "@langchain/core/embeddings";
 import { InMemoryStore } from "../store/memory.js";
 
@@ -39,6 +39,41 @@ describe("InMemoryStore Vector Search", () => {
     store = new InMemoryStore({
       index: { dims: embeddings.dims, embeddings },
     });
+  });
+
+  it("can search an empty namespace while query embeddings are unavailable", async () => {
+    vi.spyOn(embeddings, "embedQuery").mockRejectedValue(new Error("offline"));
+    await expect(
+      store.search(["new-user"], { query: "hello" })
+    ).resolves.toEqual([]);
+    await store.put(["new-user"], "first", { text: "hello" });
+    await expect(
+      store.search(["new-user"], { query: "hello" })
+    ).rejects.toThrow("offline");
+  });
+
+  it("only embeds queries with matching candidates in the batch", async () => {
+    await store.put(["notes"], "first", { text: "hello" });
+    const embedQuery = vi.spyOn(embeddings, "embedQuery");
+    const results = await store.batch([
+      { namespacePrefix: ["empty"], query: "unused" },
+      {
+        namespacePrefix: ["notes"],
+        query: "filtered",
+        filter: { text: "absent" },
+      },
+      { namespacePrefix: ["empty"], query: "hello" },
+      { namespacePrefix: ["notes"], query: "hello" },
+      { namespacePrefix: ["notes"], query: "hello" },
+    ]);
+    expect(results).toEqual([
+      [],
+      [],
+      [],
+      [expect.objectContaining({ key: "first" })],
+      [expect.objectContaining({ key: "first" })],
+    ]);
+    expect(embedQuery.mock.calls).toEqual([["hello"]]);
   });
 
   it("should initialize with embeddings config", () => {
