@@ -1,5 +1,52 @@
 # @langchain/langgraph-cli
 
+## 1.10.3
+
+### Patch Changes
+
+- Updated dependencies [[`78c4244`](https://github.com/langchain-ai/langgraphjs/commit/78c4244e0bdfcaf2053f3a1247c62a084cee0808)]:
+  - @langchain/langgraph-api@1.10.3
+
+## 1.10.2
+
+### Patch Changes
+
+- Updated dependencies [[`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b)]:
+  - @langchain/langgraph-api@1.10.2
+
+## 1.10.1
+
+### Patch Changes
+
+- Updated dependencies [[`1c0ec32`](https://github.com/langchain-ai/langgraphjs/commit/1c0ec32cf478483cf6380898cf80f586030b1b05)]:
+  - @langchain/langgraph-api@1.10.1
+
+## 1.10.0
+
+### Minor Changes
+
+- [#3522](https://github.com/langchain-ai/langgraphjs/pull/3522) [`207e8aa`](https://github.com/langchain-ai/langgraphjs/commit/207e8aad4fb5784fe0213326dfb04232c05721b5) Thanks [@jdrogers940](https://github.com/jdrogers940)! - Support `~=` compatible and `>~=` stable-floating `api_version` ranges for local Docker builds. Resolve ranges to published Agent Server versions on PyPI. Exact pins still work offline.
+
+### Patch Changes
+
+- Updated dependencies [[`1a1c4b7`](https://github.com/langchain-ai/langgraphjs/commit/1a1c4b77d1c2cad5f7461bd90e3bc776f281baa9)]:
+  - @langchain/langgraph-api@1.10.0
+
+## 1.9.0
+
+### Patch Changes
+
+- Updated dependencies [[`4c130eb`](https://github.com/langchain-ai/langgraphjs/commit/4c130eb7dccc8b2e7674a0bdbadd063f580011e4)]:
+  - @langchain/langgraph-api@1.9.0
+
+## 1.8.2
+
+### Patch Changes
+
+- [#3414](https://github.com/langchain-ai/langgraphjs/pull/3414) [`62a57df`](https://github.com/langchain-ai/langgraphjs/commit/62a57df594f11865babe151f686205eddc1cffcb) Thanks [@raghavverma-langchain](https://github.com/raghavverma-langchain)! - `langgraphjs deploy` no longer sends an empty `secrets` list when it updates a deployment and finds no variables to send. The control plane already kept the existing variables in that case; the request now says so explicitly. Creating a deployment still sends `secrets`.
+- Updated dependencies []:
+  - @langchain/langgraph-api@1.8.2
+
 ## 1.8.1
 
 ### Patch Changes

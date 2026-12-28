@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Event, MessagesEvent } from "@langchain/protocol";
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 
@@ -1255,6 +1255,28 @@ describe("RootMessageProjection", () => {
       // And the burst must coalesce — 50 sequential per-event
       // notifications is what trips React's nested-update guard.
       expect(notifications).toBeLessThan(10);
+    });
+
+    it("still commits after other code clears its pending flush timer", () => {
+      vi.useFakeTimers();
+      try {
+        const { store, projection } = makeProjection();
+
+        projection.handleMessage(startEvent({ id: "m1", role: "ai" }));
+        projection.handleMessage(
+          blockStartEvent(0, { type: "text", text: "a" })
+        );
+        vi.clearAllTimers();
+        vi.advanceTimersByTime(2_000);
+        projection.handleMessage(
+          blockDeltaEvent(0, { type: "text", text: "b" })
+        );
+        vi.runAllTimers();
+
+        expect(store.getSnapshot().messages[0]?.text).toBe("ab");
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

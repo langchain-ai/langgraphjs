@@ -16,7 +16,7 @@ export type BinaryOperator<ValueType, UpdateType> = (
   b: UpdateType
 ) => ValueType;
 
-const isBinaryOperatorAggregate = (
+export const isBinaryOperatorAggregate = (
   value: BaseChannel
 ): value is BinaryOperatorAggregate<unknown, unknown> => {
   return value != null && value.lc_graph_name === "BinaryOperatorAggregate";

@@ -3,35 +3,29 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import {
-  useStream,
-  type UseStreamOptions,
-  type UseStreamReturn,
-  type AgentServerOptions,
-  type CustomAdapterOptions,
-} from "./use-stream.js";
-import type { InferStateType } from "@langchain/langgraph-sdk/stream";
+import type { InferStateType } from "@langchain/langgraph-sdk/ui";
+import { useStream, type UseStreamReturn } from "./use-stream.js";
+import type {
+  AgentServerOptions,
+  CustomTransportOptions,
+  UseStreamOptions,
+} from "./types.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const StreamContext = createContext<any | null>(null);
 
-/**
- * Props for {@link StreamProvider} when talking to the default
- * LangGraph Platform agent server. Mirrors {@link AgentServerOptions}
- * plus `children`.
- */
+/** Props of {@link StreamProvider}: {@link AgentServerOptions} plus `children`. */
 export type StreamProviderProps<T = Record<string, unknown>> =
   AgentServerOptions<InferStateType<T>> & {
     children: ReactNode;
   };
 
 /**
- * Props for {@link StreamProvider} when wiring a custom
- * {@link AgentServerAdapter}. Mirrors {@link CustomAdapterOptions}
- * plus `children`.
+ * Props of {@link StreamProvider} with a custom transport:
+ * {@link CustomTransportOptions} plus `children`.
  */
 export type StreamProviderCustomProps<T = Record<string, unknown>> =
-  CustomAdapterOptions<InferStateType<T>> & {
+  CustomTransportOptions<InferStateType<T>> & {
     children: ReactNode;
   };
 
@@ -68,7 +62,7 @@ export type StreamProviderCustomProps<T = Record<string, unknown>> =
  * }
  * ```
  *
- * Multiple providers can be nested for multi-agent scenarios:
+ * Sibling providers give parts of the page their own agent:
  *
  * @example
  * ```tsx
@@ -114,7 +108,9 @@ export function StreamProvider<T = Record<string, unknown>>(
  */
 export function useStreamContext<
   T = Record<string, unknown>,
->(): UseStreamReturn<T> {
+  InterruptType = unknown,
+  ConfigurableType extends object = Record<string, unknown>,
+>(): UseStreamReturn<T, InterruptType, ConfigurableType> {
   const context = useContext(StreamContext);
   if (context === null) {
     throw new Error(
@@ -122,5 +118,5 @@ export function useStreamContext<
         "Wrap your component tree with <StreamProvider> or use useStream() directly."
     );
   }
-  return context as UseStreamReturn<T>;
+  return context as UseStreamReturn<T, InterruptType, ConfigurableType>;
 }

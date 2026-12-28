@@ -1420,6 +1420,11 @@ export class StateGraph<
      * Stream transformer factories baked into the compiled graph.  These run
      * automatically for every `streamEvents(..., { version: "v3" })` call,
      * before any call-site transformers.
+     *
+     * @deprecated Stream transformers will be removed with event streaming in
+     * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+     * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+     * https://docs.langchain.com/oss/javascript/migrate/event-streaming
      */
     transformers?: TTransformers;
   } = {}): CompiledStateGraph<

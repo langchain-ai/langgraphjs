@@ -1,5 +1,55 @@
 # @langchain/langgraph-api
 
+## 1.10.3
+
+### Patch Changes
+
+- [#3625](https://github.com/langchain-ai/langgraphjs/pull/3625) [`78c4244`](https://github.com/langchain-ai/langgraphjs/commit/78c4244e0bdfcaf2053f3a1247c62a084cee0808) Thanks [@saad-supports-langchain](https://github.com/saad-supports-langchain)! - A server tracing to an agent (`LANGSMITH_AGENT_ID` / `LANGSMITH_AGENT_ENVIRONMENT`) reports it in `/info` as `langsmith_agent`, and its runs no longer claim the `default` project as their tracing session, so Studio finds their traces
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.3
+
+## 1.10.2
+
+### Patch Changes
+
+- [#3602](https://github.com/langchain-ai/langgraphjs/pull/3602) [`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b) Thanks [@eliornl](https://github.com/eliornl)! - The warning for the deprecated thread stream routes no longer sends `@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x apps to the package's `lts` line (0.4.x). Those packages are no longer maintained, so it moves their apps to `client.runs.stream` from `@langchain/langgraph-sdk` instead: https://docs.langchain.com/oss/javascript/migrate/event-streaming#stream-from-a-deployment
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.2
+
+## 1.10.1
+
+### Patch Changes
+
+- [#3581](https://github.com/langchain-ai/langgraphjs/pull/3581) [`1c0ec32`](https://github.com/langchain-ai/langgraphjs/commit/1c0ec32cf478483cf6380898cf80f586030b1b05) Thanks [@eliornl](https://github.com/eliornl)! - Log a warning when a client calls one of the deprecated thread stream routes: `POST /threads/:thread_id/stream/events`, the WebSocket on that path, or `POST /threads/:thread_id/commands`. The dev server and the embed server log it at most once an hour per route. `@langchain/react` 1.x apps call these routes and should upgrade to `@langchain/react` 2.0. `@langchain/vue`, `@langchain/svelte` and `@langchain/angular` 1.x apps call them too and should move to the package's `lts` line (0.4.x). Other clients should stream runs with `POST /threads/:thread_id/runs/stream` and rejoin with `GET /threads/:thread_id/stream`, or on the embed server, which has no thread stream, with `GET /threads/:thread_id/runs/:run_id/stream`.
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.1
+
+## 1.10.0
+
+### Patch Changes
+
+- [#3329](https://github.com/langchain-ai/langgraphjs/pull/3329) [`1a1c4b7`](https://github.com/langchain-ai/langgraphjs/commit/1a1c4b77d1c2cad5f7461bd90e3bc776f281baa9) Thanks [@KiewanVillatel](https://github.com/KiewanVillatel)! - fix(api): abort cancelled runs with a recognizable cancel reason so tracers can trace them as `cancelled` instead of `error`
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.10.0
+
+## 1.9.0
+
+### Minor Changes
+
+- [#3515](https://github.com/langchain-ai/langgraphjs/pull/3515) [`4c130eb`](https://github.com/langchain-ai/langgraphjs/commit/4c130eb7dccc8b2e7674a0bdbadd063f580011e4) Thanks [@eliornl](https://github.com/eliornl)! - `GET /threads/:thread_id/stream` streams every run of a thread as it happens, with a `metadata` event `status: "run_done"` once a run's status is written. It takes `stream_mode=lifecycle` (or `run_modes`, the default) and resumes from `Last-Event-ID` within `RESUMABLE_STREAM_TTL_SECONDS` (120 by default), sending a `gap` event when it can't. CORS exposes `Location`, where a client resumes, and adds it to a config's `expose_headers`. Run joins take `checkpoint_id` and send only what the run streamed after that checkpoint. Run streams and joins take `namespace`, repeated, to send only the conversations a client shows, and `/info` reports `flags.stream_namespaces`.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.9.0
+
+## 1.8.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @langchain/langgraph-ui@1.8.2
+
 ## 1.8.1
 
 ### Patch Changes

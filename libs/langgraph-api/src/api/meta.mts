@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as url from "node:url";
+import { deploymentAgent, isTracingEnabled } from "../utils/tracing.mjs";
 
 const api = new Hono();
 
@@ -71,7 +72,9 @@ api.get("/info", async (c) => {
       langsmith_tracing_replicas: true,
       langsmith_tracing_session_on_runs: true,
       stream_lifecycle: true,
+      stream_namespaces: true,
     },
+    langsmith_agent: isTracingEnabled() ? deploymentAgent() : null,
   });
 });
 

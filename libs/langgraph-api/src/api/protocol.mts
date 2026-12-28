@@ -5,6 +5,7 @@ import type { UpgradeWebSocket } from "hono/ws";
 import { v7 as uuid7 } from "@langchain/core/utils/uuid";
 import { z } from "zod/v3";
 
+import { warnDeprecatedRoute } from "../protocol/deprecation.mjs";
 import { ProtocolService } from "../protocol/service.mjs";
 import type { EventSinkFilter, ProtocolCommand } from "../protocol/types.mjs";
 import type { Ops } from "../storage/types.mjs";
@@ -12,6 +13,7 @@ import { jsonExtra } from "../utils/hono.mjs";
 import { serialiseAsDict } from "../utils/serde.mjs";
 
 const ThreadIdSchema = z.object({ thread_id: z.string() });
+const REJOIN_ROUTE = "GET /threads/:thread_id/stream";
 
 const EventsFilterSchema = z
   .object({
@@ -59,6 +61,10 @@ export default function createProtocolApi(
 
   api.get(
     "/threads/:thread_id/stream/events",
+    warnDeprecatedRoute(
+      "GET /threads/:thread_id/stream/events (WebSocket)",
+      REJOIN_ROUTE
+    ),
     zValidator("param", ThreadIdSchema),
     upgradeWebSocket((c: any) => {
       const { thread_id } = c.req.valid("param");
@@ -135,6 +141,7 @@ export default function createProtocolApi(
 
   api.post(
     "/threads/:thread_id/commands",
+    warnDeprecatedRoute("POST /threads/:thread_id/commands", REJOIN_ROUTE),
     zValidator("param", ThreadIdSchema),
     zValidator("json", ProtocolCommandSchema),
     async (c) => {
@@ -153,6 +160,7 @@ export default function createProtocolApi(
 
   api.post(
     "/threads/:thread_id/stream/events",
+    warnDeprecatedRoute("POST /threads/:thread_id/stream/events", REJOIN_ROUTE),
     zValidator("param", ThreadIdSchema),
     zValidator("json", EventsFilterSchema),
     async (c) => {

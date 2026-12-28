@@ -1,5 +1,79 @@
 # @langchain/react
 
+## 2.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`cf5894b`](https://github.com/langchain-ai/langgraphjs/commit/cf5894b7ce658891f83fb0ca9ecacdcfb0c63d6b)]:
+  - @langchain/langgraph-sdk@1.18.3
+
+## 2.1.0
+
+### Minor Changes
+
+- [#3587](https://github.com/langchain-ai/langgraphjs/pull/3587) [`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d) Thanks [@eliornl](https://github.com/eliornl)! - `useChannel` and `useChannelEffect` take `subgraphs: true`, which adds the events of the subgraphs below the target, nested ones included, and the `lifecycle` events of the subagents they start. A hook given a subgraph mounts only once `stream.subgraphs` lists it, so it misses what the subgraph streamed before. One hook with `subgraphs: true` on the main conversation, and one on each subagent, get every subgraph's events instead.
+  
+  A channel hook on a subgraph of the main graph no longer joins the run, or reads the subgraph's history when no run streams: the run's own stream carries its events. On Agent Server 0.19 and later, that join also gave the hook each of the subgraph's events twice. A hook on a subgraph inside a subagent shares the subagent's join instead of opening another.
+
+### Patch Changes
+
+- Updated dependencies [[`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d), [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840)]:
+  - @langchain/langgraph-sdk@1.18.2
+
+## 2.0.1
+
+### Patch Changes
+
+- Updated dependencies [[`a7fd11b`](https://github.com/langchain-ai/langgraphjs/commit/a7fd11b091b33a6cba8bbfc42a3938dca060053c)]:
+  - @langchain/langgraph-sdk@1.18.1
+
+## 2.0.0
+
+### Major Changes
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `@langchain/react` 2.0 keeps 1.x's hooks, their names and their arguments, and runs them on the Agent Server's run streams instead of the event streaming protocol 1.x used. Most apps upgrade by changing the version.
+  
+  - Removed: the media hooks (`useAudio`, `useImages`, `useVideo`, `useFiles`, `useMediaURL`, `useAudioPlayer`, `useVideoPlayer`), `useExtension`, `useProjection`, the WebSocket transport and custom adapters. Media is read from a message's content, custom events arrive on the `custom` channel, the stream goes over server-sent events, and a custom backend passes a `transport`.
+  - Works differently: a message sent during a run waits for it, the queue lives on the server, and `stop()` also cancels runs the page didn't start, among others.
+  - New: `stream.hydrate()`, `command`, `interruptBefore` and `interruptAfter` on `submit()`, and callbacks that read the latest render.
+  
+  2.0.0 depends on `@langchain/langgraph-sdk` 1.18.0 exactly. It works with any Agent Server, `langgraph dev` included. Its full behavior needs Agent Server 0.19 or later: each subagent panel streams only its own subagent, and a reload joins a running run without replaying it.
+  
+  The migration guide lists every change a 1.x app may notice, and how to move: https://github.com/langchain-ai/langgraphjs/blob/@langchain/react@2.0.0/libs/sdk-react/docs/v2-migration.md
+
+### Minor Changes
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - Add `ThreadCacheProvider`. Every `useStream` and `useSuspenseStream` inside it shows a thread opened again from its last read at once, while it is read again. Wrap the part of the app whose streams read the same server as the same user, and key the provider by that user. See "Showing a reopened thread at once" in the `useStream` guide.
+
+### Patch Changes
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `StreamOrchestrator` now sends the run as a new thread's first request, as `@langchain/react` 1.x did. A submit with no thread made the thread with `POST /threads` and started the run only once that answered, so a new chat's run started a whole round trip later than on 1.x, and later still behind a proxy or a slow `threads.create` auth handler. The submit now makes the thread's id in the browser, `onThreadId` fires at once, and the run creates the thread (`ifNotExists: "create"`) with the submit's metadata. An id a thread load found missing, such as one an app made itself, is created by its first run the same way, and a run queued behind a first run that failed before creating the thread creates it. The server's `threads.create_run` auth handler runs for such a thread instead of `threads.create`, as with 1.x. An app that sets a thread's owner only in `threads.create` has to set it in `threads.create_run` too, or in a handler that runs for every action, such as `@auth.on`, or the threads its users create have no owner. The thread watcher opens once the run has created the thread.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `seedToolCallsFromMessages` and `reconcileToolCallsFromMessages` now index tool calls by id in a single pass instead of copying the array on each call, and cache parsed `ToolMessage` outputs per message instance. `toolCallsOf` in `@langchain/react` reuses previously parsed `ToolMessage` instances across `values` refreshes when `id`, `status`, and `content` match, avoiding repeated full-history `JSON.parse` and `JSON.stringify` work.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - A tool call with no result shows as `"incomplete"` once no run can answer it: after its run stopped or failed, while its run waits on an interrupt, and while a later turn runs. It shows as `"running"` while a run streams its turn, while a thread load hasn't ruled out a run still going, including a thread `ThreadCacheProvider` shows at once, and while the page runs it as a headless tool. A subagent's tool calls show as `"running"` only while the main conversation's `task` call that started it, or the subagent it's nested in, does. Tool calls keep their identity when only whether a run is streaming changes.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `useStream` shows a JS graph's tool results while the run streams, instead of leaving its tool calls running until the thread is read again.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `useMessageMetadata` reads the thread's history for fork points once a hook's `parentCheckpointId` is read, not as soon as the hook mounts. A hook that reads only `optimisticStatus`, such as a status on each sent message, makes no request. A chat that mounts one per message read the history on every load and after every run anyway: on a 192-message thread, 7 requests and 2.5 MB at load and 3 requests and about 2 MB after each run. A hook reads only its own message's fork point, and the history back only as far as that message, so a retry button on the last message of a long thread reads one small page instead of the whole history. Read `parentCheckpointId` while rendering, so the read starts as the component mounts: read first in a click handler, it is `undefined` on that click. The hook now gives an object for every message id, with each field `undefined` until there is metadata, and `undefined` only without a message id.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `useStream`'s subagent views show a Python deep agent subagent's tool results while the run streams, instead of leaving its tool calls running.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - A subagent in `stream.subagents` with no result shows the new status `"incomplete"` once no run streams that could give it one: on a loaded thread whose run ended before the subagent returned, while a later turn runs, while its run waits on an interrupt, and after `stop({ cancel: false })`. It showed `"running"` for good. A subagent with no result takes its `task` tool call's status, so a run that resumes it makes it `"running"` again, and a later read of the thread that has its result makes it `"complete"`.
+
+- [#3580](https://github.com/langchain-ai/langgraphjs/pull/3580) [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589) Thanks [@eliornl](https://github.com/eliornl)! - `useSuspenseStream` calls that suspend on one thread together now render once it loads. Only the first took the load they waited for, so the others started another read and suspended again on every retry, and the fallback stayed while the thread was read in a loop. They now share that read and one stream, which stays open until the last of them unmounts. A call moved to another `threadId` takes a stream of its own, and so does a call with its own `client`.
+  
+  A thread that fails to load now reaches the error boundary after one read, instead of being read again in a loop behind the fallback. A retry of the boundary within a second shows the same error, and a later one reads the thread again.
+- Updated dependencies [[`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589)]:
+  - @langchain/langgraph-sdk@1.18.0
+
+## 1.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`180e295`](https://github.com/langchain-ai/langgraphjs/commit/180e295a1e4a8c4bebd68bd835c0de4318b59643), [`fefb2be`](https://github.com/langchain-ai/langgraphjs/commit/fefb2be59ae81f271e54ad459df15591da97af00), [`97bda4f`](https://github.com/langchain-ai/langgraphjs/commit/97bda4f7523ad8e463d2ea55a1621b99d43e13ed), [`7128305`](https://github.com/langchain-ai/langgraphjs/commit/7128305a8e6af0af3e5596727bda6169d29ff542), [`84ecc9c`](https://github.com/langchain-ai/langgraphjs/commit/84ecc9ca633057d0f913d2ad2565702c259163f8)]:
+  - @langchain/langgraph-sdk@1.17.1
+
 ## 1.3.0
 
 ### Minor Changes

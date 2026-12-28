@@ -33,7 +33,13 @@ export function inNamespaces(
         : event;
     const bar = name.indexOf("|");
     const base = bar === -1 ? name : name.slice(0, bar);
-    const namespace = bar === -1 ? "" : name.slice(bar + 1);
+    const named = bar === -1 ? "" : name.slice(bar + 1);
+    const namespace =
+      base === "messages" && Array.isArray(data)
+        ? messageNamespace(named ? named.split("|") : undefined, data[1]).join(
+            "|"
+          )
+        : named;
     if (!isGraphOutput(base)) return true;
     return namespaces.some((conversation) => {
       const rest = below(namespace, conversation);
@@ -41,6 +47,37 @@ export function inNamespaces(
       return base === "lifecycle" ? rest !== "" : !entersSubagent(rest);
     });
   };
+}
+
+/**
+ * The namespace of the graph a `messages` event's message came from: the
+ * event's own namespace, except where old JS cores name a node's messages
+ * with the node's own task. Their event namespace equals the message's
+ * `langgraph_checkpoint_ns`, which ends with that task, so the graph is the
+ * namespace without it and the tools node's own `ToolMessage`
+ * (`tools:<task id>`) is the root graph's. An event with no namespace is read
+ * the same way from `langgraph_checkpoint_ns`, or from the `checkpoint_ns`
+ * old JS cores send. deepagents puts the `task` call on a subagent's
+ * messages, which keep their last segment, since a subagent can write from
+ * the tool itself.
+ */
+export function messageNamespace(
+  eventNamespace: string[] | undefined,
+  metadata: Record<string, unknown> | undefined
+): string[] {
+  const named = metadata?.langgraph_checkpoint_ns;
+  if (eventNamespace?.length && named !== eventNamespace.join("|")) {
+    return eventNamespace;
+  }
+  const namespace =
+    typeof named === "string" && named !== "" ? named : metadata?.checkpoint_ns;
+  if (typeof namespace !== "string" || namespace === "") {
+    return eventNamespace ?? [];
+  }
+  const segments = namespace.split("|");
+  return typeof metadata?.lc_subagent_tool_call_id === "string"
+    ? segments
+    : segments.slice(0, -1);
 }
 
 function isGraphOutput(base: string): boolean {

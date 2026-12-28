@@ -15,14 +15,10 @@ const { cron_id } = await client.crons.create("my-agent", {
 });
 ```
 
-> Streaming cron output is **not** part of the recommended streaming
-> path. Cron jobs run server-side and deliver results via
-> `webhook` / `on_run_completed`. The `streamMode`, `streamSubgraphs`,
-> and `streamResumable` options on cron payloads are preserved for
-> backwards compatibility with the v1 streaming protocol — new code
-> that wants to observe a cron-triggered run live should fetch the
-> produced `run_id` and attach with
-> [`client.threads.stream(threadId, { assistantId })`](./streaming.md).
+> Cron jobs run server-side and deliver results via `webhook` /
+> `on_run_completed`. To watch a cron-triggered run live, get its
+> `run_id` and join it with
+> [`client.runs.joinStream(threadId, runId)`](./streaming.md#join-a-run).
 
 ## Create a cron
 
@@ -136,15 +132,21 @@ it happens:
 
 1. Receive the `thread_id` / `run_id` from your `webhook` or by
    polling `client.runs.list(threadId)`.
-2. Attach a `ThreadStream`:
+2. Join the run's stream. A run streams only the modes its payload
+   names, and `values` when it names none, so create the cron with
+   `streamMode: "messages-tuple"` for this loop to print tokens:
 
 ```ts
-const thread = client.threads.stream(threadId, { assistantId: "my-agent" });
-for await (const msg of thread.messages) {
-  for await (const token of msg.text) {
-    process.stdout.write(token);
+for await (const chunk of client.runs.joinStream(threadId, runId, {
+  streamMode: "messages-tuple",
+})) {
+  if (chunk.event === "messages") {
+    const [message] = chunk.data;
+    if (typeof message.content === "string") {
+      process.stdout.write(message.content);
+    }
   }
 }
 ```
 
-See [Streaming](./streaming.md) for the full primitive.
+See [Streaming](./streaming.md) for the stream modes and reconnects.

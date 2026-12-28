@@ -126,3 +126,14 @@ it("joinStream replays the run only when it joins from the first event", async (
   expect(startReplay).toHaveBeenCalledTimes(1);
   startReplay.mockRestore();
 });
+
+it("submit starts over each message its run sends again", async () => {
+  const client = createMockClient();
+  const startReplay = vi.spyOn(MessageTupleManager.prototype, "startReplay");
+  const thread = mountThread(client);
+
+  await thread.submit({ messages: [] });
+  await thread.submit({ messages: [] });
+  expect(startReplay).toHaveBeenCalledTimes(2);
+  startReplay.mockRestore();
+});

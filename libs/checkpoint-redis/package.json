@@ -27,7 +27,7 @@
   "author": "Brian Sam-Bodden <bsb@redis.com>",
   "license": "MIT",
   "dependencies": {
-    "redis": "^4.7.0"
+    "redis": "^6.4.0"
   },
   "peerDependencies": {
     "@langchain/core": "^1.1.48",
@@ -38,13 +38,13 @@
     "@langchain/scripts": ">=0.1.2 <0.2.0",
     "@tsconfig/recommended": "^1.0.3",
     "@types/node": "^20",
-    "testcontainers": "^11.0.0",
+    "testcontainers": "^12.2.2",
     "dotenv": "^16.3.1",
     "dpdm": "^3.12.0",
-    "rollup": "^4.62.3",
+    "rollup": "^4.70.2",
     "tsx": "^4.19.3",
     "typescript": "^4.9.5 || ^5.4.5",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",

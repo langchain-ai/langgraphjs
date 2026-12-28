@@ -82,6 +82,7 @@ import {
 import type { StreamStore } from "../ui/store.js";
 import type { RootSnapshot } from "./types.js";
 import { namespaceKey } from "../ui/namespace.js";
+import { batchCalls } from "../ui/utils.js";
 import {
   buildMessageIndex,
   messagesEqual,
@@ -166,7 +167,7 @@ export class RootMessageProjection<
    */
   #pendingMessages: BaseMessage[] | null = null;
   #pendingValues: StateType | null = null;
-  #flushScheduled = false;
+  #flushTimer = batchCalls(() => this.flush(), 0);
 
   /**
    * Highest checkpoint `step` whose `values` snapshot has been applied.
@@ -265,7 +266,7 @@ export class RootMessageProjection<
     // rebind would bleed stale messages into the new thread.
     this.#pendingMessages = null;
     this.#pendingValues = null;
-    this.#flushScheduled = false;
+    this.#flushTimer.cancel();
     this.#maxStep = undefined;
     this.#latestCheckpointId = undefined;
     this.#sealedMessageIds.clear();
@@ -622,7 +623,7 @@ export class RootMessageProjection<
       // Commit now so the optimistic message is visible in the same tick
       // as the user event that produced it (no one-macrotask blink). Any
       // flush already scheduled by a prior streaming write is absorbed
-      // here; its pending timer fires later as a no-op.
+      // here.
       this.flush();
     } else {
       this.#scheduleFlush();
@@ -759,9 +760,7 @@ export class RootMessageProjection<
    * (and therefore one `useSyncExternalStore` notification).
    */
   #scheduleFlush = (): void => {
-    if (this.#flushScheduled) return;
-    this.#flushScheduled = true;
-    setTimeout(this.flush, 0);
+    this.#flushTimer.schedule();
   };
 
   /**
@@ -769,7 +768,7 @@ export class RootMessageProjection<
    * single `setState` call.
    */
   flush = (): void => {
-    this.#flushScheduled = false;
+    this.#flushTimer.cancel();
     const messages = this.#pendingMessages;
     const values = this.#pendingValues;
     this.#pendingMessages = null;

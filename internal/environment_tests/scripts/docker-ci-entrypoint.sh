@@ -39,18 +39,12 @@ mkdir -p ./libs/langgraph-core/
 mkdir -p ./libs/checkpoint/
 mkdir -p ./libs/sdk/
 mkdir -p ./libs/sdk-react/
-mkdir -p ./libs/sdk-vue/
-mkdir -p ./libs/sdk-svelte/
-mkdir -p ./libs/sdk-angular/
 
 cp -r ../langgraph ./libs/
 cp -r ../langgraph-core ./libs/
 cp -r ../checkpoint ./libs/
 cp -r ../sdk ./libs/
 cp -r ../sdk-react ./libs/
-cp -r ../sdk-vue ./libs/
-cp -r ../sdk-svelte ./libs/
-cp -r ../sdk-angular ./libs/
 
 # Debug: show workspace structure
 echo "=== Workspace packages ==="

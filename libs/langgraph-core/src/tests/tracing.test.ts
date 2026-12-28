@@ -2,7 +2,12 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { tool } from "@langchain/core/tools";
 import { ChatPromptTemplate } from "@langchain/core/prompts";
-import { AIMessage, BaseMessage, HumanMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  AIMessageChunk,
+  BaseMessage,
+  HumanMessage,
+} from "@langchain/core/messages";
 import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { LangChainTracer } from "@langchain/core/tracers/tracer_langchain";
 import { _AnyIdAIMessage, _AnyIdAIMessageChunk } from "./utils.js";
@@ -174,85 +179,130 @@ it("merges graph-bound callbacks with invoke-time callbacks in streamEvents (no 
 });
 
 
-it("does not double stream tokens from a nested graph under tracing", async () => {
-  // Regression for double-streaming: tracing installs the real
-  // AsyncLocalStorage config, so a nested Pregel entry merges an ambient
-  // config against an explicit config that already carries the same
-  // StreamMessagesHandler. Before the `mergeCallbacks` dedupe fix,
-  // concatenating registered it twice and `streamMode: "messages"`
-  // delivered every token twice.
-  const ANSWER = "Hello world from langgraph";
-
-  const buildInnerGraph = () => {
-    const model = new FakeChatModel({
-      responses: [new AIMessage(`${ANSWER} `)],
-    }).withConfig({ runName: "model_call" });
-    return new StateGraph(MessagesAnnotation)
-      .addNode("agent", async () => {
-        // Stream so handleLLMNewToken fires per token.
-        const chunks = await model.stream("say hello");
-        const parts: string[] = [];
-        for await (const chunk of chunks) {
-          if (typeof chunk.content === "string") parts.push(chunk.content);
-        }
-        return { messages: [new AIMessage(parts.join(""))] };
-      })
-      .addEdge(START, "agent")
-      .addEdge("agent", END)
-      .compile({ name: "Inner" });
-  };
-
-  const streamAndCollect = async (
-    graph: ReturnType<typeof buildInnerGraph>
-  ) => {
-    let text = "";
-    for await (const [, mode, data] of await graph.stream(
-      { messages: [{ role: "user", content: "say hello" }] },
-      { streamMode: ["messages", "updates"], subgraphs: true }
-    )) {
-      if (mode !== "messages") continue;
-      const [message] = data;
-      if (
-        message?.getType?.() === "ai" &&
-        typeof message.content === "string"
-      ) {
-        text += message.content;
-      }
-    }
-    return text;
-  };
-
-  // Turn tracing on so the real AsyncLocalStorage config is installed and
-  // the ambient/explicit config merge path is exercised. Override the
-  // fetch implementation langsmith uses (via its well-known symbol key) so
-  // core's auto-built LangChainTracer can't reach the network.
-  process.env.LANGSMITH_TRACING = "true";
-  const fetchKey = Symbol.for("ls:fetch_implementation");
-  const noopFetch = async () => new Response("{}", { status: 200 });
-  (globalThis as Record<symbol, unknown>)[fetchKey] = noopFetch;
-  try {
-    let innerText = "";
-    const outer = new StateGraph(MessagesAnnotation)
-      .addNode("delegate", async () => {
-        innerText = await streamAndCollect(buildInnerGraph());
-        return {};
-      })
-      .addEdge(START, "delegate")
-      .addEdge("delegate", END)
-      .compile({ name: "Outer" });
-
-    await gatherIterator(
-      outer.stream(
-        { messages: [{ role: "user", content: "say hello" }] },
-        { streamMode: ["messages", "updates"], subgraphs: true }
-      )
-    );
-    expect(innerText).toMatch(new RegExp(`^${ANSWER} ?$`));
-  } finally {
-    delete process.env.LANGSMITH_TRACING;
-    delete (globalThis as Record<symbol, unknown>)[fetchKey];
+class FakeStreamingAgentModel extends FakeChatModel {
+  bindTools() {
+    return this;
   }
-});
+}
+
+const NESTED_ANSWER = "Hello world from langgraph";
+const NESTED_INPUT = { messages: [{ role: "user", content: "say hello" }] };
+const NESTED_OPTIONS = {
+  streamMode: ["messages", "updates"] as ("messages" | "updates")[],
+  subgraphs: true as const,
+};
+
+type NestedGraph = {
+  stream(
+    input: typeof NESTED_INPUT,
+    options: typeof NESTED_OPTIONS
+  ): Promise<AsyncIterable<unknown>>;
+};
+
+const streamedTokens = async (stream: AsyncIterable<unknown>) => {
+  let text = "";
+  for await (const chunk of stream) {
+    const [, mode, data] = chunk as [string[], string, unknown];
+    if (mode !== "messages") continue;
+    const [message] = data as [BaseMessage];
+    if (
+      AIMessageChunk.isInstance(message) &&
+      typeof message.content === "string"
+    ) {
+      text += message.content;
+    }
+  }
+  return text;
+};
+
+// The inner graph either calls a model in its own node, through stream() or
+// invoke(), or mounts an agent graph as that node.
+it.each<[string, () => NestedGraph]>([
+  [
+    "a model streamed in its node",
+    () =>
+      new StateGraph(MessagesAnnotation)
+        .addNode("agent", async () => {
+          const model = new FakeChatModel({
+            responses: [new AIMessage(NESTED_ANSWER)],
+          });
+          const parts: string[] = [];
+          for await (const chunk of await model.stream("say hello")) {
+            if (typeof chunk.content === "string") parts.push(chunk.content);
+          }
+          return { messages: [new AIMessage(parts.join(""))] };
+        })
+        .addEdge(START, "agent")
+        .addEdge("agent", END)
+        .compile({ name: "Inner" }),
+  ],
+  [
+    "a model invoked in its node",
+    () =>
+      new StateGraph(MessagesAnnotation)
+        .addNode("agent", async (state) => {
+          const model = new FakeChatModel({
+            responses: [new AIMessage(NESTED_ANSWER)],
+          });
+          return { messages: [await model.invoke(state.messages)] };
+        })
+        .addEdge(START, "agent")
+        .addEdge("agent", END)
+        .compile({ name: "Inner" }),
+  ],
+  [
+    "an agent graph mounted as its node",
+    () =>
+      new StateGraph(MessagesAnnotation)
+        .addNode(
+          "agent",
+          createReactAgent({
+            llm: new FakeStreamingAgentModel({
+              responses: [new AIMessage(NESTED_ANSWER)],
+            }),
+            tools: [],
+          })
+        )
+        .addEdge(START, "agent")
+        .addEdge("agent", END)
+        .compile({ name: "Inner" }),
+  ],
+])(
+  "streams each token once from a graph streamed inside a node under tracing, with %s",
+  async (_, buildInnerGraph) => {
+    // Turn tracing on so the real AsyncLocalStorage config is installed and
+    // the ambient/explicit config merge path is exercised. Override the
+    // fetch implementation langsmith uses (via its well-known symbol key) so
+    // core's auto-built LangChainTracer can't reach the network.
+    process.env.LANGSMITH_TRACING = "true";
+    const fetchKey = Symbol.for("ls:fetch_implementation");
+    const noopFetch = async () => new Response("{}", { status: 200 });
+    (globalThis as Record<symbol, unknown>)[fetchKey] = noopFetch;
+    try {
+      let innerTokens = "";
+      const outer = new StateGraph(MessagesAnnotation)
+        .addNode("delegate", async () => {
+          innerTokens = await streamedTokens(
+            await buildInnerGraph().stream(NESTED_INPUT, NESTED_OPTIONS)
+          );
+          return {};
+        })
+        .addEdge(START, "delegate")
+        .addEdge("delegate", END)
+        .compile({ name: "Outer" });
+
+      const outerTokens = await streamedTokens(
+        await outer.stream(NESTED_INPUT, NESTED_OPTIONS)
+      );
+
+      expect(innerTokens).toBe(NESTED_ANSWER);
+      expect(outerTokens).toBe(NESTED_ANSWER);
+    } finally {
+      delete process.env.LANGSMITH_TRACING;
+      delete (globalThis as Record<symbol, unknown>)[fetchKey];
+    }
+  }
+);
 
 it("stream events for a multi-node graph", async () => {
   const stateGraph = new StateGraph<{

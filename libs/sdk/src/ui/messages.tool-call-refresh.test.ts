@@ -130,6 +130,35 @@ describe("tool call args refresh", () => {
     expect(argsContent(afterRefresh)).toBe(DELTA.repeat(9));
   });
 
+  it("publishes complete args from the timer after other code clears it", async () => {
+    let afterRefresh: Message | undefined;
+
+    await streamToolCall(async function* (event, published) {
+      for (let i = 0; i < 5; i += 1) yield event(i);
+      vi.clearAllTimers();
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (let i = 5; i < 10; i += 1) yield event(i);
+      await vi.advanceTimersByTimeAsync(50);
+      afterRefresh = published.at(-1);
+    });
+
+    expect(argsContent(afterRefresh)).toBe(DELTA.repeat(9));
+  });
+
+  it("refreshes args that stream after a flush on the next timer", () => {
+    const manager = new MessageTupleManager();
+    const onRefresh = vi.fn();
+    manager.onRefresh = onRefresh;
+
+    manager.add(toolCallChunk(0), undefined);
+    manager.add(toolCallChunk(1), undefined);
+    manager.flush();
+    manager.add(toolCallChunk(2), undefined);
+    vi.advanceTimersByTime(50);
+
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
+
   it("publishes complete args when the stream ends before a refresh", async () => {
     const published = await streamToolCall(async function* (event) {
       for (let i = 0; i < 10; i += 1) yield event(i);

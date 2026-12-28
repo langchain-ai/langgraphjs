@@ -182,6 +182,11 @@ export interface ClientConfig {
    * Streaming protocol used by stream-capable endpoints.
    *
    * Defaults to `"legacy"` for backwards compatibility.
+   *
+   * @deprecated Only `client.threads.stream()` reads it, and both are
+   * removed in the next major. `client.runs.stream()` needs no protocol
+   * setting. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   streamProtocol?: StreamProtocol;
 }
@@ -312,6 +317,7 @@ export class BaseClient {
     return [targetUrl, mutatedOptions];
   }
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
     path: string,
     options: RequestInit & {
@@ -323,6 +329,7 @@ export class BaseClient {
     }
   ): Promise<[T, Response]>;
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
     path: string,
     options?: RequestInit & {
@@ -335,7 +342,48 @@ export class BaseClient {
     }
   ): Promise<T>;
 
+  /** @deprecated Use request() instead. Will be removed in the next major. */
   protected async fetch<T>(
+    path: string,
+    options?: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse?: boolean;
+      dedupe?: boolean;
+    }
+  ): Promise<T | [T, Response]> {
+    return this.request<T>(
+      path,
+      options as Parameters<BaseClient["request"]>[1]
+    );
+  }
+
+  protected async request<T>(
+    path: string,
+    options: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse: true;
+    }
+  ): Promise<[T, Response]>;
+
+  protected async request<T>(
+    path: string,
+    options?: RequestInit & {
+      json?: unknown;
+      params?: Record<string, unknown>;
+      timeoutMs?: number | null;
+      signal: AbortSignal | undefined;
+      withResponse?: false;
+      dedupe?: boolean;
+    }
+  ): Promise<T>;
+
+  protected async request<T>(
     path: string,
     options?: RequestInit & {
       json?: unknown;

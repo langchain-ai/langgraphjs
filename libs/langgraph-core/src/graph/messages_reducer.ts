@@ -12,6 +12,7 @@ import {
   ToolMessage,
 } from "@langchain/core/messages";
 import { v4 } from "@langchain/core/utils/uuid";
+import { uuid5 } from "@langchain/langgraph-checkpoint";
 
 /**
  * Special value that signifies the intent to remove all previous messages in the state reducer.
@@ -279,6 +280,57 @@ export function isMessagesDeltaReducer(reducer: unknown): boolean {
   return (
     typeof reducer === "function" &&
     (reducer as unknown as Record<symbol, unknown>)[MESSAGES_DELTA_REDUCER] ===
+      true
+  );
+}
+
+/**
+ * The id a run's input message gets when it has none.
+ *
+ * `runId` is the run's `configurable.run_id`, a UUID; any other string throws.
+ * `key` is the channel the message is written to (`__root__` in a graph with
+ * one root channel) and `index` its position in the list written there, 0
+ * when it is written alone. The id can be found from the run alone, without
+ * reading its checkpoints, so servers store and look it up: the
+ * `uuid5("input:{key}:{index}", runId)` form will not change. It is the same
+ * id Python's `input_message_id` gives.
+ *
+ * Each run on a thread needs its own run id. A run that reuses an earlier
+ * run's id would give its input that run's ids; a message whose id is already
+ * on the thread gets a random id instead, with a warning.
+ *
+ * @param runId - The run's id, a UUID.
+ * @param key - The channel the message is written to.
+ * @param index - The message's position in the list written to `key`.
+ */
+export function inputMessageId(
+  runId: string,
+  key: string,
+  index: number
+): string {
+  if (!isUuid(runId)) {
+    throw new Error(`Run id is not a UUID: ${JSON.stringify(runId)}`);
+  }
+  return uuid5(`input:${key}:${index}`, runId);
+}
+
+/** @internal */
+export function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^[0-9a-f]{32}$/i.test(value.replace(/-/g, ""))
+  );
+}
+
+const MESSAGES_STATE_REDUCER = Symbol.for("langgraph.messages_state_reducer");
+Object.defineProperty(messagesStateReducer, MESSAGES_STATE_REDUCER, {
+  value: true,
+});
+
+/** @internal */
+export function isMessagesStateReducer(reducer: unknown): boolean {
+  return (
+    typeof reducer === "function" &&
+    (reducer as unknown as Record<symbol, unknown>)[MESSAGES_STATE_REDUCER] ===
       true
   );
 }

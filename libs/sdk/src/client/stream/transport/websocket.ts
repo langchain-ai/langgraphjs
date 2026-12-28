@@ -84,6 +84,10 @@ export interface WebSocketReconnectOptions {
  * deduplicates by `event_id`. {@link ProtocolWebSocketTransportOptions.onReconnected}
  * runs after each successful reconnect so `ThreadStream` can re-issue
  * `subscription.subscribe` commands.
+ *
+ * @deprecated A transport for `client.threads.stream()`, removed with it in
+ * the next major. Use `client.runs.stream()`, which needs no transport. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class ProtocolWebSocketTransportAdapter implements TransportAdapter {
   threadId: string;

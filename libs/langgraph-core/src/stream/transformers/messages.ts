@@ -39,6 +39,10 @@ function getMessageStreamKey(data: MessagesEventData): string {
  *   are processed; all others are skipped.
  * @returns A `StreamTransformer` whose projection contains the `messages`
  *   async iterable.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createMessagesTransformer(
   path: Namespace,
@@ -76,9 +80,11 @@ export function createMessagesTransformer(
         case "message-start": {
           const key = getMessageStreamKey(data);
           const role = (data as unknown as Record<string, unknown>).role;
-          // Tool results belong on the tools stream and state snapshots, not
-          // the chat-token projection exposed as `run.messages`.
-          if (role === "tool") {
+          // `run.messages` is the chat model output projection, so only AI
+          // messages belong here (`role` is omitted for them). Tool results
+          // live on the tools stream, and human, system or other messages a
+          // node writes to state stay on the raw channel and state snapshots.
+          if (role !== undefined && role !== "ai") {
             ignored.add(key);
             break;
           }

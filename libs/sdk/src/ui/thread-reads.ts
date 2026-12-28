@@ -12,6 +12,10 @@ export type HistoryReadOptions<
   quiet?: boolean;
   /** Changes the states read before they are shown. */
   map?: (states: ThreadState<StateType>[]) => ThreadState<StateType>[];
+  /** Called with the states read, right before subscribers hear of them. */
+  onRead?: (states: ThreadState<StateType>[]) => void;
+  /** The read after a run ended, before or after its stream counts as done. */
+  afterRun?: boolean;
 };
 
 /** Whether the state has nodes still to run, as at a breakpoint. */
@@ -32,26 +36,49 @@ export function hasTaskErrors(state: ThreadState | undefined): boolean {
 }
 
 /**
- * The read to make after a run succeeds, or `undefined` for none.
- *
- * With `refetch` the caller needs the head anyway. Otherwise only the shown
- * head's interrupts, pending nodes and task errors call for a read, since the
- * run may have answered or cleared them and they come from the head. That read
- * only refreshes what is shown, so a failure is quiet.
+ * How a succeeded run reads its thread's head: not at all, before the run
+ * counts as done (`"await"`, or `"await-quiet"` when a failure is quiet), or
+ * in the background once it does.
  */
-export function planReadAfterRun(
+export type RunEndRead = "none" | "await" | "await-quiet" | "background";
+
+/**
+ * The read after a run succeeds.
+ *
+ * With `refetch` the caller needs the head anyway. Otherwise a run that
+ * streamed no `values` calls for a read, since only the head has the order
+ * its parallel steps saved and anything the stream missed, and so do the
+ * shown head's interrupts, pending nodes and task errors, since the run may
+ * have answered or cleared them and they come from the head. That read only
+ * refreshes what is shown, so a failure is quiet.
+ *
+ * When only the missing `values` call for the read, it goes in the
+ * background, and what the run streamed shows until it lands. A read the
+ * shown head calls for waits, since that head's interrupts, pending nodes
+ * and errors would show meanwhile, an interrupt the run answered among them.
+ * So does a read with a run `queued` behind this one, which starts as this
+ * one ends: it would start from what this run streamed, its interrupts
+ * included, and a joined run that streams no `values` shows its input only
+ * from a read of the head.
+ */
+export function runEndRead(
   shownHead: ThreadState | undefined,
-  refetch: boolean
-): { quiet: boolean } | undefined {
-  if (refetch) return { quiet: false };
+  {
+    refetch,
+    streamedValues = true,
+    queued = false,
+  }: { refetch: boolean; streamedValues?: boolean; queued?: boolean }
+): RunEndRead {
+  if (refetch) return "await";
   if (
     hasPendingNodes(shownHead) ||
     hasTaskInterrupts(shownHead) ||
     hasTaskErrors(shownHead)
   ) {
-    return { quiet: true };
+    return "await-quiet";
   }
-  return undefined;
+  if (!streamedValues) return queued ? "await-quiet" : "background";
+  return "none";
 }
 
 /**

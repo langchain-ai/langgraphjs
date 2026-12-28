@@ -807,6 +807,31 @@ describe("RemoteGraph", () => {
     );
   });
 
+  test("streamEvents v3 does not print the SDK's threads.stream warning", async () => {
+    const client = new Client({});
+    const realStream = client.threads.stream.bind(client.threads) as (
+      ...args: unknown[]
+    ) => unknown;
+    vi.spyOn(client.threads, "stream").mockImplementation(((
+      ...args: unknown[]
+    ) => {
+      realStream(...args);
+      return makeRemoteV3Thread();
+    }) as any);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await new RemoteGraph({ client, graphId: "test_graph_id" }).streamEvents(
+      { input: "data" },
+      { version: "v3" },
+    );
+
+    const sdkWarnings = warn.mock.calls.filter(([message]) =>
+      String(message).startsWith("@langchain/langgraph-sdk:"),
+    );
+    warn.mockRestore();
+    expect(sdkWarnings).toEqual([]);
+  });
+
   test("streamEvents v3 starts a remote ThreadStream run", async () => {
     const client = new Client({});
     const thread = makeRemoteV3Thread();
@@ -834,6 +859,7 @@ describe("RemoteGraph", () => {
 
     expect(client.threads.stream).toHaveBeenCalledWith("thread_1", {
       assistantId: "test_graph_id",
+      [Symbol.for("langgraph.threads_stream.skip_deprecation_warning")]: true,
     });
     expect(thread.run.start).toHaveBeenCalledWith({
       input: { input: "data" },
@@ -860,6 +886,7 @@ describe("RemoteGraph", () => {
 
     expect(client.threads.stream).toHaveBeenCalledWith({
       assistantId: "test_graph_id",
+      [Symbol.for("langgraph.threads_stream.skip_deprecation_warning")]: true,
     });
   });
 

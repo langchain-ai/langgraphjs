@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { CallbackManager } from "@langchain/core/callbacks/manager";
+import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
 import { gatherIterator } from "../utils.js";
 import {
   Annotation,
@@ -529,4 +530,39 @@ it("does not report a resume for new input on an existing thread", async () => {
   await graph.invoke({ answer: "second" }, config);
   expect(handler.interrupts).toEqual([]);
   expect(handler.resumes).toEqual([]);
+});
+
+describe("aborting a run", () => {
+  async function rootErrorOnAbort(abortFrom: "before" | "node") {
+    const reason = new Error("stop");
+    const controller = new AbortController();
+    const rootErrors: unknown[] = [];
+    const handler = BaseCallbackHandler.fromMethods({
+      handleChainError(error, _runId, parentRunId) {
+        if (parentRunId === undefined) rootErrors.push(error);
+      },
+    });
+    const graph = new StateGraph(State)
+      .addNode("node", () => {
+        if (abortFrom === "node") controller.abort(reason);
+        return new Promise<never>(() => {});
+      })
+      .addEdge(START, "node")
+      .compile();
+    if (abortFrom === "before") controller.abort(reason);
+    await expect(
+      graph.invoke({}, { signal: controller.signal, callbacks: [handler] })
+    ).rejects.toBeDefined();
+    await awaitAllCallbacks();
+    return { reason, rootErrors };
+  }
+
+  it.each(["before", "node"] as const)(
+    "keeps the abort reason as the cause of the root run's error (abort %s)",
+    async (abortFrom) => {
+      const { reason, rootErrors } = await rootErrorOnAbort(abortFrom);
+      expect(rootErrors).toHaveLength(1);
+      expect((rootErrors[0] as Error).cause).toBe(reason);
+    }
+  );
 });

@@ -27,6 +27,10 @@ export interface ValuesTransformerProjection {
  * {@link LifecycleData} payload with the namespace it applies to so
  * consumers can filter or correlate without dipping into raw
  * `ProtocolEvent`s.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface LifecycleEntry extends LifecycleData {
   /** Namespace the lifecycle event applies to. */
@@ -37,6 +41,10 @@ export interface LifecycleEntry extends LifecycleData {
 
 /**
  * Configuration knobs for {@link createLifecycleTransformer}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface LifecycleTransformerOptions {
   /**

@@ -62,6 +62,13 @@ export type RemoteGraphParams = Omit<
 
 type StreamEventsOptions = Parameters<Runnable["streamEvents"]>[2];
 
+// The SDK skips its `client.threads.stream()` deprecation warning for calls
+// marked with this key. That warning would send RemoteGraph users to a client
+// call they never made.
+const SKIP_SDK_THREADS_STREAM_WARNING = Symbol.for(
+  "langgraph.threads_stream.skip_deprecation_warning"
+);
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const _serializeInputs = (obj: any): any => {
   if (obj === null || typeof obj !== "object") {
@@ -154,6 +161,19 @@ function protocolEventsToEventStream(run: AsyncIterable<ProtocolEvent>) {
       }
     },
   });
+}
+
+let remoteStreamEventsV3Warned = false;
+
+function warnRemoteStreamEventsV3Deprecated() {
+  if (remoteStreamEventsV3Warned) return;
+  remoteStreamEventsV3Warned = true;
+  console.warn(
+    'RemoteGraph.streamEvents({ version: "v3" }) was called in this process. ' +
+      "Event streaming on a RemoteGraph is deprecated and will be removed in @langchain/langgraph 1.9.0. " +
+      "Use RemoteGraph.stream() with streamMode instead. " +
+      "See https://docs.langchain.com/oss/javascript/migrate/event-streaming"
+  );
 }
 
 /**
@@ -495,6 +515,12 @@ export class RemoteGraph<
     return lastValue;
   }
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) on a `RemoteGraph` will be
+   * removed in `@langchain/langgraph` 1.9.0. Use `stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents(
     input: PregelInputType,
     options: Partial<PregelOptions<Nn, Cc, ContextType>> & {
@@ -503,6 +529,12 @@ export class RemoteGraph<
     }
   ): Promise<IterableReadableStream<Uint8Array>>;
 
+  /**
+   * @deprecated Event streaming (`version: "v3"`) on a `RemoteGraph` will be
+   * removed in `@langchain/langgraph` 1.9.0. Use `stream()` with `streamMode`
+   * instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override streamEvents(
     input: PregelInputType,
     options: Partial<PregelOptions<Nn, Cc, ContextType>> & {
@@ -544,6 +576,7 @@ export class RemoteGraph<
         | IterableReadableStream<Uint8Array>
       > {
     if (options.version === "v3") {
+      warnRemoteStreamEventsV3Deprecated();
       return this._streamEventsV3(
         input,
         options as Partial<PregelOptions<Nn, Cc, ContextType>> & {
@@ -614,10 +647,14 @@ export class RemoteGraph<
       configurable,
     };
 
+    const streamOptions = {
+      assistantId: this.graphId,
+      [SKIP_SDK_THREADS_STREAM_WARNING]: true,
+    };
     const thread =
       typeof threadId === "string"
-        ? this.client.threads.stream(threadId, { assistantId: this.graphId })
-        : this.client.threads.stream({ assistantId: this.graphId });
+        ? this.client.threads.stream(threadId, streamOptions)
+        : this.client.threads.stream(streamOptions);
 
     let serializedInput;
     if (isCommand(input)) {

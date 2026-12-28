@@ -29,7 +29,7 @@
  *      or below it. This also drops the second copy of a terminal,
  *      which both the lifecycle watcher and the content pump deliver.
  *   2. **Deferred terminal flip.** The flip from `true → false` is
- *      pushed to the next macrotask (`setTimeout(..., 0)`). This
+ *      pushed to the next macrotask (`defer`). This
  *      gives synchronous consumers — most notably `for await`
  *      iterators in framework bindings — one event-loop tick to
  *      observe terminal-related state (e.g. the final assistant
@@ -51,6 +51,7 @@
 import type { Event, LifecycleEvent } from "@langchain/protocol";
 import { StreamStore } from "../ui/store.js";
 import { isRootNamespace } from "../ui/namespace.js";
+import { queueTask } from "../ui/utils.js";
 
 /**
  * Minimal contract the snapshot must satisfy. The tracker only
@@ -66,7 +67,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
   readonly #store: StreamStore<T>;
 
   /**
-   * Disposal probe. Consulted from the deferred `setTimeout` so a
+   * Disposal probe. Consulted from the deferred flip so a
    * controller torn down between scheduling and firing doesn't end
    * up writing to a defunct store.
    */
@@ -95,6 +96,8 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
 
   readonly #runId: ((event: Event) => string | undefined) | undefined;
 
+  readonly #defer: (callback: () => void) => void;
+
   /**
    * @param params.store      - Store whose `isLoading` slot we drive.
    * @param params.isDisposed - Disposal probe consulted from deferred callbacks.
@@ -105,6 +108,9 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
    *   replayed terminal while this client's own run is in flight.
    * @param params.runId      - The run an event belongs to, when its id
    *   names one.
+   * @param params.defer      - Runs the deferred flip in a later task.
+   *   Defaults to `queueTask`: other code can clear a timer, and nothing
+   *   would schedule the flip again.
    */
   constructor(params: {
     store: StreamStore<T>;
@@ -112,12 +118,14 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
     onSettled?: () => void;
     ignore?: (event: Event) => boolean;
     runId?: (event: Event) => string | undefined;
+    defer?: (callback: () => void) => void;
   }) {
     this.#store = params.store;
     this.#isDisposed = params.isDisposed;
     this.#onSettled = params.onSettled;
     this.#ignore = params.ignore;
     this.#runId = params.runId;
+    this.#defer = params.defer ?? queueTask;
   }
 
   /**
@@ -196,7 +204,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
       // terminal was scheduled (answered HITL interrupt, back-to-back
       // runs, or history replay of interrupted → running), or a newer
       // terminal whose own reset will settle the flag.
-      setTimeout(() => {
+      this.#defer(() => {
         if (this.#isDisposed()) return;
         if (this.#handled > handled) return;
         const wasLoading = this.#store.getSnapshot().isLoading;
@@ -204,7 +212,7 @@ export class LifecycleLoadingTracker<T extends LoadingSnapshot> {
           s.isLoading ? { ...s, isLoading: false } : s
         );
         if (wasLoading) this.#onSettled?.();
-      }, 0);
+      });
     }
   }
 }

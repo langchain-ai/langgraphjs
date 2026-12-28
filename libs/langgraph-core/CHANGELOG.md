@@ -1,5 +1,75 @@
 # @langchain/langgraph
 
+## 1.8.2
+
+### Patch Changes
+
+- [#3624](https://github.com/langchain-ai/langgraphjs/pull/3624) [`9ff353a`](https://github.com/langchain-ai/langgraphjs/commit/9ff353a70d87221e06647253495a50aeeac32f89) Thanks [@thushanth-bengre-langchain](https://github.com/thushanth-bengre-langchain)! - fix(langgraph): stop `addConditionalEdges` from writing to `Object.prototype` when the source node name is an inherited key such as `__proto__`, and reject edges and interrupts that name inherited keys at compile time
+
+- [#3610](https://github.com/langchain-ai/langgraphjs/pull/3610) [`eeecff3`](https://github.com/langchain-ai/langgraphjs/commit/eeecff32682fe99f9dbeecce4aae7fcb940f8db8) Thanks [@richardscarrott](https://github.com/richardscarrott)! - `ToolNode` adds the tool call's id to the config metadata it runs each tool with, as `lc_tool_call_id`
+
+## 1.8.1
+
+### Patch Changes
+
+- [#3584](https://github.com/langchain-ai/langgraphjs/pull/3584) [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840) Thanks [@eliornl](https://github.com/eliornl)! - `RemoteGraph.streamEvents({ version: "v3" })` marks its `client.threads.stream()` calls, so the SDK's deprecation warning for that method, which would send its users to a call they never made, doesn't fire for them.
+- Updated dependencies [[`fee65d6`](https://github.com/langchain-ai/langgraphjs/commit/fee65d647ff5c03355413a63dbc201a10bca9c8d), [`d10f8a7`](https://github.com/langchain-ai/langgraphjs/commit/d10f8a78ef3e711e57841a0ab2847f5e2ddc6840)]:
+  - @langchain/langgraph-sdk@1.18.2
+
+## 1.8.0
+
+### Minor Changes
+
+- [#3582](https://github.com/langchain-ai/langgraphjs/pull/3582) [`6e8ee41`](https://github.com/langchain-ai/langgraphjs/commit/6e8ee417cffc9ad38890e9b68d7c8c31fdcd6326) Thanks [@eliornl](https://github.com/eliornl)! - Deprecate event streaming: `streamEvents({ version: "v3" })` and the run object it returns, `RemoteGraph.streamEvents({ version: "v3" })`, stream transformers (`compile({ transformers })` and `withConfig({ streamTransformers })`), the `@langchain/langgraph/stream` entrypoint and the v3 streaming exports. Everything keeps working and carries `@deprecated` JSDoc. The first `streamEvents({ version: "v3" })` call in a process logs a warning, and so does the first `RemoteGraph` v3 call. Passing transformers to `compile()` or `withConfig()` logs nothing. Use `graph.stream()` with `streamMode` instead, and write custom data with `config.writer`. `RemoteGraph` event streaming will be removed in 1.9.0 and in-process event streaming in 2.0. See https://docs.langchain.com/oss/javascript/migrate/event-streaming
+
+### Patch Changes
+
+- Updated dependencies [[`a7fd11b`](https://github.com/langchain-ai/langgraphjs/commit/a7fd11b091b33a6cba8bbfc42a3938dca060053c)]:
+  - @langchain/langgraph-sdk@1.18.1
+
+## 1.7.10
+
+### Patch Changes
+
+- Updated dependencies [[`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589), [`e9768e3`](https://github.com/langchain-ai/langgraphjs/commit/e9768e3131cb000b865d86b8de39d6d12b73b589)]:
+  - @langchain/langgraph-sdk@1.18.0
+
+## 1.7.9
+
+### Patch Changes
+
+- [#3571](https://github.com/langchain-ai/langgraphjs/pull/3571) [`b7c4f82`](https://github.com/langchain-ai/langgraphjs/commit/b7c4f82fe3ab1a4390ac5ff3f13f91ef19279022) Thanks [@richardscarrott](https://github.com/richardscarrott)! - When one task in a step stops at an interrupt and another drains, the step now ends as the interrupt, whichever finishes first. Before, it could end as drained, and resuming it would skip an `interruptBefore` / `interruptAfter`. A real error in the same step still wins over both, and a drain no longer cancels the step's other tasks.
+
+- [#2963](https://github.com/langchain-ai/langgraphjs/pull/2963) [`82db3e4`](https://github.com/langchain-ai/langgraphjs/commit/82db3e4dce17b37787792ce4454f52a20984c082) Thanks [@zduric-langchain](https://github.com/zduric-langchain)! - streamEvents v3 `run.messages` now only includes AI messages, so human, system and other non-AI messages a node writes to state (such as the summary `HumanMessage` from summarization middleware) no longer show up there. A `ChatMessage` with the `assistant` role is still included. These messages stay on the raw `messages` channel, now labeled with their protocol role (`ai`, `human`, `system` or `tool`) instead of `ai`. `RemoveMessage` and messages with a role outside the protocol are no longer emitted on the `messages` channel.
+
+- [#3571](https://github.com/langchain-ai/langgraphjs/pull/3571) [`b7c4f82`](https://github.com/langchain-ai/langgraphjs/commit/b7c4f82fe3ab1a4390ac5ff3f13f91ef19279022) Thanks [@richardscarrott](https://github.com/richardscarrott)! - A subgraph that doesn't save as it goes (`checkpointer: false`, or `durability: "exit"`) no longer drains. It finishes, and its parent drains at its own boundary, so resuming a drained run never reruns a finished subgraph step.
+
+## 1.7.8
+
+### Patch Changes
+
+- [#3470](https://github.com/langchain-ai/langgraphjs/pull/3470) [`8169e17`](https://github.com/langchain-ai/langgraphjs/commit/8169e17b2b598ff0de7820fefc0ff379c067e49e) Thanks [@KiewanVillatel](https://github.com/KiewanVillatel)! - `GraphInterrupt` (and `NodeInterrupt`) and `ParentCommand` now carry `ls_run_status = "interrupted"`, so tracers report these runs as interrupted instead of errored.
+
+- [#3554](https://github.com/langchain-ai/langgraphjs/pull/3554) [`a61537b`](https://github.com/langchain-ai/langgraphjs/commit/a61537bf46161a89d820eaee22ce1ac19cd5fadd) Thanks [@jackjin1997](https://github.com/jackjin1997)! - fix(langgraph): respect an explicit `signal` passed to a graph invoked inside another graph's node, instead of letting the inherited parent signal replace it. Breaking out of a nested `graph.stream()` inside a node now also stops the child run, as it already does at the top level.
+
+- [#3555](https://github.com/langchain-ai/langgraphjs/pull/3555) [`d50230e`](https://github.com/langchain-ai/langgraphjs/commit/d50230e32c1cd4b4df6839b829739dd5214693c2) Thanks [@eliornl](https://github.com/eliornl)! - With LangSmith tracing on, a graph streamed with `streamMode: "messages"` from inside another graph's node streams its models' tokens again, each once, instead of only each node's returned message.
+- Updated dependencies [[`180e295`](https://github.com/langchain-ai/langgraphjs/commit/180e295a1e4a8c4bebd68bd835c0de4318b59643), [`fefb2be`](https://github.com/langchain-ai/langgraphjs/commit/fefb2be59ae81f271e54ad459df15591da97af00), [`97bda4f`](https://github.com/langchain-ai/langgraphjs/commit/97bda4f7523ad8e463d2ea55a1621b99d43e13ed), [`7128305`](https://github.com/langchain-ai/langgraphjs/commit/7128305a8e6af0af3e5596727bda6169d29ff542), [`84ecc9c`](https://github.com/langchain-ai/langgraphjs/commit/84ecc9ca633057d0f913d2ad2565702c259163f8)]:
+  - @langchain/langgraph-sdk@1.17.1
+
+## 1.7.7
+
+### Patch Changes
+
+- [#3505](https://github.com/langchain-ai/langgraphjs/pull/3505) [`25af35e`](https://github.com/langchain-ai/langgraphjs/commit/25af35e0f81d48609d33d4fede39811140839f9f) Thanks [@sera-wi](https://github.com/sera-wi)! - A root graph's input messages without an id, or with an empty one, get an id derived from the run's `configurable.run_id`, `uuid5("input:{key}:{index}", runId)`, when it is a UUID. The id matches Python's, and a server can find a run's input messages from the run alone. `inputMessageId(runId, key, index)` is exported. Graphs a node invokes, `Command` input, and runs without a `configurable.run_id` keep random ids; the trace `runId` is not used. A derived id already on the thread (a reused run id) logs a warning and gets a random id.
+
+## 1.7.6
+
+### Patch Changes
+
+- [#3443](https://github.com/langchain-ai/langgraphjs/pull/3443) [`61aad39`](https://github.com/langchain-ai/langgraphjs/commit/61aad39ef67051aa04cacd57b75a60538c5fd72d) Thanks [@sera-wi](https://github.com/sera-wi)! - A message object written to a messages `DeltaChannel` with `id: ""` now gets an id, as plain objects and strings already did. Before, two such messages in one write collapsed into one.
+
+- [#3412](https://github.com/langchain-ai/langgraphjs/pull/3412) [`a35bd0a`](https://github.com/langchain-ai/langgraphjs/commit/a35bd0aaa69e8891224f5b1fa03a99c747dc2954) Thanks [@sera-wi](https://github.com/sera-wi)! - Messages written to a `messagesStateReducer` channel, by a node or as `StateGraph` input, get an id before they are saved, so `updates` events, saved writes and state hold the same id, and a replay, fork or resume keeps it. `StateGraph` input messages in a `DeltaChannel(messagesDeltaReducer)` channel get their ids before the input checkpoint is saved too.
+
 ## 1.7.5
 
 ### Patch Changes

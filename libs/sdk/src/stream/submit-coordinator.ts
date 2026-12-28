@@ -64,6 +64,7 @@ import {
 import { AgentServerQueueAdapter } from "./queue-adapter-agent-server.js";
 import { LocalQueueAdapter } from "./queue-adapter-local.js";
 import { StreamStore } from "../ui/store.js";
+import { queueTask } from "../ui/utils.js";
 import type { OptimisticHandle } from "../ui/optimistic-input.js";
 import { unknownInterruptError, type StrictResumeRefusal } from "./refusal.js";
 import type {
@@ -612,7 +613,7 @@ export class SubmitCoordinator<
    * other run is active.
    */
   #scheduleQueueDrain(): void {
-    setTimeout(() => {
+    queueTask(() => {
       if (this.#getDisposed()) return;
       if (this.#runAbort != null && !this.#runAbort.signal.aborted) return;
       if (this.#rootStore.getSnapshot().isLoading) return;
@@ -627,7 +628,7 @@ export class SubmitCoordinator<
            * not surface as an unhandled rejection. */
         })
       );
-    }, 0);
+    });
   }
 
   /**

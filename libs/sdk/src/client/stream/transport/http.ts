@@ -45,6 +45,10 @@ import { DEFAULT_IDLE_RECONNECT } from "../../../utils/stream.js";
  * currently-bound thread. Each {@link openEventStream} call opens an
  * independent filtered SSE connection via
  * `POST /threads/:thread_id/stream/events`.
+ *
+ * @deprecated A transport for `client.threads.stream()`, removed with it in
+ * the next major. Use `client.runs.stream()`, which needs no transport. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class ProtocolSseTransportAdapter implements TransportAdapter {
   threadId: string;

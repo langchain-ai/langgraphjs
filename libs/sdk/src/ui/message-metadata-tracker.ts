@@ -450,13 +450,30 @@ function messageIds(value: unknown): string[] {
  * one that still holds them. Messages older than the range, or not saved,
  * get none.
  *
- * Returns the fork points found and the checkpoints whose steps it read.
+ * Given `order`, the shown messages' ids oldest first, it also stops once each
+ * target's earliest write is known. A target whose oldest write read so far
+ * lists every message up to it, as a subgraph node's write of all of them is,
+ * may be written again further back: it is known once a step wrote such a
+ * list, of at least two messages, without it. Another target is known once a
+ * step wrote the message shown right before it, but not the target. A step
+ * that edits one earlier message alone passes neither.
+ *
+ * Returns the fork points found and the checkpoints whose steps it read for
+ * every message, none given `order`, since then it read them for the targets.
  */
 export async function findForkPoints(
   read: HistoryReader,
   messagesKey: string,
   targets: ReadonlySet<string>,
-  { seen = new Set(), head }: { seen?: ReadonlySet<string>; head?: string } = {}
+  {
+    seen = new Set(),
+    head,
+    order,
+  }: {
+    seen?: ReadonlySet<string>;
+    head?: string;
+    order?: readonly string[];
+  } = {}
 ): Promise<{ forkPoints: Map<string, string>; visited: string[] }> {
   const valuesKey: ThreadStateSelectField = `values.${messagesKey}`;
   const held = (entry: HistoryEntry | undefined) =>
@@ -466,6 +483,14 @@ export async function findForkPoints(
 
   const forkPoints = new Map<string, string>();
   const visited: string[] = [];
+  const rank = new Map(order?.map((id, index) => [id, index]));
+  const open = new Set(order == null ? [] : targets);
+  const listedAll = new Set<string>();
+  const lastListed = (written: Set<string>) => {
+    let index = -1;
+    while (order != null && written.has(order[index + 1])) index += 1;
+    return index;
+  };
   let wholeStates = false;
   const steps = await walkChain(
     async (limit, before) => {
@@ -483,11 +508,33 @@ export async function findForkPoints(
       const id = checkpointOf(entry);
       if (id == null) return false;
       visited.push(id);
-      for (const task of entry.tasks ?? []) {
-        const writes = (task.result ?? {}) as Record<string, unknown>;
-        for (const messageId of messageIds(writes[messagesKey])) {
-          if (targets.has(messageId)) forkPoints.set(messageId, id);
+      const written = new Set(
+        (entry.tasks ?? []).flatMap((task) =>
+          messageIds((task.result as Record<string, unknown>)?.[messagesKey])
+        )
+      );
+      const listed = lastListed(written);
+      for (const messageId of written) {
+        if (!targets.has(messageId)) continue;
+        forkPoints.set(messageId, id);
+        if (listed >= (rank.get(messageId) ?? Infinity)) {
+          listedAll.add(messageId);
+        } else {
+          listedAll.delete(messageId);
         }
+      }
+      if (open.size > 0) {
+        for (const target of open) {
+          const index = rank.get(target);
+          if (!forkPoints.has(target) || written.has(target) || !index) {
+            continue;
+          }
+          const known = listedAll.has(target)
+            ? listed >= 1
+            : written.has(order![index - 1]);
+          if (known) open.delete(target);
+        }
+        if (open.size === 0) return true;
       }
       return seen.has(id);
     },
@@ -513,7 +560,8 @@ export async function findForkPoints(
       (messageId) => !forkPoints.has(messageId) && !older.has(messageId)
     )
   );
-  if (missing.size === 0) return { forkPoints, visited };
+  const reported = order == null ? visited : [];
+  if (missing.size === 0) return { forkPoints, visited: reported };
   let first = true;
   await walkChain(
     (limit, before) =>
@@ -538,5 +586,5 @@ export async function findForkPoints(
     },
     head
   );
-  return { forkPoints, visited };
+  return { forkPoints, visited: reported };
 }

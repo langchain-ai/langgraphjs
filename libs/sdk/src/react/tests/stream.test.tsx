@@ -42,7 +42,7 @@ it("stop mid-stream cancels the run and shows what the server kept", async () =>
   );
 
   await screen.getByTestId("submit").click();
-  await expect.element(screen.getByTestId("message-1")).toHaveTextContent("H");
+  await expect.element(screen.getByTestId("message-1")).toMatchTextContent("H");
   await screen.getByTestId("stop").click();
 
   await expect.poll(() => messages(screen)).toEqual(["Hello"]);
@@ -317,7 +317,7 @@ it("a failed run reaches onError and the error state", async () => {
 
   await expect
     .element(screen.getByTestId("error"))
-    .toHaveTextContent("Intentional error for testing");
+    .toMatchTextContent("Intentional error for testing");
   await expect
     .element(screen.getByTestId("loading"))
     .toHaveTextContent("Not loading");
@@ -354,15 +354,15 @@ it("a deep agent's subagents show their task, tool calls and result", async () =
       expect.element(screen.getByTestId(`subagent-${type}-${name}`));
     await field("status").toHaveTextContent("complete");
     await field("task-description").toHaveTextContent(task);
-    await field("tool-calls").toHaveTextContent(toolCalls);
-    await field("result").toHaveTextContent(result);
-    await field("messages-count").not.toHaveTextContent(/^0$/);
+    await field("tool-calls").toMatchTextContent(toolCalls);
+    await field("result").toMatchTextContent(result);
+    await field("messages-count").not.toHaveTextContent("0");
   }
   const shown = screen.getByTestId("messages");
-  await expect.element(shown).toHaveTextContent("Run analysis");
-  await expect.element(shown).toHaveTextContent("tool_call:task");
-  await expect.element(shown).toHaveTextContent("tool_result:");
+  await expect.element(shown).toMatchTextContent("Run analysis");
+  await expect.element(shown).toMatchTextContent("tool_call:task");
+  await expect.element(shown).toMatchTextContent("tool_result:");
   await expect
     .element(shown)
-    .toHaveTextContent("Both agents completed their tasks successfully.");
+    .toMatchTextContent("Both agents completed their tasks successfully.");
 });

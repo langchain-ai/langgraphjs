@@ -45,6 +45,10 @@ import type { LifecycleEntry, LifecycleTransformerOptions } from "./types.js";
  * subgraph discovery transformer.  Root stream wiring consumes it
  * via `SET_LIFECYCLE_ITERABLE`; child streams are wired with their
  * own path-scoped iterable produced by `filterLifecycleEntries`.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface LifecycleProjection {
   _lifecycleLog: StreamChannel<LifecycleEntry>;
@@ -67,6 +71,10 @@ export interface LifecycleProjection {
  *   the root subtree, i.e. everything).
  * @param startAt - Zero-based index into the log to begin from.
  * @returns An async iterable of matching lifecycle entries.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function filterLifecycleEntries(
   log: StreamChannel<LifecycleEntry>,
@@ -176,6 +184,10 @@ interface PendingCompletion {
  * Marked as a {@link NativeStreamTransformer} so the run stream
  * factory can expose `_lifecycleLog` via a dedicated getter
  * (`run.lifecycle`) rather than through `run.extensions`.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createLifecycleTransformer(
   options: LifecycleTransformerOptions = {}

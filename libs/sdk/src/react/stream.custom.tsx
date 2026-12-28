@@ -185,8 +185,7 @@ export function useStreamCustom<
 
   useEffect(() => {
     if (shouldReconstructSubagents) {
-      // skipIfPopulated: true ensures we don't overwrite subagents from active streaming
-      stream.reconstructSubagents(historyMessages, { skipIfPopulated: true });
+      stream.reconstructSubagents(historyMessages);
     }
     // We intentionally only run this when shouldReconstructSubagents changes
     // to avoid unnecessary reconstructions during streaming
@@ -265,6 +264,7 @@ export function useStreamCustom<
           options.onError?.(error, undefined);
           submitOptions?.onError?.(error, undefined);
         },
+        isReplaying: true,
       }
     );
   };

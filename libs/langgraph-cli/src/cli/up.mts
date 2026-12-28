@@ -2,6 +2,7 @@ import { builder } from "./utils/builder.mjs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getConfig } from "../utils/config.mjs";
+import { resolveConfigApiVersion } from "../utils/api-version.mjs";
 import { getProjectPath } from "./utils/project.mjs";
 import { logger } from "../utils/logging.mjs";
 import { createCompose, getDockerCapabilities } from "../docker/compose.mjs";
@@ -88,7 +89,9 @@ builder
     );
 
     const configPath = await getProjectPath(params.config);
-    const config = getConfig(await fs.readFile(configPath, "utf-8"));
+    const config = await resolveConfigApiVersion(
+      getConfig(await fs.readFile(configPath, "utf-8"))
+    );
 
     const cwd = path.dirname(configPath);
     const capabilities = await getDockerCapabilities();

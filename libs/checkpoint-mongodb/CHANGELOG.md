@@ -1,5 +1,11 @@
 # @langchain/langgraph-checkpoint-mongodb
 
+## 2.0.0
+
+### Major Changes
+
+- [#3556](https://github.com/langchain-ai/langgraphjs/pull/3556) [`90353dd`](https://github.com/langchain-ai/langgraphjs/commit/90353ddf3125c3edf64a39fbfa1d83ea6cbf2e01) Thanks [@dependabot](https://github.com/apps/dependabot)! - Upgrade the MongoDB Node.js driver from 6.x to 7.x for security fixes. Upgrade to Node.js 20.19.0 or newer before installing this release. If you construct your own `MongoClient` for the checkpointer or store, upgrade your application's `mongodb` dependency to `^7.8.0` as well. Driver 7.8 and later no longer honor `timeoutMS`; use the driver’s per-stage timeout options instead.
+
 ## 1.5.2
 
 ### Patch Changes

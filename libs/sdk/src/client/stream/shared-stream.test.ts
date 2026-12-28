@@ -463,6 +463,33 @@ describe("ThreadStream (SSE shared stream)", () => {
     await thread.close();
   });
 
+  it("keeps a new run's subscriptions live when it starts in the same task as the last terminal", async () => {
+    const transport = new MockSseTransport();
+    const thread = new ThreadStream(transport, { assistantId: "a" });
+
+    const messages = await thread.subscribe({ channels: ["messages"] });
+    const lifecycle = await thread.subscribe({ channels: ["lifecycle"] });
+    await thread.run.start({ input: {} });
+
+    transport.pushEvent(
+      eventOf(
+        "lifecycle",
+        { event: "completed" } as never,
+        { namespace: [], seq: 1, eventId: "evt_done" }
+      )
+    );
+    for await (const _event of lifecycle) {
+      void thread.run.start({ input: {} });
+      break;
+    }
+    await flush();
+    await flush();
+
+    expect(messages.isPaused).toBe(false);
+
+    await thread.close();
+  });
+
   it("delivers trailing custom events emitted immediately after terminal lifecycle", async () => {
     const transport = new MockSseTransport();
     const thread = new ThreadStream(transport, { assistantId: "a" });

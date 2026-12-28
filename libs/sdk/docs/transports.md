@@ -1,5 +1,10 @@
 # Transports
 
+> **Deprecated:** this page covers `client.threads.stream(...)` and the
+> [`ThreadStream`](./thread-stream.md) it returns, which are removed in the next major. Use
+> [`client.runs.stream(...)`](./streaming.md) instead. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 `ThreadStream` talks to an agent server over a pluggable transport.
 The SDK ships two built-in wire transports and an adapter seam for
 custom backends:

@@ -510,3 +510,194 @@ describe("Pregel AbortSignal", () => {
     }
   );
 });
+
+describe("Pregel AbortSignal in nested invocations", () => {
+  const State = Annotation.Root({ value: Annotation<number> });
+
+  const createGatedChild = (steps: string[]) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let observedAbort = false;
+
+    let builder = new StateGraph(State) as StateGraph<
+      typeof State.spec,
+      typeof State.State,
+      typeof State.Update,
+      string
+    >;
+    for (const [i, step] of steps.entries()) {
+      const isLast = i === steps.length - 1;
+      builder = builder.addNode(
+        step,
+        async (_state, config: LangGraphRunnableConfig) => {
+          if (!isLast) return { value: i };
+          config.signal?.addEventListener(
+            "abort",
+            () => {
+              observedAbort = true;
+            },
+            { once: true }
+          );
+          entered();
+          await gate;
+          return { value: i };
+        }
+      );
+    }
+    builder = builder.addEdge(START, steps[0]);
+    for (let i = 1; i < steps.length; i += 1) {
+      builder = builder.addEdge(steps[i - 1], steps[i]);
+    }
+    const child = builder.addEdge(steps[steps.length - 1], END).compile();
+
+    return {
+      child,
+      ready,
+      release: () => release(),
+      observedAbort: () => observedAbort,
+    };
+  };
+
+  it.each([
+    ["a single-step child", ["work"]],
+    ["a multi-step child", ["prepare", "work"]],
+  ])(
+    "aborts %s through its own signal without aborting the parent",
+    async (_name, steps) => {
+      const { child, ready, release, observedAbort } = createGatedChild(steps);
+      const parentController = new AbortController();
+      const childController = new AbortController();
+      let childError: unknown;
+
+      const parent = new StateGraph(State)
+        .addNode("delegate", async () => {
+          const pending = child
+            .invoke({ value: 0 }, { signal: childController.signal })
+            .catch((e) => {
+              childError = e;
+            });
+          await ready;
+          childController.abort(new Error("Local timeout"));
+          release();
+          await pending;
+          return { value: 100 };
+        })
+        .addEdge(START, "delegate")
+        .addEdge("delegate", END)
+        .compile();
+
+      const result = await parent.invoke(
+        { value: 0 },
+        { signal: parentController.signal }
+      );
+
+      expect(observedAbort()).toBe(true);
+      expect(childError).toBeDefined();
+      expect(parentController.signal.aborted).toBe(false);
+      expect(result).toEqual({ value: 100 });
+    }
+  );
+
+  it.each([
+    "declared as a node",
+    "invoked inside a node",
+    "invoked with the node's config",
+    "streamed with streamEvents inside a node",
+  ] as const)(
+    "does not abort a subgraph %s when a sibling node fails",
+    async (mode) => {
+      let childSignalAborted = false;
+      let childFinished!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        childFinished = resolve;
+      });
+      const child = new StateGraph(State)
+        .addNode("work", async (_state, config: LangGraphRunnableConfig) => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+          });
+          childSignalAborted = config.signal?.aborted ?? false;
+          childFinished();
+          return { value: 1 };
+        })
+        .addEdge(START, "work")
+        .addEdge("work", END)
+        .compile();
+
+      const parent = new StateGraph(State)
+        .addNode(
+          "sub",
+          mode === "declared as a node"
+            ? child
+            : async (
+                state: typeof State.State,
+                config: LangGraphRunnableConfig
+              ) => {
+                if (mode === "invoked inside a node") return child.invoke(state);
+                if (mode === "invoked with the node's config") {
+                  return child.invoke(state, config);
+                }
+                const events = child.streamEvents(state, {
+                  ...config,
+                  version: "v2",
+                });
+                for await (const _ of events) {
+                  // Drain the stream so the child runs to completion.
+                }
+                return { value: 1 };
+              }
+        )
+        .addNode("bad", async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 10);
+          });
+          throw new Error("sibling failed");
+        })
+        .addEdge(START, "sub")
+        .addEdge(START, "bad")
+        .compile();
+
+      await expect(parent.invoke({ value: 0 })).rejects.toThrow(
+        "sibling failed"
+      );
+      await finished;
+      expect(childSignalAborted).toBe(false);
+    }
+  );
+
+  it("still aborts a child with its own signal when the parent aborts", async () => {
+    const { child, ready, release, observedAbort } = createGatedChild([
+      "work",
+    ]);
+    const parentController = new AbortController();
+    const childController = new AbortController();
+
+    const parent = new StateGraph(State)
+      .addNode("delegate", async () => {
+        const pending = child.invoke(
+          { value: 0 },
+          { signal: childController.signal }
+        );
+        await ready;
+        parentController.abort(new Error("Parent cancelled"));
+        release();
+        await pending;
+        return { value: 100 };
+      })
+      .addEdge(START, "delegate")
+      .addEdge("delegate", END)
+      .compile();
+
+    await expect(
+      parent.invoke({ value: 0 }, { signal: parentController.signal })
+    ).rejects.toThrow();
+    expect(observedAbort()).toBe(true);
+    expect(childController.signal.aborted).toBe(false);
+  });
+});

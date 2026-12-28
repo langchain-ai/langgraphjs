@@ -69,6 +69,134 @@ describe("seedToolCallsFromMessages", () => {
       ]);
     }
   });
+
+  it("marks calls up to newTurnAfter incomplete and keeps later ones running", () => {
+    const messages = [
+      new AIMessage({
+        id: "a1",
+        content: "",
+        tool_calls: [{ id: "call-1", name: "search", args: {} }],
+      }),
+      new AIMessage({
+        id: "a2",
+        content: "",
+        tool_calls: [{ id: "call-2", name: "search", args: {} }],
+      }),
+    ];
+
+    expect(
+      seedToolCallsFromMessages([], messages.slice(0, 1), {
+        newTurnAfter: "a1",
+      })
+    ).toMatchObject([{ callId: "call-1", status: "incomplete" }]);
+    expect(
+      seedToolCallsFromMessages([], messages, { newTurnAfter: "a1" })
+    ).toMatchObject([
+      { callId: "call-1", status: "incomplete" },
+      { callId: "call-2", status: "running" },
+    ]);
+    expect(
+      seedToolCallsFromMessages([], messages.slice(1), {
+        newTurnAfter: "a1",
+      }),
+      "an id no message has changes nothing"
+    ).toMatchObject([{ callId: "call-2", status: "running" }]);
+  });
+
+  it("caches parsed ToolMessage outputs across repeated builds and preserves output identity", () => {
+    const messages = [
+      new AIMessage({
+        id: "a1",
+        content: "",
+        tool_calls: [{ id: "call-1", name: "search", args: { q: "langgraph" } }],
+      }),
+      new ToolMessage({
+        id: "tm-1",
+        content: JSON.stringify({ results: [1, 2, 3], total: 3 }),
+        tool_call_id: "call-1",
+      }),
+    ];
+
+    const first = seedToolCallsFromMessages([], messages);
+    const second = seedToolCallsFromMessages([], messages);
+
+    expect(second[0].output).toBe(first[0].output);
+    expect(second[0].output).toEqual({ results: [1, 2, 3], total: 3 });
+  });
+
+  it("invalidates cached output when a ToolMessage content reference changes", () => {
+    const toolMessage = new ToolMessage({
+      id: "tm-1",
+      content: JSON.stringify({ version: 1 }),
+      tool_call_id: "call-1",
+    });
+    const aiMessage = new AIMessage({
+      id: "a1",
+      content: "",
+      tool_calls: [{ id: "call-1", name: "search", args: {} }],
+    });
+
+    const first = seedToolCallsFromMessages([], [aiMessage, toolMessage]);
+    expect(first[0].output).toEqual({ version: 1 });
+
+    toolMessage.content = JSON.stringify({ version: 2 });
+    const second = seedToolCallsFromMessages([], [aiMessage, toolMessage]);
+    expect(second[0].output).toEqual({ version: 2 });
+    expect(second[0].output).not.toBe(first[0].output);
+  });
+
+  it("handles duplicate call ids, out-of-order ToolMessages, and scoped task filtering", () => {
+    const messages = [
+      new ToolMessage({
+        id: "tm-early",
+        content: JSON.stringify({ early: true }),
+        tool_call_id: "call-1",
+      }),
+      new AIMessage({
+        id: "a1",
+        content: "",
+        tool_calls: [
+          { id: "call-1", name: "search", args: { step: 1 } },
+          { id: "task-1", name: "task", args: { subagent_type: "worker" } },
+          { id: "call-2", name: "fetch", args: { url: "a" } },
+        ],
+      }),
+      new AIMessage({
+        id: "a2",
+        content: "",
+        tool_calls: [{ id: "call-1", name: "search", args: { step: 2 } }],
+      }),
+      new ToolMessage({
+        id: "tm-err",
+        content: "temporary failure",
+        tool_call_id: "call-2",
+        status: "error",
+      }),
+      new ToolMessage({
+        id: "tm-ok",
+        content: JSON.stringify({ recovered: true }),
+        tool_call_id: "call-2",
+      }),
+    ];
+
+    const calls = seedToolCallsFromMessages(["subagent:1"], messages);
+    expect(calls).toMatchObject([
+      {
+        callId: "call-1",
+        input: { step: 2 },
+        namespace: ["subagent:1", "tools:call-1"],
+        status: "finished",
+        output: { early: true },
+      },
+      {
+        callId: "call-2",
+        namespace: ["subagent:1", "tools:call-2"],
+        status: "finished",
+        output: { recovered: true },
+        error: undefined,
+      },
+    ]);
+  });
 });
 
 describe("reconcileToolCallsFromMessages", () => {
@@ -146,6 +274,45 @@ describe("reconcileToolCallsFromMessages", () => {
     );
 
     expect(result).toBe(current);
+  });
+
+  it("reconciles multiple tool calls without mutating input and reuses cached outputs", () => {
+    const calls: AssembledToolCall[] = Array.from({ length: 5 }, (_, i) => ({
+      name: "search",
+      callId: `call-${i}`,
+      id: `call-${i}`,
+      namespace: [`tools:call-${i}`],
+      input: { i },
+      args: { i },
+      output: null,
+      status: "running",
+      error: undefined,
+    }));
+    const messages = Array.from(
+      { length: 5 },
+      (_, i) =>
+        new ToolMessage({
+          id: `tm-${i}`,
+          tool_call_id: `call-${i}`,
+          content: JSON.stringify({ result: i }),
+        })
+    );
+
+    const first = reconcileToolCallsFromMessages(calls, messages);
+    expect(first).not.toBe(calls);
+    expect(calls.every((call) => call.status === "running")).toBe(true);
+    expect(
+      first.every(
+        (call, i) =>
+          call.status === "finished" &&
+          (call.output as { result: number }).result === i
+      )
+    ).toBe(true);
+
+    const second = reconcileToolCallsFromMessages(calls, messages);
+    expect(second[0].output).toBe(first[0].output);
+
+    expect(reconcileToolCallsFromMessages(first, messages)).toBe(first);
   });
 });
 

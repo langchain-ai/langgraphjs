@@ -15,6 +15,7 @@ import {
   normalizeAIMessageToolCalls,
   tryCoerceMessageLikeToMessage,
 } from "./message-coercion.js";
+import { batchCalls } from "./utils.js";
 
 export { tryCoerceMessageLikeToMessage };
 
@@ -99,7 +100,7 @@ export class MessageTupleManager {
 
   private staleIds = new Set<string>();
 
-  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private refresh = batchCalls(() => this.flush(), TOOL_CALL_REFRESH_MS);
 
   private replaying = new Set<string>();
 
@@ -162,10 +163,7 @@ export class MessageTupleManager {
         next.tool_calls = prev.tool_calls;
         next.invalid_tool_calls = prev.invalid_tool_calls;
         this.staleIds.add(id);
-        this.refreshTimer ??= setTimeout(
-          () => this.flush(),
-          TOOL_CALL_REFRESH_MS
-        );
+        this.refresh.schedule();
       }
 
       this.chunks[id].chunk = next;
@@ -180,8 +178,7 @@ export class MessageTupleManager {
    * Re-parse any tool calls left stale by `add` and notify `onRefresh`.
    */
   flush() {
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.refresh.cancel();
     if (this.staleIds.size === 0) return;
 
     const ids = [...this.staleIds];
@@ -200,8 +197,7 @@ export class MessageTupleManager {
   }
 
   clear() {
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.refresh.cancel();
     this.staleIds.clear();
     this.chunks = {};
     this.replaying.clear();

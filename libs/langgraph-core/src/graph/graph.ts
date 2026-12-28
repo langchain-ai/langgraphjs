@@ -94,15 +94,17 @@ type CompiledGraphTypeStreamTransformers<Spec> = Spec extends {
 /**
  * Convenience type for referencing a compiled graph by named type slots.
  *
+ * The `streamTransformers` slot is deprecated. Stream transformers will be
+ * removed with event streaming in `@langchain/langgraph` 2.0. Write custom
+ * data with `config.writer` and read it with `graph.stream()` and
+ * `streamMode: "custom"` instead. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+ *
  * @example
  * ```ts
  * type MyCompiledGraph = CompiledGraphType<{
  *   state: State;
  *   update: Update;
- *   streamTransformers: [
- *     StreamTransformer<Extensions>,
- *     StreamTransformer<MoreExtensions>,
- *   ];
  * }>;
  * ```
  */
@@ -297,7 +299,9 @@ export class Graph<
   constructor() {
     this.nodes = {} as Record<N, NodeSpecType>;
     this.edges = new Set();
-    this.branches = {};
+    // Null-prototype so a caller-supplied source such as `__proto__` is stored
+    // as an ordinary key and can never reach `Object.prototype`.
+    this.branches = Object.create(null);
   }
 
   protected warnIfCompiled(message: string): void {
@@ -486,13 +490,18 @@ export class Graph<
         ? "condition"
         : options.path.getName();
     // validate condition
-    if (this.branches[options.source] && this.branches[options.source][name]) {
+    if (
+      Object.hasOwn(this.branches, options.source) &&
+      Object.hasOwn(this.branches[options.source], name)
+    ) {
       throw new Error(
         `Condition \`${name}\` already present for node \`${source}\``
       );
     }
     // save it
-    this.branches[options.source] ??= {};
+    if (!Object.hasOwn(this.branches, options.source)) {
+      this.branches[options.source] = Object.create(null);
+    }
     this.branches[options.source][name] = new Branch(options);
     return this;
   }
@@ -538,6 +547,11 @@ export class Graph<
      * Stream transformer factories baked into the compiled graph.  These run
      * automatically for every `streamEvents(..., { version: "v3" })` call,
      * before any call-site transformers.
+     *
+     * @deprecated Stream transformers will be removed with event streaming in
+     * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+     * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+     * https://docs.langchain.com/oss/javascript/migrate/event-streaming
      */
     transformers?: TTransformers;
   } = {}): CompiledGraph<
@@ -606,7 +620,7 @@ export class Graph<
 
     // validate sources
     for (const source of allSources) {
-      if (source !== START && !(source in this.nodes)) {
+      if (source !== START && !Object.hasOwn(this.nodes, source)) {
         throw new Error(`Found edge starting at unknown node \`${source}\``);
       }
     }
@@ -668,7 +682,7 @@ export class Graph<
       }
     }
     for (const target of allTargets) {
-      if (target !== END && !(target in this.nodes)) {
+      if (target !== END && !Object.hasOwn(this.nodes, target)) {
         throw new Error(`Found edge ending at unknown node \`${target}\``);
       }
     }
@@ -676,7 +690,7 @@ export class Graph<
     // validate interrupts
     if (interrupt) {
       for (const node of interrupt) {
-        if (!(node in this.nodes)) {
+        if (!Object.hasOwn(this.nodes, node)) {
           throw new Error(`Interrupt node \`${node}\` is not present`);
         }
       }
@@ -732,6 +746,12 @@ export class CompiledGraph<
     this.builder = builder;
   }
 
+  /**
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
+   */
   override withConfig<
     const TTransformers extends ReadonlyArray<() => StreamTransformer<any>> =
       [],

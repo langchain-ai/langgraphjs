@@ -183,6 +183,36 @@ it.skipIf(process.version.startsWith("v18."))(
   }
 );
 
+it.skipIf(process.version.startsWith("v18."))(
+  "a thread stream is a 404 for a thread the user can't read or that doesn't exist",
+  async () => {
+    const owner = await createJwtClient("johndoe", ["me"]);
+    const otherUser = await createJwtClient("alice", ["me"]);
+    const thread = await owner.threads.create();
+    const input = { messages: [{ role: "human", content: "foo" }] };
+    await owner.runs.wait(thread.thread_id, "agent", { input, config });
+
+    const firstEvent = async (client: Client, threadId: string) => {
+      for await (const event of client.threads.joinStream(threadId, {
+        lastEventId: "-",
+        streamMode: "lifecycle",
+      })) {
+        return event;
+      }
+    };
+    expect(await firstEvent(owner, thread.thread_id)).toMatchObject({
+      event: "metadata",
+    });
+    await expect(firstEvent(otherUser, thread.thread_id)).rejects.toThrow(
+      "HTTP 404"
+    );
+    await expect(
+      firstEvent(owner, crypto.randomUUID()),
+      "a thread that doesn't exist"
+    ).rejects.toThrow("HTTP 404");
+  }
+);
+
 it.skipIf(process.version.startsWith("v18."))("store auth", async () => {
   const userA = await createJwtClient("johndoe", ["me", "assistants:write"]);
   const userB = await createJwtClient("alice", ["me", "assistants:write"]);

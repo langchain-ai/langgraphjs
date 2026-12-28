@@ -105,6 +105,7 @@ const server = createEmbedServer({
     simple_runtime: await import("./graphs/simple_runtime.mjs").then(
       (m) => m.graph
     ),
+    steps: await import("./graphs/steps.mjs").then((m) => m.graph),
   },
   checkpointer: new MemorySaver(),
   threads,
@@ -657,6 +658,25 @@ describe("runs", () => {
         message: "Boo!",
       },
     });
+  });
+
+  it.concurrent("a run's stream carries none of its checkpoint marks", async () => {
+    const thread = await client.threads.create();
+    const chunks = await gatherIterator(
+      client.runs.stream(thread.thread_id, "steps", {
+        input: { messages: [] },
+        streamMode: ["values", "updates", "custom", "messages-tuple"],
+      })
+    );
+
+    expect(chunks.map((chunk) => chunk.event)).toEqual([
+      "metadata",
+      "values",
+      ...["custom", "messages", "updates", "values"],
+      ...["custom", "messages", "updates", "values"],
+      ...["custom", "messages", "updates", "values"],
+      "end",
+    ]);
   });
 
   it.concurrent("ends a stateless run stream with its status", async () => {
