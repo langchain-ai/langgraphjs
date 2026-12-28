@@ -40,6 +40,9 @@ import { messageNamespace } from "../client/runs/namespaces.js";
  */
 export const REMOVE_ALL_MESSAGES = "__remove_all__";
 
+/** @internal Abort reason used when a new submit replaces the active stream. */
+export const ABORT_PREVIOUS = Symbol("abortPrevious");
+
 const TOOL_EVENT_KINDS = new Set<string>([
   "on_tool_start",
   "on_tool_event",
@@ -1257,7 +1260,7 @@ export class StreamManager<
     }
   ): Promise<void> => {
     if (startOptions?.abortPrevious) {
-      this.abortRef.abort();
+      this.abortRef.abort(ABORT_PREVIOUS);
     }
     // With no stream before it, it is the current one at once: a stop() or
     // clear() before it begins stops it.

@@ -1806,4 +1806,86 @@ describe("useStream (old engine) stop before the run id arrives", () => {
       );
     }
   );
+
+  it("switchThread() before the run id arrives keeps an onDisconnect: continue request open until acknowledged", async () => {
+    const client = createClient();
+    serve(client, threadState({ messages: [message("h0")] }));
+    const stored = new Map<string, string>();
+    const onCreated = vi.fn();
+    const view = await renderStream(client, {
+      threadId: "t1",
+      onCreated,
+      reconnectOnMount: () => ({
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key),
+      }),
+    });
+    let respond!: () => void;
+    const response = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    let request!: AbortSignal;
+    client.runs.stream.mockImplementationOnce(
+      (
+        threadId: string,
+        _assistantId: string,
+        payload: {
+          signal: AbortSignal;
+          onRunCreated?: (params: { run_id: string; thread_id: string }) => void;
+        }
+      ) => {
+        request = payload.signal;
+        return (async function* () {
+          await new Promise<void>((resolve, reject) => {
+            void response.then(resolve);
+            payload.signal.addEventListener("abort", () =>
+              reject(Object.assign(new Error(), { name: "AbortError" }))
+            );
+          });
+          payload.onRunCreated?.({ run_id: "run-1", thread_id: threadId });
+          yield { event: "metadata", data: {} };
+        })();
+      }
+    );
+
+    const { running } = await startRun(view);
+    await act(async () => {
+      view.current.switchThread("t2");
+      await running;
+    });
+    expect(request.aborted).toBe(false);
+
+    await act(async () => respond());
+    await settle();
+
+    expect(request.aborted).toBe(true);
+    expect(stored.get("lg:stream:t1")).toBe("run-1");
+    expect(client.runs.cancel).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("switchThread() before the run id arrives aborts immediately when onDisconnect is cancel", async () => {
+    const client = createClient();
+    serve(client, threadState({ messages: [message("h0")] }));
+    const view = await renderStream(client, { threadId: "t1" });
+    let request!: AbortSignal;
+    client.runs.stream.mockImplementationOnce(
+      (
+        _threadId: string,
+        _assistantId: string,
+        payload: { signal: AbortSignal }
+      ) => {
+        request = payload.signal;
+        return streamOf([], payload.signal, true);
+      }
+    );
+
+    const { running } = await startRun(view);
+    await act(async () => {
+      view.current.switchThread("t2");
+      await running;
+    });
+    expect(request.aborted).toBe(true);
+  });
 });
