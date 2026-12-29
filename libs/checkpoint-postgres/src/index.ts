@@ -121,9 +121,10 @@ function tryAdvanceWalk(
 }
 
 /**
- * Thrown by `PostgresSaver.prune` with the `"keep_latest"` strategy when a
- * requested thread uses a `DeltaChannel`. `threadIds` holds every thread that
- * was refused, so a batch job can drop them from its list and prune the rest.
+ * Thrown by `PostgresSaver.prune` in 1.2 for threads that use a `DeltaChannel`.
+ *
+ * @deprecated `prune` accepts those threads now, so nothing throws this. It
+ * will be removed in the next major version.
  */
 export class DeltaChannelPruneError extends Error {
   readonly threadIds: string[];
@@ -911,25 +912,27 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * `"keep_latest"` (the default) keeps the latest checkpoint of each
    * namespace (the one `getTuple` loads, plus its parent when it predates v4
    * and has pending sends), with its pending writes and the blobs it
-   * references, and deletes the rest. A kept checkpoint whose parent it deletes
-   * is left with no parent. A subgraph call's namespace is deleted with the
-   * root checkpoint the call started from, except a `checkpointer: true`
-   * subgraph's, which keeps its latest checkpoint. Each thread is pruned in its
-   * own transaction, on one snapshot of it, so a run appending to the thread
-   * meanwhile is safe; forking or replaying from a checkpoint being deleted is
-   * not. A thread that fails because another transaction changed it leaves the
-   * threads before it pruned, and retrying is safe.
+   * references, and deletes the rest. A subgraph call's namespace is deleted
+   * with the root checkpoint the call started from, except a
+   * `checkpointer: true` subgraph's, which keeps its latest checkpoint. Each
+   * thread is pruned in its own transaction, on one snapshot of it, so a run
+   * appending to the thread meanwhile is safe (with a `DeltaChannel`, from
+   * `@langchain/langgraph` 1.5.0 and this version of the package). Runs that
+   * overlap on the thread, or fork or replay from a checkpoint being deleted,
+   * can lose earlier values without an error. A thread that fails because
+   * another transaction changed it leaves the threads before it pruned, and
+   * retrying is safe.
    *
-   * `"keep_latest"` refuses threads that use a `DeltaChannel`, since it
-   * rebuilds the latest value from older checkpoints: if any requested thread
-   * does, nothing is pruned. A thread that starts using one before its turn in
-   * the batch is refused then, after the threads before it.
+   * A `DeltaChannel`'s latest value is rebuilt from older checkpoints, so
+   * `"keep_latest"` also keeps the ones holding its writes, back to its last
+   * snapshot. After `updateState`, it can keep more than it needs until the next
+   * run. A kept checkpoint's parent becomes the next one kept, if any. Only the
+   * latest checkpoint is promised to read right: with several `DeltaChannel`s,
+   * an older one can miss part of a value.
    *
    * @param threadIds - The thread IDs to prune.
    * @param options.strategy - `"keep_latest"` (default) or `"delete"`.
    * @throws {TypeError} If `threadIds` is a single string.
-   * @throws {DeltaChannelPruneError} If `strategy` is `"keep_latest"` and a
-   * thread uses a `DeltaChannel`. Its `threadIds` lists the refused threads.
    * @throws {Error} If `strategy` is unknown, or if another transaction, such
    * as a second prune, changes a thread's rows while `"keep_latest"` prunes it
    * (Postgres serialization failure or deadlock). Retrying is safe.
@@ -959,7 +962,6 @@ export class PostgresSaver extends BaseCheckpointSaver {
       return;
     }
 
-    await this._refuseDeltaThreads(this.pool, ids);
     for (const threadId of ids) {
       // A snapshot of the thread: what a run saves meanwhile is neither seen
       // nor deleted, whatever its checkpoint id.
@@ -989,19 +991,6 @@ export class PostgresSaver extends BaseCheckpointSaver {
     }
   }
 
-  private async _refuseDeltaThreads(
-    db: Pick<pg.Pool, "query">,
-    threadIds: string[]
-  ): Promise<void> {
-    const { rows } = await db.query<{ thread_id: string }>(
-      this.PRUNE_SQL.DELTA_THREADS_SQL,
-      [threadIds]
-    );
-    if (rows.length > 0) {
-      throw new DeltaChannelPruneError(rows.map((row) => row.thread_id).sort());
-    }
-  }
-
   /** One thread's `keep_latest` statements, in its transaction. */
   private async _keepLatest(
     client: pg.PoolClient,
@@ -1015,8 +1004,13 @@ export class PostgresSaver extends BaseCheckpointSaver {
       root: string | null;
       root_saved: boolean;
     }>(sql.HEADS_SQL, [threadId]);
-    // Catches a thread that started using a DeltaChannel after the batch check.
-    await this._refuseDeltaThreads(client, [threadId]);
+    const { rows: found } = await client.query<{
+      checkpoint_ns: string;
+      channels: string[];
+    }>(sql.DELTA_CHANNELS_SQL, [threadId]);
+    const deltaChannels = new Map(
+      found.map((row) => [row.checkpoint_ns, row.channels])
+    );
 
     const kept = new Map<string, string[]>(
       heads.map((h) => [
@@ -1043,8 +1037,27 @@ export class PostgresSaver extends BaseCheckpointSaver {
         await client.query(statement, [threadId, [...calls]]);
       }
     }
-    for (const [ns, ids] of kept) {
+    for (const [ns, latest] of kept) {
       if (calls.has(ns)) continue;
+      let ids = latest;
+      const channels = deltaChannels.get(ns);
+      if (channels !== undefined) {
+        const read = await this._deltaCheckpoints(
+          client,
+          threadId,
+          ns,
+          latest[0],
+          channels
+        );
+        ids = [...new Set([...latest, ...read])];
+        await client.query(sql.COUNTERS_SQL, [
+          threadId,
+          ns,
+          ids[ids.length - 1],
+          Object.fromEntries(channels.map((ch) => [ch, [0, 0]])),
+          channels,
+        ]);
+      }
       const { rows: unkept } = await client.query<{ checkpoint_id: string }>(
         sql.UNKEPT_SQL,
         [threadId, ns, ids]
@@ -1060,7 +1073,11 @@ export class PostgresSaver extends BaseCheckpointSaver {
         sql.CHECKPOINTS_SQL,
         [threadId, ns, ids]
       );
-      await client.query(sql.PARENTS_SQL, [threadId, ns, ids, ids]);
+      await client.query(sql.PARENTS_SQL, [
+        threadId,
+        ns,
+        Object.fromEntries(ids.map((id, i) => [id, ids[i + 1] ?? null])),
+      ]);
       if (freed.length > 0) {
         const { rows: referenced } = await client.query<BlobVersion>(
           sql.REFERENCED_BLOBS_SQL,
@@ -1074,6 +1091,76 @@ export class PostgresSaver extends BaseCheckpointSaver {
   }
 
   /**
+   * The checkpoints `head` reads its `DeltaChannel`s from, newest first: up its
+   * ancestors, a channel's writes until the nearest stored value, as
+   * `tryAdvanceWalk` walks them.
+   *
+   * Includes every checkpoint down to the first that names all its
+   * `DeltaChannel`s: a channel that nothing names is stored there, and these
+   * hold its writes since.
+   */
+  private async _deltaCheckpoints(
+    client: pg.PoolClient,
+    threadId: string,
+    ns: string,
+    head: string,
+    channels: string[]
+  ): Promise<string[]> {
+    const sql = this.PRUNE_SQL;
+    const params = [threadId, ns, channels];
+    const { rows: chain } = await client.query<{
+      checkpoint_id: string;
+      parent_checkpoint_id: string | null;
+      names_all: boolean | null;
+      channel: string | null;
+      version: string | null;
+      inline: boolean | null;
+    }>(sql.CHAIN_SQL, params);
+    const { rows: blobs } = await client.query<BlobVersion>(
+      sql.STORED_SQL,
+      params
+    );
+    const { rows: writes } = await client.query<{
+      checkpoint_id: string;
+      channel: string;
+    }>(sql.WRITTEN_SQL, params);
+
+    const key = (...parts: (string | null)[]) => JSON.stringify(parts);
+    // langgraph-checkpoint-postgres (Python) 3.1.0 and 3.1.1 find a snapshot
+    // only on the checkpoint with its marker.
+    const marked = new Set(
+      chain.filter((c) => c.inline).map((c) => key(c.channel, c.version))
+    );
+    const versions = new Set(
+      blobs.map((b) => key(b.channel, b.version)).filter((v) => !marked.has(v))
+    );
+    const stored = new Set(
+      chain
+        .filter((c) => c.inline || versions.has(key(c.channel, c.version)))
+        .map((c) => key(c.checkpoint_id, c.channel))
+    );
+    const used = new Set([
+      ...stored,
+      ...writes.map((w) => key(w.checkpoint_id, w.channel)),
+    ]);
+    const unvisited = new Map(chain.map((c) => [c.checkpoint_id, c]));
+    const read: string[] = [];
+    let unread = channels;
+    let unnamed = true;
+    let row = unvisited.get(head);
+    while (row !== undefined && (unnamed || unread.length > 0)) {
+      const id = row.checkpoint_id;
+      if (unnamed || unread.some((ch) => used.has(key(id, ch)))) read.push(id);
+      unread = unread.filter((ch) => !stored.has(key(id, ch)));
+      unnamed &&= !row.names_all;
+      // Visits each checkpoint once, so a loop of parent links ends the walk.
+      unvisited.delete(id);
+      row = unvisited.get(row.parent_checkpoint_id ?? "");
+    }
+    return read;
+  }
+
+  /**
    * Port of langgraph (Python)'s `PostgresSaver.get_delta_channel_history`:
    * the base walk's result without a `getTuple` per ancestor.
    *
@@ -1081,12 +1168,12 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * the target, reading each one's parent and, per channel, its version and
    * whether a blob is stored at it, and walks each channel's ancestors over
    * the rows read up to its first stored value. Paging stops once every
-   * channel has one or a page comes back short. Stage 2 reads the walked
-   * writes and the stored values' blobs in one query. A walk left on an
-   * ancestor no page held, a parent never stored or one whose id sorts above
-   * the target's, falls back to the base walk. Unlike Python, only
-   * blobs count as stored values, as `put` stores every value as one, and
-   * writes follow `writesSortKey`, as the base walk's do.
+   * channel has one or a page comes back short. If a walk is left on an
+   * ancestor no page held, they start over on every checkpoint, read in one
+   * statement. Stage 2 reads the walked writes and the stored values' blobs
+   * in one query. Unlike Python, only blobs count as stored values, as `put`
+   * stores every value as one, and writes follow `writesSortKey`, as the base
+   * walk's do.
    *
    * @remarks Beta. See {@link BaseCheckpointSaver.getDeltaChannelHistory}.
    */
@@ -1112,10 +1199,9 @@ export class PostgresSaver extends BaseCheckpointSaver {
       true
     );
     const rows = new Map<string, DeltaStage1Row>();
-    const walks: DeltaWalk[] = channels.map((channel) => ({
-      channel,
-      chain: [],
-    }));
+    const startWalks = (): DeltaWalk[] =>
+      channels.map((channel) => ({ channel, chain: [] }));
+    let walks = startWalks();
     let cursor = targetId;
     for (;;) {
       const { rows: page }: { rows: DeltaStage1Row[] } = await this.pool.query(
@@ -1140,10 +1226,21 @@ export class PostgresSaver extends BaseCheckpointSaver {
       cursor = page[page.length - 1].checkpoint_id;
       stage1SQL = getDeltaStage1SQL(this.options.schema, channels.length);
     }
-    // JS's uuid6 does not clamp to the last id as Python's does, so a parent
-    // can sort above the target, where no page reads.
+    // A walk is left on an ancestor no page held: never stored, deleted by a
+    // prune between two pages, or above the target, as JS's uuid6 does not clamp
+    // to the last id. So walk every checkpoint, read in one statement, which no
+    // prune can split.
     if (walks.some((walk) => walk.cursor != null)) {
-      return super.getDeltaChannelHistory(options);
+      const { rows: all } = await this.pool.query<DeltaStage1Row>(stage1SQL, [
+        ...channels,
+        thread_id,
+        checkpoint_ns,
+        null,
+        null,
+      ]);
+      const allRows = new Map(all.map((row) => [row.checkpoint_id, row]));
+      walks = startWalks();
+      walks.forEach((walk, i) => tryAdvanceWalk(walk, i, targetId, allRows));
     }
 
     const chained = walks.filter((walk) => walk.chain.length > 0);
