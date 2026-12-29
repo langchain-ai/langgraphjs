@@ -223,33 +223,14 @@ export function getTextAtPath(obj: unknown, path: string[] | string): string[] {
       for (const field of fields) {
         const nestedTokens = tokenizePath(field);
         if (nestedTokens.length) {
-          let currentObj = obj as Record<string, unknown> | undefined;
-          for (const nestedToken of nestedTokens) {
-            if (
-              currentObj &&
-              typeof currentObj === "object" &&
-              nestedToken in currentObj
-            ) {
-              currentObj = currentObj[nestedToken] as Record<string, unknown>;
-            } else {
-              currentObj = undefined;
-              break;
-            }
-          }
-          if (currentObj !== undefined) {
-            if (
-              typeof currentObj === "string" ||
-              typeof currentObj === "number" ||
-              typeof currentObj === "boolean"
-            ) {
-              results.push(String(currentObj));
-            } else if (
-              Array.isArray(currentObj) ||
-              typeof currentObj === "object"
-            ) {
-              results.push(JSON.stringify(currentObj, null, 2));
-            }
-          }
+          // Each selection can contain array indices and wildcards of its own.
+          results.push(
+            ...extractFromObj(
+              obj,
+              [...nestedTokens, ...tokens.slice(pos + 1)],
+              0
+            )
+          );
         }
       }
     } else if (token === "*") {
