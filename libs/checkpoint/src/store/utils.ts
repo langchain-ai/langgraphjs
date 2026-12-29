@@ -201,6 +201,8 @@ export function getTextAtPath(obj: unknown, path: string[] | string): string[] {
           results.push(...extractFromObj(item, tokens, pos + 1));
         }
       } else {
+        // parseInt alone would embed item 1 for an unsupported slice like [1:3].
+        if (!/^[+-]?\d+$/.test(index.trim())) return [];
         try {
           let idx = parseInt(index, 10);
           if (idx < 0) {
