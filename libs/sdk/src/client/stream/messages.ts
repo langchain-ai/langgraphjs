@@ -470,7 +470,6 @@ export class StreamingMessage
   }
 
   async #assembleMessage(): Promise<AIMessage> {
-    const contentBlocks: Array<CoreContentBlock | undefined> = [];
     let id: string | undefined = this.id;
     let usage = normalizeUsage(this.assembled.usage);
     let metadata: Record<string, unknown> = {
@@ -483,17 +482,6 @@ export class StreamingMessage
         case "message-start":
           id = event.id ?? id;
           if (event.usage) usage = normalizeUsage(event.usage);
-          break;
-        case "content-block-start":
-          contentBlocks[event.index] = event.content;
-          break;
-        case "content-block-delta": {
-          const current = contentBlocks[event.index];
-          contentBlocks[event.index] = applyCoreEventDelta(current, event);
-          break;
-        }
-        case "content-block-finish":
-          contentBlocks[event.index] = event.content;
           break;
         case "message-finish": {
           finishReason = event.reason;
@@ -511,9 +499,11 @@ export class StreamingMessage
 
     return new AIMessage({
       id,
-      content: contentBlocks.filter(
-        (block): block is CoreContentBlock => block != null
-      ),
+      // MessageAssembler already separated blocks that share a protocol index.
+      // Snapshot them so the returned message cannot mutate the live blocks.
+      content: this.blocks
+        .filter((block) => block != null)
+        .map(cloneBlock) as CoreContentBlock[],
       usage_metadata: usage,
       additional_kwargs: {
         namespace: this.namespace,

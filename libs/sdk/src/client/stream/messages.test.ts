@@ -846,6 +846,37 @@ describe("MessageAssembler", () => {
 });
 
 describe("StreamingMessageAssembler", () => {
+  it("preserves both blocks when reasoning and text share a protocol index", async () => {
+    const assembler = new StreamingMessageAssembler();
+    const stream = assembler.consume(
+      messagesEvent({ event: "message-start", id: "msg_shared_index" })
+    )!;
+    const output = stream.output.then((message) => message.content);
+    const reasoning = { type: "reasoning", reasoning: "draft" };
+    const text = { type: "text", text: "answer" };
+    assembler.consume(
+      messagesEvent({ event: "content-block-start", index: 0, content: reasoning })
+    );
+    assembler.consume(
+      messagesEvent({
+        event: "content-block-delta",
+        index: 0,
+        delta: { type: "text-delta", text: text.text },
+      })
+    );
+    assembler.consume(
+      messagesEvent({ event: "content-block-finish", index: 0, content: reasoning })
+    );
+    assembler.consume(messagesEvent({ event: "message-finish", reason: "stop" }));
+
+    expect(stream.blocks).toEqual([reasoning, text]);
+    expect(await stream.text).toBe("answer");
+    expect(await output).toEqual([reasoning, text]);
+    const message = await stream;
+    expect(message.content).toEqual([reasoning, text]);
+    expect(message.content[0]).not.toBe(stream.blocks[0]);
+  });
+
   it("exposes the core ChatModelStream interface for remote messages", async () => {
     const assembler = new StreamingMessageAssembler();
 
