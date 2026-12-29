@@ -114,7 +114,8 @@ export class QueryBuilder {
             newParamIndex: paramIndex + 1 + operatorValue.length,
           };
         }
-        break;
+        // An empty or invalid list matches nothing.
+        return { condition: "FALSE", newParamIndex: paramIndex };
       case "$nin":
         if (Array.isArray(operatorValue) && operatorValue.length > 0) {
           const placeholders = operatorValue.map(
