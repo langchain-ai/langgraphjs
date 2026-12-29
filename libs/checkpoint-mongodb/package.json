@@ -27,7 +27,7 @@
   "author": "LangChain",
   "license": "MIT",
   "dependencies": {
-    "mongodb": "^7.8.0"
+    "mongodb": "^7.10.1"
   },
   "peerDependencies": {
     "@langchain/core": "^1.1.44",
