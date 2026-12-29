@@ -91,7 +91,7 @@ export class HttpAgentServerAdapter implements AgentServerAdapter {
    * Thread-state reads are SSE-only. WebSocket delegates omit this so
    * {@link StreamController} falls back to `client.threads.getState()`.
    */
-  getState?: AgentServerAdapter["getState"];
+  getState?: NonNullable<AgentServerAdapter["getState"]>;
 
   constructor(options: HttpAgentServerAdapterOptions) {
     this.threadId = options.threadId ?? "";
