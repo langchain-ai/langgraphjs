@@ -361,3 +361,17 @@ describe("SqliteSaver", () => {
     ).toBeDefined();
   });
 });
+
+it("treats toString as an ordinary write channel on retry", async () => {
+  const saver = SqliteSaver.fromConnString(":memory:");
+  const config = await saver.put(
+    { configurable: { thread_id: "values" } },
+    emptyCheckpoint(),
+    { source: "input", step: -1, parents: {} }
+  );
+  await saver.putWrites(config, [["toString", "first"]], "task");
+  await saver.putWrites(config, [["toString", "retry"]], "task");
+  expect((await saver.getTuple(config))?.pendingWrites).toEqual([
+    ["task", "toString", "first"],
+  ]);
+});

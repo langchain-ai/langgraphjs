@@ -383,12 +383,17 @@ export function maxChannelVersion(
  * conflicting with regular writes.
  * Each Checkpointer implementation should use this mapping in put_writes.
  */
-export const WRITES_IDX_MAP: Record<string, number> = {
-  [ERROR]: -1,
-  [SCHEDULED]: -2,
-  [INTERRUPT]: -3,
-  [RESUME]: -4,
-};
+// Savers use both `in` and indexed lookups with user-defined channel names.
+// Inherited keys such as "toString" must behave like ordinary channels.
+export const WRITES_IDX_MAP: Record<string, number> = Object.assign(
+  Object.create(null) as Record<string, number>,
+  {
+    [ERROR]: -1,
+    [SCHEDULED]: -2,
+    [INTERRUPT]: -3,
+    [RESUME]: -4,
+  }
+);
 
 /**
  * Metadata keys that are LangGraph's internal framework bookkeeping and
