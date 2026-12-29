@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type pg from "pg";
 import { CrudOperations } from "./crud-operations.js";
 import type { DatabaseCore } from "./database-core.js";
+import { SearchOperations } from "./search-operations.js";
 import type { VectorOperations } from "./vector-operations.js";
 import { namespaceListingCondition, validateNamespace } from "./utils.js";
 
@@ -45,32 +46,22 @@ describe("validateNamespace", () => {
       validateNamespace(["langgraph"], { isRoot: false })
     ).not.toThrow();
 
-    for (const label of ["%", "_", "\\", "tenant:a", "a\x00b", "", "a.b"]) {
+    for (const label of ["tenant:a", "a\x00b", "", "a.b"]) {
       expect(() => validateNamespace([label], { isRoot: false })).toThrow();
     }
   });
 
-  describe("LIKE wildcard / escape character rejection", () => {
-    it.each([
-      ["%"],
-      ["_"],
-      ["\\"],
-      ["acme%"],
-      ["acme_users"],
-      ["acme\\users"],
-      ["users", "%"],
-    ])("rejects namespace with LIKE-special label %j", (...labels) => {
-      expect(() => validateNamespace(labels)).toThrow(
-        /SQL LIKE wildcards.*backslash/
-      );
-    });
-
-    it("does not reject benign characters that look similar", () => {
-      // Hyphens, digits and Unicode are valid label characters.
-      expect(() =>
-        validateNamespace(["tenant-1", "user-42", "プロジェクト"])
-      ).not.toThrow();
-    });
+  it.each([
+    "%",
+    "_",
+    "\\",
+    "user_2xhFjEI5X2q",
+    "acme%",
+    "acme\\users",
+    "tenant-1",
+    "プロジェクト",
+  ])("accepts label %j", (label) => {
+    expect(() => validateNamespace([label, "memories"])).not.toThrow();
   });
 });
 
@@ -101,5 +92,40 @@ it("escapes LIKE patterns independently of namespace validation", () => {
       "a!%_\\b",
       matchType === "prefix" ? "a!\\%\\_\\\\b:%" : "%:a!\\%\\_\\\\b",
     ]);
+  }
+});
+
+it("keeps LIKE and regex characters literal next to a listing wildcard", () => {
+  const params: unknown[] = [];
+  namespaceListingCondition(["a%_\\", "*"], "prefix", params);
+  expect(params).toEqual(["^a%_\\\\:[^:]+(:|\\Z)"]);
+});
+
+it("escapes the namespace pattern in every search query", async () => {
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const client = { query } as unknown as pg.PoolClient;
+  const core = {
+    schema: "public",
+    indexConfig: { dims: 1 },
+    withClient: (run: (client: pg.PoolClient) => unknown) => run(client),
+  } as unknown as DatabaseCore;
+  const vectors = {
+    generateQueryEmbedding: async () => [1],
+  } as unknown as VectorOperations;
+  const search = new SearchOperations(core, vectors);
+  const namespace = ["a%_\\"];
+
+  await search.executeSearch(client, { namespacePrefix: namespace });
+  await search.executeSearch(client, {
+    namespacePrefix: namespace,
+    query: "q",
+  });
+  await search.textSearch(namespace);
+  await search.vectorSearch(namespace, "q");
+  await search.hybridSearch(namespace, "q");
+
+  expect(query).toHaveBeenCalledTimes(5);
+  for (const [, params] of query.mock.calls) {
+    expect(params.slice(0, 2)).toEqual(["a%_\\", "a\\%\\_\\\\:%"]);
   }
 });
