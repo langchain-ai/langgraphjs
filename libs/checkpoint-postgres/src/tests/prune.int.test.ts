@@ -4,11 +4,20 @@ import type {
   ChannelVersions,
   CheckpointMetadata,
 } from "@langchain/langgraph-checkpoint";
-import { emptyCheckpoint, TASKS, uuid6 } from "@langchain/langgraph-checkpoint";
+import {
+  DeltaSnapshot,
+  emptyCheckpoint,
+  TASKS,
+  uuid6,
+} from "@langchain/langgraph-checkpoint";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import pg from "pg";
-import { DeltaChannelPruneError, PostgresSaver } from "../index.js";
-import { getPruneSQLStatements, getTablesWithSchema } from "../sql.js";
+import { PostgresSaver } from "../index.js";
+import {
+  getDeltaStage1SQL,
+  getPruneSQLStatements,
+  getTablesWithSchema,
+} from "../sql.js";
 
 const { Pool } = pg;
 
@@ -18,6 +27,18 @@ if (!TEST_POSTGRES_URL) {
 }
 
 const SQL = getPruneSQLStatements("public");
+
+/** What a checkpoint holds for the DeltaChannels, each named by one letter. */
+type DeltaStep = {
+  /** Channels it stores a value of. */
+  stores?: string;
+  /** Channels with a write on it, which moves their version on the next one. */
+  writes?: string;
+  /** Channels whose version moves with no write stored. */
+  moves?: string;
+  /** DeltaChannels its update counters name. */
+  counts?: string;
+};
 
 type Rows = {
   checkpoints: [string, string][];
@@ -62,7 +83,8 @@ describe("PostgresSaver.prune", () => {
     await Promise.all(savers.map((s) => s.end()));
     const admin = new Pool({ connectionString: TEST_POSTGRES_URL });
     try {
-      await admin.query(`DROP DATABASE ${dbName} WITH (FORCE)`);
+      // Without FORCE it waits for the connections still closing.
+      await admin.query(`DROP DATABASE ${dbName}`);
     } finally {
       await admin.end();
     }
@@ -93,6 +115,8 @@ describe("PostgresSaver.prune", () => {
     v?: number;
     checkpointId?: string;
     target?: PostgresSaver;
+    /** Channels whose version moved with nothing stored at it. */
+    moved?: string[];
   };
 
   const put = async (
@@ -118,7 +142,10 @@ describe("PostgresSaver.prune", () => {
     checkpoint.channel_values = values;
     checkpoint.channel_versions = versions;
     const newVersions = Object.fromEntries(
-      Object.keys(values).map((key) => [key, versions[key]])
+      [...Object.keys(values), ...(options.moved ?? [])].map((key) => [
+        key,
+        versions[key],
+      ])
     );
     return (options.target ?? saver).put(
       config,
@@ -161,58 +188,116 @@ describe("PostgresSaver.prune", () => {
 
   const newThread = () => crypto.randomUUID();
 
-  /** A thread a DeltaChannel has written, by the evidence it leaves. */
+  /**
+   * A chain of checkpoints that use the DeltaChannels `a`, `b` and `c`, the last
+   * one saved by `updateState`. The first one names them all and the last one
+   * only `c`. With `counts`, each names those instead, and a step without them is
+   * an `updateState` before `@langchain/langgraph` 1.5.0, which named none.
+   */
   const deltaThread = async (
     threadId: string,
-    evidence: "counters" | "snapshot" | "versioned"
-  ) => {
-    if (evidence === "counters") {
-      const first = await put(threadId, undefined, 0, { m: [1] }, { m: "1" });
-      await put(
+    steps: DeltaStep[],
+    options: PutOptions & { parent?: RunnableConfig } = {}
+  ): Promise<RunnableConfig[]> => {
+    const configs: RunnableConfig[] = [];
+    const versions: Record<string, number> = {};
+    const last = steps.length - 1;
+    const counts = steps.some((step) => step.counts !== undefined)
+      ? steps.map((step) => step.counts)
+      : steps.map((_, i) => (i === 0 ? "abc" : i === last ? "c" : ""));
+    const metadataOf = (step: number) => ({
+      source: step === last || counts[step] === undefined ? "update" : "loop",
+      delta_writes_versioned: true,
+      ...(counts[step] && {
+        counters_since_delta_snapshot: Object.fromEntries(
+          [...counts[step]].map((ch) => [ch, [2, 5]])
+        ),
+      }),
+    });
+    for (const [step, { stores = "", writes = "", moves = "" }] of steps.entries()) {
+      const moved = [...(steps[step - 1]?.writes ?? ""), ...moves];
+      for (const ch of new Set([...moved, ...stores])) {
+        versions[ch] = (versions[ch] ?? 0) + 1;
+      }
+      const config = await put(
         threadId,
-        first,
-        1,
-        {},
-        { m: "2" },
-        { metadata: { counters_since_delta_snapshot: { m: [1, 1] } } }
+        configs.at(-1) ?? options.parent,
+        step,
+        Object.fromEntries(
+          [...stores].map((ch) => [ch, new DeltaSnapshot([`${ch} at ${step}`])])
+        ),
+        { ...versions },
+        {
+          moved: moved.filter((ch) => !stores.includes(ch)),
+          metadata: metadataOf(step),
+          ...options,
+        }
       );
-    } else if (evidence === "snapshot") {
-      // A snapshot is an inline `true` with a blob behind it, as langgraph
-      // (Python) saves it; LangGraph.js inlines no values.
-      const first = await put(threadId, undefined, 0, { m: [1] }, { m: "1" });
-      await pool.query(
-        `UPDATE checkpoints SET checkpoint = jsonb_set(checkpoint, '{channel_values}', '{"m": true}') WHERE thread_id = $1`,
-        [threadId]
-      );
-      await put(threadId, first, 1, {}, { m: "2" });
-    } else {
-      const metadata = { delta_writes_versioned: true };
-      const first = await put(
-        threadId,
-        undefined,
-        0,
-        { m: [1] },
-        { m: "1" },
-        { metadata }
-      );
-      await put(threadId, first, 1, { m: [1, 2] }, { m: "2" }, { metadata });
+      if (writes) {
+        await putWrites(
+          config,
+          [...writes].map((ch) => [ch, `${ch} ${step}`])
+        );
+      }
+      configs.push(config);
     }
+    return configs;
+  };
+
+  /** The DeltaChannels as a graph reads them: stored there, or rebuilt. */
+  const readDelta = async (config: RunnableConfig) => ({
+    ...(await saver.getDeltaChannelHistory({ config, channels: ["a", "b", "c"] })),
+    ...(await saver.getTuple(config))?.checkpoint.channel_values,
+  });
+
+  /** Stores values in the checkpoint itself, as langgraph (Python) does some. */
+  const inline = (config: RunnableConfig, values: Record<string, unknown>) =>
+    pool.query(
+      `UPDATE checkpoints SET checkpoint = jsonb_set(checkpoint, '{channel_values}', $2) WHERE checkpoint_id = $1`,
+      [idOf(config), JSON.stringify(values)]
+    );
+
+  /** The thread's checkpoint rows, newest first. `xmin` changes with a row. */
+  const checkpointRows = async (threadId: string) =>
+    (
+      await pool.query<{
+        xmin: string;
+        checkpoint_id: string;
+        parent_checkpoint_id: string | null;
+        metadata: CheckpointMetadata;
+      }>(
+        "SELECT xmin::text, * FROM checkpoints WHERE thread_id = $1 ORDER BY checkpoint_id DESC",
+        [threadId]
+      )
+    ).rows;
+
+  /** Checks that these checkpoints are all that is left, linked in this order. */
+  const expectChain = async (threadId: string, configs: RunnableConfig[]) => {
+    const ids = configs.map(idOf);
+    const parents = (await checkpointRows(threadId)).map((row) => [
+      row.checkpoint_id,
+      row.parent_checkpoint_id,
+    ]);
+    expect(Object.fromEntries(parents)).toEqual(
+      Object.fromEntries(ids.map((id, i) => [id, ids[i + 1] ?? null]))
+    );
   };
 
   /**
-   * Runs `action` once the `nth` run of `sql` finishes, on the pool's own
+   * Runs `action` once the first run of `sql` finishes, on the pool's own
    * queries and on those of the clients it hands out.
    */
   const runOnceAfter = (
     target: PostgresSaver,
     sql: string,
-    action: () => Promise<void>,
-    nth = 1
+    action: () => Promise<void>
   ) => {
     const targetPool = target["pool"];
-    let seen = 0;
+    let ran = false;
     const after = async (text: unknown) => {
-      if (text === sql && ++seen === nth) await action();
+      if (text !== sql || ran) return;
+      ran = true;
+      await action();
     };
     const query = targetPool.query.bind(targetPool) as (
       ...args: unknown[]
@@ -332,23 +417,166 @@ describe("PostgresSaver.prune", () => {
     });
   });
 
-  it.each(["counters", "snapshot", "versioned"] as const)(
-    "refuses a batch with a DeltaChannel thread (%s)",
-    async (evidence) => {
-      const [ordinaryId, deltaId] = [newThread(), newThread()];
-      await threeCheckpoints(ordinaryId);
-      await deltaThread(deltaId, evidence);
-      const before = [await rowsOf(ordinaryId), await rowsOf(deltaId)];
+  it.each<{
+    keeps: string;
+    steps: DeltaStep[];
+    kept: number[];
+    names?: string;
+  }>([
+    {
+      keeps: "the last snapshot and the writes since",
+      steps: [
+        { stores: "a", writes: "a" },
+        { stores: "a", writes: "a" },
+        {},
+        { writes: "a" },
+        {},
+        {},
+      ],
+      kept: [5, 3, 1],
+    },
+    {
+      keeps: "every write without a snapshot",
+      steps: [{}, { writes: "a" }, {}, { writes: "a" }, {}],
+      kept: [4, 3, 1],
+    },
+    {
+      keeps: "nothing older when the head holds the snapshot",
+      steps: [{ writes: "a" }, { stores: "a", writes: "a" }, { stores: "a" }],
+      kept: [2],
+    },
+    {
+      keeps: "each channel's own history",
+      steps: [
+        { writes: "ab" },
+        { stores: "b", writes: "b" },
+        {},
+        { stores: "a", writes: "a" },
+        {},
+        {},
+      ],
+      kept: [5, 3, 1],
+    },
+    {
+      keeps: "a snapshot with no write since",
+      steps: [{ writes: "a" }, { stores: "a" }, { moves: "a" }, {}],
+      kept: [3, 1],
+    },
+    {
+      keeps: "all since the last run when nothing names the channel",
+      steps: [
+        { counts: "", writes: "a" },
+        { counts: "", stores: "a", writes: "a" },
+        {},
+        { writes: "a" },
+        {},
+      ],
+      kept: [4, 3, 2, 1],
+      names: "",
+    },
+    {
+      keeps: "all since the last run when only another channel is named",
+      steps: [
+        { counts: "b", writes: "ab" },
+        { counts: "b", stores: "a", writes: "a" },
+        {},
+        {},
+      ],
+      kept: [3, 2, 1, 0],
+      names: "b",
+    },
+  ])("keeps $keeps", async ({ steps, kept, names = "abc" }) => {
+    const threadId = newThread();
+    const configs = await deltaThread(threadId, steps);
+    const head = configs[steps.length - 1];
+    const before = await readDelta(head);
 
-      const error = await saver.prune([ordinaryId, deltaId]).catch((e) => e);
+    await saver.prune([threadId]);
 
-      expect(error).toBeInstanceOf(DeltaChannelPruneError);
-      expect(error.threadIds).toEqual([deltaId]);
-      expect(error.message).toContain(deltaId);
+    await expectChain(threadId, kept.map((i) => configs[i]));
+    expect(await readDelta(head)).toEqual(before);
+    // The checkpoint that named the channels may be gone, but not their names.
+    const rows = await checkpointRows(threadId);
+    const counters = rows.map((r) => r.metadata.counters_since_delta_snapshot);
+    expect(new Set(counters.flatMap((c) => Object.keys(c ?? {})))).toEqual(
+      new Set(names)
+    );
+    if (names === "abc") expect(counters[0]).toMatchObject({ c: [2, 5] });
+    await saver.prune([threadId]);
+    expect(await checkpointRows(threadId)).toEqual(rows);
+  });
 
-      expect([await rowsOf(ordinaryId), await rowsOf(deltaId)]).toEqual(before);
+  it.each<[string, (configs: RunnableConfig[]) => string]>([
+    ["a parent that was never saved", () => newThread()],
+    ["a loop of parent links", (configs) => idOf(configs[2])],
+  ])("ends a DeltaChannel's history at %s", async (_name, parentOfFirst) => {
+    const threadId = newThread();
+    const configs = await deltaThread(threadId, [{}, { writes: "a" }, {}, {}]);
+    await pool.query(
+      "UPDATE checkpoints SET parent_checkpoint_id = $2 WHERE checkpoint_id = $1",
+      [idOf(configs[0]), parentOfFirst(configs)]
+    );
+
+    await saver.prune([threadId]);
+
+    await expectChain(threadId, [configs[3], configs[1]]);
+  });
+
+  it("keeps only the head's branch of a DeltaChannel thread", async () => {
+    const threadId = newThread();
+    const trunk = await deltaThread(threadId, [
+      { writes: "a" },
+      { writes: "a" },
+      { writes: "a" },
+    ]);
+    const branch = await deltaThread(threadId, [{}, { writes: "a" }, {}, {}], {
+      parent: trunk[1],
+    });
+
+    await saver.prune([threadId]);
+
+    await expectChain(threadId, [branch[3], branch[1], trunk[1], trunk[0]]);
+  });
+
+  it("keeps a snapshot that only langgraph (Python)'s marker names", async () => {
+    const threadId = newThread();
+    const configs = await deltaThread(
+      threadId,
+      [{}, { stores: "a", writes: "a" }, {}, {}],
+      { metadata: {} }
+    );
+    await inline(configs[1], { a: true });
+    const before = await readDelta(configs[3]);
+
+    await saver.prune([threadId]);
+
+    await expectChain(threadId, [configs[3], configs[1]]);
+    expect(await readDelta(configs[3])).toEqual(before);
+  });
+
+  it.each([0, "", false, null])(
+    "ends a DeltaChannel's history at a value stored inline, unless null (%j)",
+    async (value) => {
+      const threadId = newThread();
+      const configs = await deltaThread(threadId, [{ writes: "a" }, {}, {}, {}]);
+      await inline(configs[1], { a: value });
+
+      await saver.prune([threadId]);
+
+      await expectChain(threadId, [configs[3], configs[value === null ? 0 : 1]]);
     }
   );
+
+  it("prunes ordinary and DeltaChannel threads in one batch", async () => {
+    const [ordinaryId, deltaId] = [newThread(), newThread()];
+    const ordinaryHead = await threeCheckpoints(ordinaryId);
+    const configs = await deltaThread(deltaId, [{ writes: "a" }, {}, {}]);
+
+    await saver.prune([ordinaryId, deltaId]);
+
+    await expectChain(ordinaryId, [ordinaryHead]);
+    await expectChain(deltaId, [configs[2], configs[0]]);
+  });
 
   it("prunes a thread storing a plain true", async () => {
     const threadId = newThread();
@@ -360,31 +588,40 @@ describe("PostgresSaver.prune", () => {
       `UPDATE checkpoints SET checkpoint = jsonb_set(checkpoint, '{channel_values}', '{"flag": true}') WHERE thread_id = $1`,
       [threadId]
     );
+    const before = await saver.getTuple(head);
 
     await saver.prune([threadId]);
 
-    expect((await rowsOf(threadId)).checkpoints).toEqual([["", idOf(head)]]);
+    await expectChain(threadId, [head]);
+    expect(await saver.getTuple(head)).toEqual({
+      ...before,
+      parentConfig: undefined,
+    });
   });
 
-  it("keeps the parent holding a pre-v4 head's sends", async () => {
-    const threadId = newThread();
-    const first = await put(threadId, undefined, 0, {}, {}, { v: 1 });
-    await putWrites(first, [[TASKS, "send-1"]]);
-    const second = await put(threadId, first, 1, {}, {}, { v: 1 });
-    const head = await put(threadId, second, 2, {}, {}, { v: 1 });
-    await putWrites(second, [[TASKS, "send-2"]]);
+  it.each([false, true])(
+    "keeps the parent holding a pre-v4 head's sends (DeltaChannel: %s)",
+    async (delta) => {
+      const threadId = newThread();
+      const metadata = delta
+        ? { counters_since_delta_snapshot: { a: [1, 1] } }
+        : {};
+      const first = await put(threadId, undefined, 0, {}, {}, { v: 1, metadata });
+      await putWrites(first, [
+        [TASKS, "send-1"],
+        ["a", 1],
+      ]);
+      const second = await put(threadId, first, 1, {}, {}, { v: 1 });
+      const head = await put(threadId, second, 2, {}, {}, { v: 1 });
+      await putWrites(second, [[TASKS, "send-2"]]);
 
-    await saver.prune([threadId]);
+      await saver.prune([threadId]);
 
-    expect((await rowsOf(threadId)).checkpoints).toEqual([
-      ["", idOf(second)],
-      ["", idOf(head)],
-    ]);
-    const loaded = await saver.getTuple(head);
-    expect(loaded?.checkpoint.channel_values[TASKS]).toEqual(["send-2"]);
-    expect(idOf(loaded?.parentConfig as RunnableConfig)).toBe(idOf(second));
-    expect((await saver.getTuple(second))?.parentConfig).toBeUndefined();
-  });
+      await expectChain(threadId, delta ? [head, second, first] : [head, second]);
+      const loaded = await saver.getTuple(head);
+      expect(loaded?.checkpoint.channel_values[TASKS]).toEqual(["send-2"]);
+    }
+  );
 
   it("deletes every row of the threads with the delete strategy", async () => {
     const [ordinaryId, deltaId, otherId] = [
@@ -393,7 +630,7 @@ describe("PostgresSaver.prune", () => {
       newThread(),
     ];
     await threeCheckpoints(ordinaryId);
-    await deltaThread(deltaId, "counters");
+    await deltaThread(deltaId, [{ writes: "a" }, {}]);
     await threeCheckpoints(otherId);
     const otherBefore = await rowsOf(otherId);
 
@@ -477,64 +714,55 @@ describe("PostgresSaver.prune", () => {
     }
   );
 
-  it("refuses a thread that turns DeltaChannel after the batch check", async () => {
-    const threadId = newThread();
-    const head = await threeCheckpoints(threadId);
-    const other = newSaver();
-    runOnceAfter(saver, SQL.DELTA_THREADS_SQL, async () => {
-      await put(
-        threadId,
-        head,
-        3,
-        {},
-        { a: "4", s: "1" },
-        {
-          target: other,
-          metadata: { counters_since_delta_snapshot: { a: [1, 1] } },
-        }
-      );
-    });
+  it.each([
+    ["heads", SQL.HEADS_SQL],
+    ["chain", SQL.CHAIN_SQL],
+  ])(
+    "keeps the history of a DeltaChannel checkpoint saved while it runs (after the %s read)",
+    async (_name, after) => {
+      const threadId = newThread();
+      const configs = await deltaThread(threadId, [{ writes: "a" }, {}, { writes: "a" }]);
+      const other = newSaver();
+      const saved: RunnableConfig[] = [];
+      runOnceAfter(saver, after, async () => {
+        saved.push(await put(threadId, configs[2], 3, {}, { a: "2" }, { target: other }));
+      });
 
-    const error = await saver.prune([threadId]).catch((e) => e);
+      await saver.prune([threadId]);
 
-    expect(error).toBeInstanceOf(DeltaChannelPruneError);
-    expect(error.threadIds).toEqual([threadId]);
+      await expectChain(threadId, [saved[0], configs[2], configs[0]]);
+      const { a } = await saver.getDeltaChannelHistory({
+        config: saved[0],
+        channels: ["a"],
+      });
+      expect(a.writes.map(([, , value]) => value)).toEqual(["a 0", "a 2"]);
+    }
+  );
 
-    expect((await rowsOf(threadId)).checkpoints).toHaveLength(4);
-  });
-
-  it("keeps the history of a DeltaChannel checkpoint saved after the thread check", async () => {
+  it("keeps the history of a thread's first DeltaChannel checkpoint, saved while it runs", async () => {
     const threadId = newThread();
     const head = await threeCheckpoints(threadId);
     const other = newSaver();
     const saved: RunnableConfig[] = [];
-    runOnceAfter(
-      saver,
-      SQL.DELTA_THREADS_SQL,
-      async () => {
-        saved.push(
-          await put(
-            threadId,
-            head,
-            3,
-            {},
-            { a: "4", s: "1" },
-            {
-              target: other,
-              metadata: { counters_since_delta_snapshot: { a: [1, 1] } },
-            }
-          )
-        );
-      },
-      2
-    );
+    runOnceAfter(saver, SQL.DELTA_CHANNELS_SQL, async () => {
+      saved.push(
+        await put(
+          threadId,
+          head,
+          3,
+          {},
+          { a: "4", s: "1" },
+          {
+            target: other,
+            metadata: { counters_since_delta_snapshot: { a: [1, 1] } },
+          }
+        )
+      );
+    });
 
     await saver.prune([threadId]);
 
-    expect((await rowsOf(threadId)).checkpoints).toEqual([
-      ["", idOf(head)],
-      ["", idOf(saved[0])],
-    ]);
+    await expectChain(threadId, [saved[0], head]);
     const history = await saver.getDeltaChannelHistory({
       config: saved[0],
       channels: ["a"],
@@ -543,10 +771,32 @@ describe("PostgresSaver.prune", () => {
     expect(history.a.writes.map(([, , value]) => value)).toEqual([2]);
   });
 
+  it("commits between two pages of a history read without breaking it", async () => {
+    const threadId = newThread();
+    const configs = await deltaThread(
+      threadId,
+      Array.from({ length: 1100 }, (_, i) => (i % 500 === 0 ? { writes: "a" } : {}))
+    );
+    const head = configs[1099];
+    const before = await readDelta(head);
+    const reader = newSaver();
+    runOnceAfter(reader, getDeltaStage1SQL("public", 1, true), () =>
+      saver.prune([threadId])
+    );
+
+    const history = await reader.getDeltaChannelHistory({
+      config: head,
+      channels: ["a"],
+    });
+
+    expect(history.a).toEqual(before.a);
+    await expectChain(threadId, [head, configs[1000], configs[500], configs[0]]);
+  });
+
   it("deletes a subgraph call with the checkpoint it started from", async () => {
     const threadId = newThread();
-    const older = await put(threadId, undefined, 0, {}, {});
-    const head = await put(threadId, older, 1, {}, {});
+    // `older` stays as the head's DeltaChannel history, its call doesn't.
+    const [older, head] = await deltaThread(threadId, [{ writes: "a" }, {}]);
     const startedFrom: Record<string, string> = {
       "finished:1": idOf(older),
       "interrupted:2": idOf(head),
@@ -560,13 +810,12 @@ describe("PostgresSaver.prune", () => {
     await saver.prune([threadId]);
 
     const rows = await rowsOf(threadId);
-    const namespaces = (list: string[][]) => new Set(list.map(([ns]) => ns));
-    expect(namespaces(rows.checkpoints)).toEqual(
-      new Set(["", "interrupted:2", "running:3", "checkpointer_true"])
-    );
-    const subgraphs = new Set(["interrupted:2", "running:3", "checkpointer_true"]);
-    expect(namespaces(rows.writes)).toEqual(subgraphs);
-    expect(namespaces(rows.blobs)).toEqual(subgraphs);
+    const left = new Set(["", "interrupted:2", "running:3", "checkpointer_true"]);
+    for (const list of [rows.checkpoints, rows.writes, rows.blobs]) {
+      expect(new Set(list.map(([ns]) => ns))).toEqual(left);
+    }
+    // Two in the root, and only the latest of each subgraph.
+    expect(rows.checkpoints).toHaveLength(5);
   });
 
   it("keeps a checkpoint saved meanwhile, whatever its id", async () => {

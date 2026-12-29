@@ -192,30 +192,40 @@ export const getPruneSQLStatements = (schema: string) => {
     ],
 
     /**
-     * `$1`: the thread ids. A `DeltaChannel` leaves update counters in
-     * checkpoint metadata, or a snapshot: an inline `true` marker with a blob
-     * behind it, which a plain `true` value never has. LangGraph.js inlines no
-     * values, but marks the threads its `DeltaChannel` graphs start with
-     * `delta_writes_versioned`.
+     * `$1`: the thread id. The `DeltaChannel`s of each namespace. One leaves
+     * update counters in checkpoint metadata, or a snapshot: an inline `true`
+     * marker with a blob behind it, which a plain `true` value never has.
+     * LangGraph.js inlines no values, but marks the threads its `DeltaChannel`
+     * graphs start with `delta_writes_versioned`. `channels` is empty when that
+     * mark is all there is.
      */
-    DELTA_THREADS_SQL: `SELECT thread_id FROM ${SCHEMA_TABLES.checkpoints}
-  WHERE thread_id = ANY($1) AND (
-    metadata ? 'counters_since_delta_snapshot'
-    OR metadata ? 'delta_writes_versioned'
-  )
-  UNION
-  SELECT c.thread_id
-  FROM ${SCHEMA_TABLES.checkpoints} c
-  CROSS JOIN LATERAL jsonb_each(c.checkpoint -> 'channel_values') AS v
-  CROSS JOIN LATERAL (
-    SELECT 1 FROM ${SCHEMA_TABLES.checkpoint_blobs} b
-    WHERE b.thread_id = c.thread_id
-    AND b.checkpoint_ns = c.checkpoint_ns
-    AND b.channel = v.key
-    AND b.version = c.checkpoint -> 'channel_versions' ->> v.key
-    LIMIT 1
-  ) AS snapshot
-  WHERE c.thread_id = ANY($1) AND v.value = 'true'::jsonb`,
+    DELTA_CHANNELS_SQL: `SELECT
+    checkpoint_ns,
+    array_remove(array_agg(channel), NULL) AS channels
+  FROM (
+    SELECT
+      checkpoint_ns,
+      jsonb_object_keys(metadata -> 'counters_since_delta_snapshot') AS channel
+    FROM ${SCHEMA_TABLES.checkpoints}
+    WHERE thread_id = $1
+    UNION
+    SELECT c.checkpoint_ns, v.key
+    FROM ${SCHEMA_TABLES.checkpoints} c
+    CROSS JOIN LATERAL jsonb_each(c.checkpoint -> 'channel_values') AS v
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM ${SCHEMA_TABLES.checkpoint_blobs} b
+      WHERE b.thread_id = c.thread_id
+      AND b.checkpoint_ns = c.checkpoint_ns
+      AND b.channel = v.key
+      AND b.version = c.checkpoint -> 'channel_versions' ->> v.key
+      LIMIT 1
+    ) AS snapshot
+    WHERE c.thread_id = $1 AND v.value = 'true'::jsonb
+    UNION
+    SELECT checkpoint_ns, NULL FROM ${SCHEMA_TABLES.checkpoints}
+    WHERE thread_id = $1 AND metadata ? 'delta_writes_versioned'
+  ) AS found
+  GROUP BY checkpoint_ns`,
 
     /**
      * `$1`: the thread id. Per namespace: the latest checkpoint, the parent it
@@ -251,6 +261,39 @@ export const getPruneSQLStatements = (schema: string) => {
     AND checkpoint_id = h.checkpoint_id
   ) AS c`,
 
+    /**
+     * What `_deltaCheckpoints` walks. `$1`: the thread id, `$2`: the namespace,
+     * `$3`: its `DeltaChannel`s. It reads each part in one scan and joins them
+     * itself: a lookup of the blobs and writes per checkpoint goes quadratic on
+     * a huge thread the planner takes for a tiny one. `names_all` is whether a
+     * checkpoint names every `DeltaChannel` it stores no value for: one a run
+     * saved does, but `updateState` only since `@langchain/langgraph` 1.5.0
+     * (Python 1.2.13).
+     */
+    CHAIN_SQL: `SELECT
+    c.checkpoint_id,
+    c.parent_checkpoint_id,
+    (
+      c.metadata ->> 'source' = 'loop'
+      OR c.metadata ? 'counters_since_delta_snapshot'
+    ) AS names_all,
+    ch AS channel,
+    c.checkpoint -> 'channel_versions' ->> ch AS version,
+    c.checkpoint -> 'channel_values' -> ch <> 'null' AS inline
+  FROM ${SCHEMA_TABLES.checkpoints} c
+  LEFT JOIN unnest($3::text[]) AS ch ON true
+  WHERE c.thread_id = $1 AND c.checkpoint_ns = $2`,
+
+    /** Parameters as in `CHAIN_SQL`. */
+    STORED_SQL: `SELECT channel, version FROM ${SCHEMA_TABLES.checkpoint_blobs}
+  WHERE thread_id = $1 AND checkpoint_ns = $2 AND channel = ANY($3)
+  AND type <> 'empty'`,
+
+    /** Parameters as in `CHAIN_SQL`. */
+    WRITTEN_SQL: `SELECT DISTINCT checkpoint_id, channel
+  FROM ${SCHEMA_TABLES.checkpoint_writes}
+  WHERE thread_id = $1 AND checkpoint_ns = $2 AND channel = ANY($3)`,
+
     /** `$1`: the thread id, `$2`: the namespace, `$3`: the checkpoint ids to keep. */
     UNKEPT_SQL: `SELECT checkpoint_id FROM ${SCHEMA_TABLES.checkpoints}
   WHERE thread_id = $1 AND checkpoint_ns = $2 AND checkpoint_id <> ALL($3)`,
@@ -277,12 +320,28 @@ export const getPruneSQLStatements = (schema: string) => {
   CROSS JOIN LATERAL jsonb_each_text(deleted.versions) AS v`,
 
     /**
-     * `$1`: the thread id, `$2`: the namespace, `$3`: the checkpoint ids kept,
-     * `$4`: the same ids, to compare each parent against.
+     * `$1`: the thread id, `$2`: the namespace, `$3`: the parent to give each
+     * checkpoint left, or null, by checkpoint id.
      */
-    PARENTS_SQL: `UPDATE ${SCHEMA_TABLES.checkpoints} SET parent_checkpoint_id = NULL
+    PARENTS_SQL: `UPDATE ${SCHEMA_TABLES.checkpoints}
+  SET parent_checkpoint_id = $3::jsonb ->> checkpoint_id
   WHERE thread_id = $1 AND checkpoint_ns = $2
-  AND checkpoint_id = ANY($3) AND parent_checkpoint_id <> ALL($4)`,
+  AND parent_checkpoint_id IS DISTINCT FROM $3::jsonb ->> checkpoint_id`,
+
+    /**
+     * `$1`: the thread id, `$2`: the namespace, `$3`: the oldest checkpoint
+     * kept, `$4`: a zero counter per `DeltaChannel`, `$5`: those channels. The
+     * checkpoints that name a channel may be deleted, so that one names them all
+     * for the next prune. The latest can't: with counters it would pass for one
+     * that names all its own. A zero counter reads the same as a missing one.
+     */
+    COUNTERS_SQL: `UPDATE ${SCHEMA_TABLES.checkpoints} SET metadata = jsonb_set(
+    metadata,
+    '{counters_since_delta_snapshot}',
+    $4::jsonb || COALESCE(metadata -> 'counters_since_delta_snapshot', '{}')
+  )
+  WHERE thread_id = $1 AND checkpoint_ns = $2 AND checkpoint_id = $3
+  AND NOT COALESCE(metadata -> 'counters_since_delta_snapshot', '{}') ?& $5`,
 
     /** `$1`: the thread id, `$2`: the namespace. */
     REFERENCED_BLOBS_SQL: `SELECT DISTINCT v.key AS channel, v.value AS version
