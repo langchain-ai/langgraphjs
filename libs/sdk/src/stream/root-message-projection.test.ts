@@ -510,6 +510,100 @@ describe("RootMessageProjection", () => {
       expect(store.getSnapshot().messages).toEqual([valueMsg]);
     });
 
+    it.each([{ artifact: { checkpoint_ns: "tools:task" } }, { artifact: [] }])(
+      "picks up a tool artifact added to the same result in a later snapshot ($artifact)",
+      async ({ artifact }) => {
+        const { store, projection } = makeProjection();
+        const result = {
+          id: "tool-1",
+          tool_call_id: "call-1",
+          content: "Task finished",
+        };
+        const initial = new ToolMessage({
+          content: result.content,
+          tool_call_id: result.tool_call_id,
+        });
+        initial.id = result.id;
+        initial.name = "search";
+        projection.applyValues({ messages: [initial] }, [initial], { step: 1 });
+        await drainFlush();
+
+        const stamped = new ToolMessage({ ...result, artifact });
+        projection.applyValues({ messages: [stamped] }, [stamped], { step: 2 });
+        await drainFlush();
+
+        const snapshot = store.getSnapshot();
+        expect(snapshot.messages[0]).toMatchObject({
+          id: result.id,
+          name: "search",
+          artifact,
+        });
+        expect(snapshot.values.messages).toBe(snapshot.messages);
+
+        projection.applyValues({ messages: [initial] }, [initial], { step: 1 });
+        await drainFlush();
+        expect(store.getSnapshot().messages).toBe(snapshot.messages);
+
+        const enriched = new ToolMessage({
+          ...result,
+          response_metadata: { duration: 10 },
+        });
+        projection.applyValues({ messages: [enriched] }, [enriched], { step: 3 });
+        await drainFlush();
+        expect(store.getSnapshot().messages[0]).toMatchObject({
+          artifact,
+          response_metadata: { duration: 10 },
+        });
+      }
+    );
+
+    it("adds the committed artifact without losing streamed tool metadata", async () => {
+      const { store, projection } = makeProjection();
+      const ids = { id: "tool-1", tool_call_id: "call-1" };
+      const block = { type: "text", text: "Task finished" };
+      projection.handleMessage(startEvent({ role: "tool", ...ids }));
+      projection.handleMessage(blockStartEvent(0, block));
+      projection.handleMessage(blockFinishEvent(0, block));
+      projection.handleMessage(finishEvent());
+      await drainFlush();
+      const streamed = store.getSnapshot().messages[0] as ToolMessage;
+
+      const artifact = { checkpoint_ns: "tools:task" };
+      const committed = new ToolMessage({ ...ids, content: block.text, artifact });
+      projection.applyValues({ messages: [committed] }, [committed]);
+      await drainFlush();
+
+      const snapshot = store.getSnapshot();
+      const result = snapshot.messages[0] as ToolMessage;
+      expect(result.artifact).toEqual(artifact);
+      expect(result.additional_kwargs.namespace).toEqual([]);
+      expect(result.response_metadata.finish_reason).toBe("stop");
+      expect(snapshot.values.messages).toBe(snapshot.messages);
+      expect(streamed.artifact).toBeUndefined();
+    });
+
+    it.each([
+      { scenario: "a stale replay", step: 9, changes: {} },
+      { scenario: "another call", step: 11, changes: { tool_call_id: "call-2" } },
+      { scenario: "different content", step: 11, changes: { content: "Ok" } },
+    ])("ignores an artifact from $scenario", async ({ step, changes }) => {
+      const { store, projection } = makeProjection();
+      const result = { id: "tool-1", tool_call_id: "call-1", content: "Done" };
+      const failed = new ToolMessage({ ...result, status: "error" });
+      projection.applyValues({ messages: [failed] }, [failed], { step: 10 });
+      await drainFlush();
+
+      const other = new ToolMessage({
+        ...result,
+        ...changes,
+        status: "success",
+        artifact: [],
+      });
+      projection.applyValues({ messages: [other] }, [other], { step });
+      await drainFlush();
+      expect(store.getSnapshot().messages[0]).toBe(failed);
+    });
+
     it("keeps streamed in-flight content while values dictates ordering", async () => {
       const { store, projection } = makeProjection();
 
