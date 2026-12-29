@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { uuid6 } from "../../id.js";
 import { DeltaSnapshot } from "../types.js";
@@ -98,6 +98,17 @@ const VALUES = [
     "a Uint8Array deeply nested",
     { files: { image: new Uint8Array([137, 80, 78, 71]) } },
   ],
+  ["a top-level Date", new Date("2026-12-30T13:00:00.123Z")],
+  [
+    "Dates nested in an object, an array, a Set and a Map",
+    {
+      start: new Date("2026-12-30T13:00:00Z"),
+      slots: [new Date(0), new Date("1969-12-31T23:59:59.999Z")],
+      set: new Set([new Date("2027-01-01T00:00:00Z")]),
+      map: new Map([["at", new Date("2027-01-02T00:00:00Z")]]),
+    },
+  ],
+  ["a string that looks like a date", "2026-12-30T13:00:00.123Z"],
 ] satisfies [string, unknown][];
 
 function isUint8Array(value: unknown): value is Uint8Array {
@@ -350,6 +361,52 @@ it("keeps malformed Map entries inert", async () => {
     method: null,
     args: [[["valid", "entry"], ["not a pair"]]],
     kwargs: {},
+  };
+
+  const restored = await serde.loadsTyped("json", JSON.stringify(record));
+
+  expect(restored).toEqual(record);
+});
+
+it("serializes an invalid Date as null", async () => {
+  const serde = new JsonPlusSerializer();
+  const [type, serialized] = await serde.dumpsTyped({
+    at: new Date(NaN),
+    fromToJSON: { toJSON: () => new Date(NaN) },
+  });
+  expect(await serde.loadsTyped(type, serialized)).toEqual({
+    at: null,
+    fromToJSON: null,
+  });
+});
+
+it("restores a Date while fake timers are on", async () => {
+  vi.useFakeTimers();
+  try {
+    const at = new Date("2026-12-30T13:00:00Z");
+    const serde = new JsonPlusSerializer();
+    const [type, serialized] = await serde.dumpsTyped({ at });
+    expect(await serde.loadsTyped(type, serialized)).toEqual({ at });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["an invalid date", { args: ["tomorrow"] }],
+  ["a number", { args: [0] }],
+  ["no arguments", { args: [] }],
+  ["extra arguments", { args: ["2026-12-30T13:00:00.000Z", 1] }],
+  ["a method", { args: ["2026-12-30T13:00:00.000Z"], method: "now" }],
+])("keeps a Date record with %s inert", async (_description, fields) => {
+  const serde = new JsonPlusSerializer();
+  const record = {
+    lc: 2,
+    type: "constructor",
+    id: ["Date"],
+    method: null,
+    kwargs: {},
+    ...fields,
   };
 
   const restored = await serde.loadsTyped("json", JSON.stringify(record));
