@@ -27,6 +27,7 @@ import {
   toMessageClass,
   ensureMessageInstances,
   ensureHistoryMessageInstances,
+  filterToolCallsForMessage,
 } from "./messages.js";
 import { PendingRunsTracker, type QueueEntry } from "./queue.js";
 import { getBranchContext, getMessagesMetadataMap } from "./branching.js";
@@ -1719,14 +1720,10 @@ export class StreamOrchestrator<
    * Automatically tracks the `"messages-tuple"` stream mode.
    *
    * @param message - The AI message to extract tool calls from.
-   * @returns Tool calls whose AI message ID matches the given message.
+   * @returns Tool calls initiated by the given message.
    */
   getToolCalls(message: Message) {
-    this.trackStreamMode("messages-tuple");
-    const allToolCalls = getToolCallsWithResults(
-      this.#getMessages(this.values)
-    );
-    return allToolCalls.filter((tc) => tc.aiMessage.id === message.id);
+    return filterToolCallsForMessage(this.toolCalls, message);
   }
 
   /**

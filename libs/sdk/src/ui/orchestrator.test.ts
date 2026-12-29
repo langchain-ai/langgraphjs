@@ -18,6 +18,7 @@ import { ThreadCache } from "./thread-cache.js";
 import { queueTask } from "./utils.js";
 import { Client } from "../client.js";
 import type { HeadlessToolImplementation } from "../headless-tools.js";
+import type { AIMessage, Message } from "../types.messages.js";
 import { HumanMessage } from "@langchain/core/messages";
 
 type TestState = {
@@ -2816,6 +2817,41 @@ describe("StreamOrchestrator", () => {
 
       orch.dispose();
     });
+  });
+
+  it("scopes tool results to the requested message when IDs are absent", () => {
+    const search = (id: string): AIMessage => ({
+      type: "ai",
+      content: "",
+      tool_calls: [{ id, name: "search", args: {} }],
+    });
+    const first = search("one");
+    const second = search("two");
+    const keyed = { ...search("three"), id: "m3" };
+    const final: AIMessage = { type: "ai", content: "Done" };
+    const messages: Message[] = [
+      first,
+      { type: "tool", tool_call_id: "one", content: "found" },
+      second,
+      { type: "tool", tool_call_id: "two", content: "failed", status: "error" },
+      keyed,
+      final,
+    ];
+    const orch = new StreamOrchestrator(
+      { assistantId: "test-assistant", initialValues: { messages } },
+      accessors
+    );
+    onTestFinished(() => orch.dispose());
+
+    expect(orch.getToolCalls(first).map((tc) => tc.result?.content)).toEqual([
+      "found",
+    ]);
+    expect(orch.getToolCalls(second).map((tc) => tc.state)).toEqual(["error"]);
+    expect(orch.getToolCalls(final)).toEqual([]);
+    expect(orch.getToolCalls({ ...first })).toEqual([]);
+    expect(orch.getToolCalls({ ...keyed }).map((tc) => tc.id)).toEqual([
+      "three",
+    ]);
   });
 
   describe("stream mode tracking", () => {
