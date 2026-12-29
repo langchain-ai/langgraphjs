@@ -32,6 +32,25 @@ describe("RedisStore", () => {
     await cleanup();
   });
 
+  it("applies offset and limit to matching items across Redis pages", async () => {
+    const ns = ["users", "alice"];
+    for (const [key, type] of [
+      ["older", "preference"],
+      ["newer", "preference"],
+      ["ignored", "message"],
+    ]) {
+      await store.put(ns, key, { type });
+      // Redis sorts on the creation timestamp in milliseconds.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const options = { filter: { type: "preference" }, limit: 1 };
+    const page = async (offset: number) =>
+      (await store.search(ns, { ...options, offset })).map((item) => item.key);
+    expect(await page(0)).toEqual(["newer"]);
+    expect(await page(1)).toEqual(["older"]);
+    expect(await page(2)).toEqual([]);
+  });
+
   describe("Basic Operations", () => {
     it("should put and get an item", async () => {
       const namespace = ["test", "documents"];
