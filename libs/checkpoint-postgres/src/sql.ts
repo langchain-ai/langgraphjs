@@ -386,7 +386,8 @@ export type DeltaStage2Row =
  * `_build_delta_stage1_sql`: one page of the thread's checkpoints, newest
  * first, with each requested channel's version (`ver_i`) and whether a blob
  * is stored at that version (`hb_i`). Parameters: the k channel names, then
- * the thread id, namespace, cursor and page size.
+ * the thread id, namespace, cursor and page size. If those two are null, it
+ * reads every checkpoint.
  *
  * Pages run from the target down. The first page passes the target as the
  * cursor with `includeCursor`, so it opens with the target's own row, whose
@@ -394,7 +395,7 @@ export type DeltaStage2Row =
  * read. A checkpoint's ancestors normally have smaller ids (uuid6 is
  * time-ordered, which `getTuple` also relies on to find the latest
  * checkpoint), so pages skip rows newer than the target; when an ancestor
- * sorts above it, `getDeltaChannelHistory` falls back to the base walk.
+ * sorts above it, `getDeltaChannelHistory` reads every checkpoint instead.
  */
 export const getDeltaStage1SQL = (
   schema: string,
@@ -418,7 +419,8 @@ export const getDeltaStage1SQL = (
   return `SELECT checkpoint_id, parent_checkpoint_id, ${cols.join(", ")}
     FROM ${SCHEMA_TABLES.checkpoints} checkpoints
     WHERE thread_id = ${thread} AND checkpoint_ns = ${ns}
-      AND checkpoint_id ${includeCursor ? "<=" : "<"} ${cursor}
+      AND (${cursor}::text IS NULL
+        OR checkpoint_id ${includeCursor ? "<=" : "<"} ${cursor})
     ORDER BY checkpoint_id DESC LIMIT ${limit}`;
 };
 

@@ -794,6 +794,52 @@ describe("PostgresSaver.prune", () => {
     await expectChain(threadId, [head, configs[1000], configs[500], configs[0]]);
   });
 
+  it("commits between any two queries of a history read without breaking it", async () => {
+    let nth = 0;
+    let queries: number;
+    do {
+      nth += 1;
+      queries = 0;
+      const threadId = newThread();
+      const configs = await deltaThread(threadId, [
+        { writes: "a" },
+        {},
+        { writes: "a" },
+        {},
+        {},
+      ]);
+      // The oldest parent is missing, so the first page can't end the walk.
+      await pool.query(
+        "UPDATE checkpoints SET parent_checkpoint_id = $2 WHERE checkpoint_id = $1",
+        [idOf(configs[0]), newThread()]
+      );
+      const reader = newSaver();
+      const query = reader["pool"].query.bind(reader["pool"]) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      vi.spyOn(reader["pool"], "query").mockImplementation((async (
+        ...args: unknown[]
+      ) => {
+        const result = await query(...args);
+        queries += 1;
+        if (queries === nth) await saver.prune([threadId]);
+        return result;
+      }) as never);
+
+      const { a } = await reader.getDeltaChannelHistory({
+        config: configs[4],
+        channels: ["a"],
+      });
+
+      expect(a.writes.map(([, , value]) => value)).toEqual(["a 0", "a 2"]);
+      if (queries >= nth) {
+        await expectChain(threadId, [configs[4], configs[2], configs[0]]);
+      }
+    } while (queries >= nth);
+    // A page, then every checkpoint, then the writes.
+    expect(queries).toBe(3);
+  });
+
   it("deletes a subgraph call with the checkpoint it started from", async () => {
     const threadId = newThread();
     // `older` stays as the head's DeltaChannel history, its call doesn't.

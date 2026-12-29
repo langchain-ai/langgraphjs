@@ -917,7 +917,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * `checkpointer: true` subgraph's, which keeps its latest checkpoint. Each
    * thread is pruned in its own transaction, on one snapshot of it, so a run
    * appending to the thread meanwhile is safe (with a `DeltaChannel`, from
-   * `@langchain/langgraph` 1.5.0 and version 1.1.3 of this package); forking or
+   * `@langchain/langgraph` 1.5.0 and this version of the package); forking or
    * replaying from a checkpoint being deleted is not. A thread that fails
    * because another transaction changed it leaves the threads before it pruned,
    * and retrying is safe.
@@ -1167,12 +1167,12 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * the target, reading each one's parent and, per channel, its version and
    * whether a blob is stored at it, and walks each channel's ancestors over
    * the rows read up to its first stored value. Paging stops once every
-   * channel has one or a page comes back short. Stage 2 reads the walked
-   * writes and the stored values' blobs in one query. A walk left on an
-   * ancestor no page held, a parent never stored or one whose id sorts above
-   * the target's, falls back to the base walk. Unlike Python, only
-   * blobs count as stored values, as `put` stores every value as one, and
-   * writes follow `writesSortKey`, as the base walk's do.
+   * channel has one or a page comes back short. If a walk is left on an
+   * ancestor no page held, they start over on every checkpoint, read in one
+   * statement. Stage 2 reads the walked writes and the stored values' blobs
+   * in one query. Unlike Python, only blobs count as stored values, as `put`
+   * stores every value as one, and writes follow `writesSortKey`, as the base
+   * walk's do.
    *
    * @remarks Beta. See {@link BaseCheckpointSaver.getDeltaChannelHistory}.
    */
@@ -1198,10 +1198,9 @@ export class PostgresSaver extends BaseCheckpointSaver {
       true
     );
     const rows = new Map<string, DeltaStage1Row>();
-    const walks: DeltaWalk[] = channels.map((channel) => ({
-      channel,
-      chain: [],
-    }));
+    const startWalks = (): DeltaWalk[] =>
+      channels.map((channel) => ({ channel, chain: [] }));
+    let walks = startWalks();
     let cursor = targetId;
     for (;;) {
       const { rows: page }: { rows: DeltaStage1Row[] } = await this.pool.query(
@@ -1226,10 +1225,21 @@ export class PostgresSaver extends BaseCheckpointSaver {
       cursor = page[page.length - 1].checkpoint_id;
       stage1SQL = getDeltaStage1SQL(this.options.schema, channels.length);
     }
-    // JS's uuid6 does not clamp to the last id as Python's does, so a parent
-    // can sort above the target, where no page reads.
+    // A walk is left on an ancestor no page held: never stored, deleted by a
+    // prune between two pages, or above the target, as JS's uuid6 does not clamp
+    // to the last id. So walk every checkpoint, read in one statement, which no
+    // prune can split.
     if (walks.some((walk) => walk.cursor != null)) {
-      return super.getDeltaChannelHistory(options);
+      const { rows: all } = await this.pool.query<DeltaStage1Row>(stage1SQL, [
+        ...channels,
+        thread_id,
+        checkpoint_ns,
+        null,
+        null,
+      ]);
+      const allRows = new Map(all.map((row) => [row.checkpoint_id, row]));
+      walks = startWalks();
+      walks.forEach((walk, i) => tryAdvanceWalk(walk, i, targetId, allRows));
     }
 
     const chained = walks.filter((walk) => walk.chain.length > 0);
