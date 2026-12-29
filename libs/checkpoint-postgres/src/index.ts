@@ -918,9 +918,10 @@ export class PostgresSaver extends BaseCheckpointSaver {
    * thread is pruned in its own transaction, on one snapshot of it, so a run
    * appending to the thread meanwhile is safe (with a `DeltaChannel`, from
    * `@langchain/langgraph` 1.5.0 and this version of the package); forking or
-   * replaying from a checkpoint being deleted is not. A thread that fails
-   * because another transaction changed it leaves the threads before it pruned,
-   * and retrying is safe.
+   * replaying from a checkpoint being deleted is not. With a `DeltaChannel`,
+   * neither is starting a second run while another one is still saving. A
+   * thread that fails because another transaction changed it leaves the threads
+   * before it pruned, and retrying is safe.
    *
    * A `DeltaChannel`'s latest value is rebuilt from older checkpoints, so
    * `"keep_latest"` also keeps the ones holding its writes, back to its last
