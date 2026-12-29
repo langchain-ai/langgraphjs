@@ -1125,7 +1125,14 @@ export class PostgresSaver extends BaseCheckpointSaver {
     }>(sql.WRITTEN_SQL, params);
 
     const key = (...parts: (string | null)[]) => JSON.stringify(parts);
-    const versions = new Set(blobs.map((b) => key(b.channel, b.version)));
+    // langgraph-checkpoint-postgres (Python) 3.1.0 and 3.1.1 find a snapshot
+    // only on the checkpoint with its marker.
+    const marked = new Set(
+      chain.filter((c) => c.inline).map((c) => key(c.channel, c.version))
+    );
+    const versions = new Set(
+      blobs.map((b) => key(b.channel, b.version)).filter((v) => !marked.has(v))
+    );
     const stored = new Set(
       chain
         .filter((c) => c.inline || versions.has(key(c.channel, c.version)))

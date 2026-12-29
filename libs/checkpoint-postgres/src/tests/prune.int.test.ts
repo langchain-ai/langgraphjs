@@ -538,20 +538,21 @@ describe("PostgresSaver.prune", () => {
     await expectChain(threadId, [branch[3], branch[1], trunk[1], trunk[0]]);
   });
 
-  it("keeps a snapshot that only langgraph (Python)'s marker names", async () => {
+  it("finds a DeltaChannel and its snapshot by langgraph (Python)'s marker", async () => {
     const threadId = newThread();
     const configs = await deltaThread(
       threadId,
-      [{}, { stores: "a", writes: "a" }, {}, {}],
+      [{}, { stores: "a" }, {}, { writes: "a" }, {}, {}],
       { metadata: {} }
     );
     await inline(configs[1], { a: true });
-    const before = await readDelta(configs[3]);
+    const before = await readDelta(configs[5]);
 
     await saver.prune([threadId]);
 
-    await expectChain(threadId, [configs[3], configs[1]]);
-    expect(await readDelta(configs[3])).toEqual(before);
+    // 2 and 3 have the snapshot's version too, but not its marker.
+    await expectChain(threadId, [configs[5], configs[3], configs[1]]);
+    expect(await readDelta(configs[5])).toEqual(before);
   });
 
   it.each([0, "", false, null])(
