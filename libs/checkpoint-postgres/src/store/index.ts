@@ -460,6 +460,7 @@ export class PostgresStore extends BaseStore {
       offset?: number;
       similarityThreshold?: number;
       distanceMetric?: "cosine" | "l2" | "inner_product";
+      refreshTtl?: boolean;
     } = {}
   ): Promise<SearchItem[]> {
     if (!this.isSetup && this.ensureTables) {
@@ -492,6 +493,7 @@ export class PostgresStore extends BaseStore {
       offset?: number;
       vectorWeight?: number;
       similarityThreshold?: number;
+      refreshTtl?: boolean;
     } = {}
   ): Promise<SearchItem[]> {
     if (!this.isSetup && this.ensureTables) {

@@ -1098,6 +1098,123 @@ describe("PostgresStore TTL", () => {
   });
 });
 
+describe("PostgresStore TTL refresh on read", () => {
+  const schema = "test_ttl_refresh";
+  const namespace = ["memories"];
+  const query = "hello";
+  let store: PostgresStore;
+  let pool: pg.Pool;
+
+  beforeEach(async () => {
+    const dbName = `ttl_test_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const adminPool = new Pool({ connectionString: TEST_POSTGRES_URL });
+    try {
+      await adminPool.query(`CREATE DATABASE ${dbName}`);
+      // The clocks change in this time zone: not every day lasts 24 hours.
+      await adminPool.query(
+        `ALTER DATABASE ${dbName} SET timezone TO 'Europe/Paris'`
+      );
+    } finally {
+      await adminPool.end();
+    }
+    const dbConnectionString = `${TEST_POSTGRES_URL.split("/")
+      .slice(0, -1)
+      .join("/")}/${dbName}`;
+    pool = new Pool({ connectionString: dbConnectionString });
+    store = new PostgresStore({
+      connectionOptions: dbConnectionString,
+      schema,
+      ttl: { defaultTtl: 1, refreshOnRead: true },
+      index: {
+        dims: 128,
+        embed: createMockEmbedding(128, { asEmpty: false }),
+        fields: ["content"],
+      },
+    });
+    testStores.push(store);
+    await store.setup();
+  });
+
+  afterEach(async () => {
+    await pool.end();
+  });
+
+  // Stores an item as if it had been written ten minutes ago.
+  const putTenMinutesAgo = async (key: string, ttl: number) => {
+    await store.put(namespace, key, { content: query }, undefined, { ttl });
+    // The trigger would set updated_at to the current time.
+    await pool.query(`
+      ALTER TABLE "${schema}".store DISABLE TRIGGER update_store_updated_at;
+      UPDATE "${schema}".store
+      SET updated_at = updated_at - interval '10 minutes',
+          expires_at = expires_at - interval '10 minutes'
+      WHERE key = '${key}';
+      ALTER TABLE "${schema}".store ENABLE TRIGGER update_store_updated_at;
+    `);
+  };
+
+  const minutesLeft = async (key: string): Promise<number | null> => {
+    const { rows } = await pool.query(
+      `SELECT EXTRACT(EPOCH FROM expires_at - CURRENT_TIMESTAMP)::float / 60 AS minutes
+       FROM "${schema}".store WHERE key = $1`,
+      [key]
+    );
+    return rows[0].minutes;
+  };
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["get", () => store.get(namespace, "item")],
+    ["search", () => store.search(namespace)],
+    ["text search", () => store.search(namespace, { query, mode: "text" })],
+    ["vector search", () => store.search(namespace, { query })],
+    ["hybrid search", () => store.search(namespace, { query, mode: "hybrid" })],
+    [
+      "batched search",
+      () => store.batch([{ namespacePrefix: namespace, limit: 10 }]),
+    ],
+    [
+      "batched vector search",
+      () => store.batch([{ namespacePrefix: namespace, query, limit: 10 }]),
+    ],
+  ])("%s restarts the TTL given to the item", async (_, read) => {
+    await putTenMinutesAgo("item", 30);
+
+    await read();
+
+    // Neither 20 minutes (no refresh) nor 1 minute (the default of the store)
+    expect(await minutesLeft("item")).toBeCloseTo(30, 0);
+  });
+
+  it("keeps the exact TTL when the clocks change before it ends", async () => {
+    // On any date, the clocks change exactly once before the end of at least one of them.
+    for (const days of [147, 220]) {
+      const ttl = days * 24 * 60;
+      await putTenMinutesAgo("item", ttl);
+
+      await store.get(namespace, "item");
+
+      expect(await minutesLeft("item")).toBeCloseTo(ttl, 0);
+    }
+  });
+
+  it("leaves an item without a TTL as it is", async () => {
+    await putTenMinutesAgo("item", 0);
+
+    await store.get(namespace, "item");
+    await store.search(namespace);
+
+    expect(await minutesLeft("item")).toBeNull();
+  });
+
+  it("follows the refreshTtl option of a search", async () => {
+    await putTenMinutesAgo("item", 30);
+
+    await store.search(namespace, { refreshTtl: false });
+
+    expect(await minutesLeft("item")).toBeCloseTo(20, 0);
+  });
+});
+
 describe("PostgresStore Vector Search", () => {
   let store: PostgresStore;
   let dbName: string;
