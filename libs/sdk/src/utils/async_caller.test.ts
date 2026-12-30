@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { AsyncCaller } from "./async_caller.js";
+import { isNetworkError } from "./error.js";
 
 describe("AsyncCaller", () => {
   afterEach(() => {
@@ -241,6 +242,18 @@ describe("AsyncCaller", () => {
         ),
       });
       expect(failingCallable).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the network failure as the ConnectionError's cause", async () => {
+      const caller = new AsyncCaller({ maxRetries: 0 });
+      const failure = new TypeError("Failed to fetch");
+
+      const error = await caller
+        .call(vi.fn(() => Promise.reject(failure)))
+        .catch((caught) => caught);
+
+      expect(error).toMatchObject({ name: "ConnectionError", cause: failure });
+      expect(isNetworkError(error)).toBe(true);
     });
   });
 

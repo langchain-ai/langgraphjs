@@ -24,6 +24,10 @@ const getCauseError = (error: Error): Error | null => {
 
 export const isNetworkError = (error: unknown): error is Error => {
   if (!isError(error)) return false;
+  // AsyncCaller replaces a network failure it stopped retrying ("Failed to
+  // fetch", "NetworkError ...", "fetch failed") with a ConnectionError, so a
+  // reconnect that failed that way is still a network error, not a fatal one.
+  if (error.name === "ConnectionError") return true;
   if (error.name !== "TypeError" || typeof error.message !== "string") {
     return false;
   }

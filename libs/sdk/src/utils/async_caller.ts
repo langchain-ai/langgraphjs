@@ -249,7 +249,8 @@ export class AsyncCaller {
                   return;
                 }
                 const connectionError = new Error(
-                  `Unable to connect to LangGraph server. Please ensure the server is running and accessible. Original error: ${errorMessage}`
+                  `Unable to connect to LangGraph server. Please ensure the server is running and accessible. Original error: ${errorMessage}`,
+                  { cause: error }
                 );
                 connectionError.name = "ConnectionError";
                 throw connectionError;
