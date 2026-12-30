@@ -782,41 +782,49 @@ export class RedisStore {
     }
 
     try {
-      const results = await this.client.ft.search("store", queryStr, {
-        LIMIT: { from: offset, size: limit },
-        SORTBY: { BY: "created_at", DIRECTION: "DESC" },
-      });
-
       const items: SearchItem[] = [];
-      for (const doc of results.documents) {
-        const jsonDoc = doc.value as unknown as StoreDocument;
-        // The query also matches namespaces with the same words in another
-        // order or case, so skip those
-        if (!isWithinNamespace(jsonDoc.prefix, namespacePrefix)) {
-          continue;
-        }
-
-        // Apply advanced filter
-        if (options?.filter) {
+      // Redis can only narrow the namespace. Apply pagination after both
+      // the exact namespace check and the value filter.
+      const needsFiltering = namespacePrefix.length > 0 || options?.filter;
+      let remaining = needsFiltering ? offset : 0;
+      let from = needsFiltering ? 0 : offset;
+      let size = Math.min(limit, 1000);
+      while (items.length < limit) {
+        const results = await this.client.ft.search("store", queryStr, {
+          LIMIT: { from, size },
+          SORTBY: { BY: "created_at", DIRECTION: "DESC" },
+        });
+        for (const doc of results.documents) {
+          const jsonDoc = doc.value as unknown as StoreDocument;
+          if (!isWithinNamespace(jsonDoc.prefix, namespacePrefix)) continue;
           if (
+            options?.filter &&
             !FilterBuilder.matchesFilter(jsonDoc.value || {}, options.filter)
-          ) {
+          )
+            continue;
+          if (remaining > 0) {
+            remaining -= 1;
             continue;
           }
-        }
+          // Refresh TTL if requested
+          if (options?.refreshTTL) {
+            await this.refreshItemTTL(doc.id);
+          }
 
-        // Refresh TTL if requested
-        if (options?.refreshTTL) {
-          await this.refreshItemTTL(doc.id);
-        }
+          items.push({
+            value: jsonDoc.value,
+            key: jsonDoc.key,
+            namespace: jsonDoc.prefix.split("."),
+            created_at: new Date(jsonDoc.created_at / 1000000),
+            updated_at: new Date(jsonDoc.updated_at / 1000000),
+          });
 
-        items.push({
-          value: jsonDoc.value,
-          key: jsonDoc.key,
-          namespace: jsonDoc.prefix.split("."),
-          created_at: new Date(jsonDoc.created_at / 1000000),
-          updated_at: new Date(jsonDoc.updated_at / 1000000),
-        });
+          if (items.length === limit) break;
+        }
+        from += results.documents.length;
+        if (!results.documents.length || from >= results.total) break;
+        // Avoid one round trip per rejected document for small pages.
+        size = Math.min(size * 2, 1000);
       }
 
       return items;
