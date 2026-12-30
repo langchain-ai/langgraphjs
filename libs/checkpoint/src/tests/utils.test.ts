@@ -76,4 +76,12 @@ describe("Text Path Extraction", () => {
     expect(getTextAtPath(nestedData, "{unclosed")).toEqual([]);
     expect(getTextAtPath(nestedData, "nested[{invalid}]")).toEqual([]);
   });
+
+  it.each(["1:3", "1.5", "0,1", "-1x"])(
+    "does not select an item from a partial array index [%s]",
+    (index) => {
+      const data = { items: [{ value: "first" }, { value: "second" }] };
+      expect(getTextAtPath(data, `items[${index}].value`)).toEqual([]);
+    }
+  );
 });
