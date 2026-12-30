@@ -15,7 +15,8 @@ import {
   copyCheckpoint,
 } from "@langchain/langgraph-checkpoint";
 import { RunnableConfig } from "@langchain/core/runnables";
-import { createClient, createCluster } from "redis";
+import type { createClient, createCluster } from "redis";
+import { connectClient, connectCluster } from "./client.js";
 import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
 import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
 
@@ -102,8 +103,7 @@ export class RedisSaver extends BaseCheckpointSaver {
     url: string,
     ttlConfig?: TTLConfig
   ): Promise<RedisSaver> {
-    const client = createClient({ url });
-    await client.connect();
+    const client = await connectClient(url);
     const saver = new RedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
@@ -113,8 +113,7 @@ export class RedisSaver extends BaseCheckpointSaver {
     rootNodes: Array<{ url: string }>,
     ttlConfig?: TTLConfig
   ): Promise<RedisSaver> {
-    const client = createCluster({ rootNodes });
-    await client.connect();
+    const client = await connectCluster(rootNodes);
     const saver = new RedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
