@@ -235,6 +235,7 @@ export class IterableReadableWritableStream extends IterableReadableStream<Strea
       // pass
     } finally {
       this._closed = true;
+      this.passthroughFn = undefined;
     }
   }
 
@@ -246,6 +247,7 @@ export class IterableReadableWritableStream extends IterableReadableStream<Strea
       // Mark the stream as closed so any late `push()` calls from in-flight
       // parallel tasks are dropped instead of throwing on an errored controller.
       this._closed = true;
+      this.passthroughFn = undefined;
     }
   }
 }
@@ -266,6 +268,8 @@ export class StreamToolsHandler extends BaseCallbackHandler {
 
   namespaceOptions?: StreamNamespaceOptions;
 
+  private disposed = false;
+
   constructor(
     streamFn: (streamChunk: StreamChunk) => void,
     namespaceOptions?: StreamNamespaceOptions
@@ -273,6 +277,12 @@ export class StreamToolsHandler extends BaseCallbackHandler {
     super();
     this.streamFn = streamFn;
     this.namespaceOptions = namespaceOptions;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.streamFn = () => {};
+    this.runs = {};
   }
 
   handleToolStart(
@@ -285,6 +295,7 @@ export class StreamToolsHandler extends BaseCallbackHandler {
     runName?: string,
     toolCallId?: string
   ) {
+    if (this.disposed) return;
     if (!metadata || (tags && tags.includes(TAG_HIDDEN))) return;
 
     const checkpointNs = metadata.langgraph_checkpoint_ns as string | undefined;
