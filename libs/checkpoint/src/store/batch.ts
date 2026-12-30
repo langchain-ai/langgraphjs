@@ -149,7 +149,7 @@ export class AsyncBatchedStore extends BaseStore {
   }
 
   private async processBatchQueue(): Promise<void> {
-    while (this.running) {
+    while (this.running || this.queue.size > 0) {
       if (this.queue.size === 0) {
         await new Promise<void>((resolve) => {
           this.wake = resolve;
