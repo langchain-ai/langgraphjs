@@ -170,7 +170,7 @@ Let's assume you have defined the state of your graph with the following schema 
 import { Annotation } from "@langchain/langgraph";
 
 const GraphAnnotation = Annotation.Root({
-  foo: Annotation<string>
+  foo: Annotation<string>,
   bar: Annotation<string[]>({
     reducer: (a, b) => [...a, ...b],
     default: () => [],
