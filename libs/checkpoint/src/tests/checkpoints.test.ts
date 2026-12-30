@@ -13,7 +13,7 @@ import {
 } from "../base.js";
 import { MemorySaver } from "../memory.js";
 import { uuid6 } from "../id.js";
-import { TASKS } from "../index.js";
+import { DeltaSnapshot, TASKS } from "../index.js";
 import type { CheckpointMetadata } from "../types.js";
 
 const checkpoint1: Checkpoint = {
@@ -133,6 +133,61 @@ describe("Base", () => {
 });
 
 describe("MemorySaver", () => {
+  it("stops walking parents at the last requested delta seed", async () => {
+    const saver = new MemorySaver();
+    const meta: CheckpointMetadata = { source: "loop", step: 0, parents: {} };
+    const root = await saver.put(
+      { configurable: { thread_id: "thread" } },
+      { ...emptyCheckpoint(), id: "root" },
+      meta
+    );
+    const older = await saver.put(
+      root,
+      { ...emptyCheckpoint(), channel_values: { a: new DeltaSnapshot([1]) } },
+      meta
+    );
+    await saver.putWrites(
+      older,
+      [
+        ["a", [2]],
+        ["b", [0]],
+      ],
+      "first"
+    );
+    const newer = await saver.put(
+      older,
+      { ...emptyCheckpoint(), channel_values: { b: new DeltaSnapshot([3]) } },
+      meta
+    );
+    await saver.putWrites(
+      newer,
+      [
+        ["a", [4]],
+        ["b", [5]],
+      ],
+      "second"
+    );
+    const config = await saver.put(newer, emptyCheckpoint(), meta);
+
+    // Neither channel needs the history before its snapshot.
+    Object.defineProperty(saver.storage.thread[""], "root", {
+      get() {
+        throw new Error("walked past both snapshots");
+      },
+    });
+    const history = await saver.getDeltaChannelHistory({
+      config,
+      channels: ["a", "b"],
+    });
+    expect(history.a.seed).toEqual(new DeltaSnapshot([1]));
+    expect(history.a.writes).toEqual([
+      ["first", "a", [2]],
+      ["second", "a", [4]],
+    ]);
+    expect(history.b.seed).toEqual(new DeltaSnapshot([3]));
+    expect(history.b.writes).toEqual([["second", "b", [5]]]);
+  });
+
   describe.each([
     { name: "custom IDs", ids: ["A", "Z", "a"] },
     { name: "UUID6 IDs", ids: [uuid6(0), uuid6(0), uuid6(0)] },

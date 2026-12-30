@@ -605,30 +605,21 @@ export class MemorySaver extends BaseCheckpointSaver {
     const checkpointId =
       getCheckpointId(config) || Object.keys(nsStorage).sort().reverse()[0];
 
-    // Build the parent chain starting at the target's parent (the target's
-    // own pending writes are for the next super-step and excluded).
-    const chain: string[] = [];
-    const targetEntry = checkpointId ? nsStorage[checkpointId] : undefined;
-    let current: string | undefined = targetEntry?.[2];
-    while (current !== undefined) {
-      const entry = nsStorage[current];
-      if (entry === undefined) break;
-      chain.push(current);
-      current = entry[2];
-    }
-
     const collectedByCh: Record<string, CheckpointPendingWrite[]> = {};
     const seedByCh: Record<string, unknown> = {};
     const remaining = new Set(channels);
     for (const ch of channels) collectedByCh[ch] = [];
 
-    for (const cpId of chain) {
-      if (remaining.size === 0) break;
+    // The target's writes belong to the next superstep. Follow parent links
+    // only as far as the oldest seed needed by the requested channels.
+    let cpId = checkpointId ? nsStorage[checkpointId]?.[2] : undefined;
+    while (cpId !== undefined && remaining.size > 0) {
       const entry = nsStorage[cpId];
-      const ckpt: Checkpoint | undefined =
-        entry !== undefined
-          ? await this.serde.loadsTyped("json", entry[0])
-          : undefined;
+      if (entry === undefined) break;
+      const ckpt: Checkpoint | undefined = await this.serde.loadsTyped(
+        "json",
+        entry[0]
+      );
 
       const blobValueByCh: Record<string, unknown> = {};
       const terminatedHere = new Set<string>();
@@ -668,6 +659,7 @@ export class MemorySaver extends BaseCheckpointSaver {
         seedByCh[ch] = blobValueByCh[ch];
         remaining.delete(ch);
       }
+      cpId = entry[2];
     }
 
     const result: Record<string, DeltaChannelHistory> = {};
