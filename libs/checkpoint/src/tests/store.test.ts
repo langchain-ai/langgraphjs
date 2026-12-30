@@ -129,6 +129,88 @@ describe("AsyncBatchedStore", () => {
       vi.useRealTimers();
     }
   });
+
+  it("should execute batch operations in order and coalesce with concurrent calls", async () => {
+    const [batchResults, singleGet] = await Promise.all([
+      store.batch([
+        { namespace: ["a"], key: "k1", value: { value: 1 } },
+        { namespace: ["a"], key: "k1" },
+        { namespacePrefix: ["a"], limit: 10, offset: 0 },
+      ]),
+      store.get(["b"], "k2"),
+    ]);
+
+    expect(batchResults).toEqual([
+      undefined,
+      {
+        value: { value: 1 },
+        key: "k1",
+        namespace: ["a"],
+        createdAt: expect.any(Date),
+        updatedAt: expect.any(Date),
+      },
+      [
+        {
+          value: { value: 1 },
+          key: "a",
+          namespace: ["a"],
+          createdAt: expect.any(Date),
+          updatedAt: expect.any(Date),
+        },
+      ],
+    ]);
+    expect(singleGet).toMatchObject({ namespace: ["b"], key: "k2" });
+    expect(batchMock).toHaveBeenCalledTimes(1);
+    expect(batchMock.mock.calls[0][0]).toEqual([
+      { namespace: ["a"], key: "k1", value: { value: 1 } },
+      { namespace: ["a"], key: "k1" },
+      { namespacePrefix: ["a"], limit: 10, offset: 0 },
+      { namespace: ["b"], key: "k2" },
+    ]);
+  });
+
+  it("should return an empty array for an empty batch without calling underlying store", async () => {
+    await expect(store.batch([])).resolves.toEqual([]);
+    expect(batchMock).not.toHaveBeenCalled();
+  });
+
+  it("should support batch and listNamespaces against InMemoryStore", async () => {
+    const memStore = new AsyncBatchedStore(new InMemoryStore());
+    memStore.start();
+    try {
+      await memStore.batch([
+        { namespace: ["users", "1"], key: "a", value: { text: "hello" } },
+        { namespace: ["users", "1"], key: "b", value: { text: "world" } },
+      ]);
+
+      const [itemA, itemB] = await memStore.batch([
+        { namespace: ["users", "1"], key: "a" },
+        { namespace: ["users", "1"], key: "b" },
+        { namespace: ["users", "1"], key: "b", value: null },
+      ]);
+      expect(itemA).toMatchObject({
+        namespace: ["users", "1"],
+        key: "a",
+        value: { text: "hello" },
+      });
+      expect(itemB).toMatchObject({
+        namespace: ["users", "1"],
+        key: "b",
+        value: { text: "world" },
+      });
+
+      const [afterDeleteB] = await memStore.batch([
+        { namespace: ["users", "1"], key: "b" },
+      ]);
+      expect(afterDeleteB).toBeNull();
+
+      await expect(
+        memStore.listNamespaces({ prefix: ["users"] })
+      ).resolves.toEqual([["users", "1"]]);
+    } finally {
+      await memStore.stop();
+    }
+  });
 });
 
 describe("BaseStore", () => {

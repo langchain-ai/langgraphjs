@@ -60,20 +60,16 @@ export class AsyncBatchedStore extends BaseStore {
     return this.running;
   }
 
-  /**
-   * @ignore
-   * Batch is not implemented here as we're only extending `BaseStore`
-   * to allow it to be passed where `BaseStore` is expected, and implement
-   * the convenience methods (get, search, put, delete).
-   */
   async batch<Op extends Operation[]>(
-    _operations: Op
+    operations: Op
   ): Promise<OperationResults<Op>> {
-    throw new Error(
-      "The `batch` method is not implemented on `AsyncBatchedStore`." +
-        "\n Instead, it calls the `batch` method on the wrapped store." +
-        "\n If you are seeing this error, something is wrong."
+    if (operations.length === 0) {
+      return [] as unknown as OperationResults<Op>;
+    }
+    const promises = operations.map((operation) =>
+      this.enqueueOperation(operation)
     );
+    return (await Promise.all(promises)) as OperationResults<Op>;
   }
 
   async get(namespace: string[], key: string): Promise<Item | null> {
