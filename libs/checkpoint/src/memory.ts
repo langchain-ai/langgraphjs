@@ -103,6 +103,8 @@ function _parseKey(key: string) {
   return { threadId, checkpointNamespace, checkpointId };
 }
 
+type StoredCheckpoint = [Uint8Array, Uint8Array, string | undefined];
+
 export class MemorySaver extends BaseCheckpointSaver {
   // thread ID ->  checkpoint namespace -> checkpoint ID -> checkpoint mapping
   //
@@ -111,10 +113,8 @@ export class MemorySaver extends BaseCheckpointSaver {
   // even if a malicious key bypassed `assertSafeStorageKey` it could not reach
   // `Object.prototype`. The guard remains the primary control; this is the
   // structural safety net.
-  storage: Record<
-    string,
-    Record<string, Record<string, [Uint8Array, Uint8Array, string | undefined]>>
-  > = Object.create(null);
+  storage: Record<string, Record<string, Record<string, StoredCheckpoint>>> =
+    Object.create(null);
 
   // Each stored write is `[taskId, channel, serializedValue, taskPath?]`,
   // keyed by `${taskId},${idx}`. The optional 4th element is append-only:
@@ -333,8 +333,8 @@ export class MemorySaver extends BaseCheckpointSaver {
     config: RunnableConfig,
     options?: CheckpointListOptions
   ): AsyncGenerator<CheckpointTuple> {
-    // eslint-disable-next-line prefer-const
-    let { before, limit, filter } = options ?? {};
+    const { before, limit, filter } = options ?? {};
+    const beforeId = before?.configurable?.checkpoint_id;
     if (config.configurable?.thread_id !== undefined) {
       assertSafeStorageKey("thread_id", config.configurable.thread_id);
     }
@@ -346,14 +346,22 @@ export class MemorySaver extends BaseCheckpointSaver {
     if (config.configurable?.checkpoint_id) {
       assertSafeStorageKey("checkpoint_id", config.configurable.checkpoint_id);
     }
-    if (before?.configurable?.checkpoint_id) {
-      assertSafeStorageKey("checkpoint_id", before.configurable.checkpoint_id);
-    }
+    if (beforeId) assertSafeStorageKey("checkpoint_id", beforeId);
+    let remaining = limit ?? Infinity;
+    if (remaining <= 0) return;
+
     const threadIds = config.configurable?.thread_id
       ? [config.configurable?.thread_id]
       : Object.keys(this.storage);
     const configCheckpointNamespace = config.configurable?.checkpoint_ns;
     const configCheckpointId = config.configurable?.checkpoint_id;
+
+    const candidates: {
+      threadId: string;
+      checkpointNamespace: string;
+      checkpointId: string;
+      entry: StoredCheckpoint;
+    }[] = [];
 
     for (const threadId of threadIds) {
       for (const checkpointNamespace of Object.keys(
@@ -366,96 +374,90 @@ export class MemorySaver extends BaseCheckpointSaver {
           continue;
         }
         const checkpoints = this.storage[threadId]?.[checkpointNamespace] ?? {};
-        const sortedCheckpoints = Object.keys(checkpoints)
-          .sort()
-          .reverse()
-          .map((id) => [id, checkpoints[id]] as const);
-
-        for (const [
-          checkpointId,
-          [checkpoint, metadataStr, parentCheckpointId],
-        ] of sortedCheckpoints) {
-          // Filter by checkpoint ID from config
-          if (configCheckpointId && checkpointId !== configCheckpointId) {
+        for (const checkpointId of Object.keys(checkpoints)) {
+          if (configCheckpointId && checkpointId !== configCheckpointId)
             continue;
-          }
-
-          // Filter by checkpoint ID from before config
-          if (
-            before &&
-            before.configurable?.checkpoint_id &&
-            checkpointId >= before.configurable.checkpoint_id
-          ) {
-            continue;
-          }
-
-          // Parse metadata
-          const metadata = (await this.serde.loadsTyped(
-            "json",
-            metadataStr
-          )) as CheckpointMetadata;
-
-          if (
-            filter &&
-            !Object.entries(filter).every(
-              ([key, value]) =>
-                (metadata as unknown as Record<string, unknown>)[key] === value
-            )
-          ) {
-            continue;
-          }
-
-          // Limit search results
-          if (limit !== undefined) {
-            if (limit <= 0) break;
-            limit -= 1;
-          }
-
-          const pendingWrites = await this._deserializeOrderedWrites(
-            this._orderedWrites(threadId, checkpointNamespace, checkpointId)
-          );
-
-          const deserializedCheckpoint = await this.serde.loadsTyped(
-            "json",
-            checkpoint
-          );
-
-          if (
-            deserializedCheckpoint.v < 4 &&
-            parentCheckpointId !== undefined
-          ) {
-            await this._migratePendingSends(
-              deserializedCheckpoint,
-              threadId,
-              checkpointNamespace,
-              parentCheckpointId
-            );
-          }
-
-          const checkpointTuple: CheckpointTuple = {
-            config: {
-              configurable: {
-                thread_id: threadId,
-                checkpoint_ns: checkpointNamespace,
-                checkpoint_id: checkpointId,
-              },
-            },
-            checkpoint: deserializedCheckpoint,
-            metadata,
-            pendingWrites,
-          };
-          if (parentCheckpointId !== undefined) {
-            checkpointTuple.parentConfig = {
-              configurable: {
-                thread_id: threadId,
-                checkpoint_ns: checkpointNamespace,
-                checkpoint_id: parentCheckpointId,
-              },
-            };
-          }
-          yield checkpointTuple;
+          if (beforeId && checkpointId >= beforeId) continue;
+          candidates.push({
+            threadId,
+            checkpointNamespace,
+            checkpointId,
+            entry: checkpoints[checkpointId],
+          });
         }
       }
+    }
+
+    // The before cursor is a single ID across all matching threads and
+    // namespaces. Applying limit within each group can skip newer checkpoints.
+    candidates.sort((a, b) => {
+      if (a.checkpointId === b.checkpointId) return 0;
+      return a.checkpointId > b.checkpointId ? -1 : 1;
+    });
+    for (const {
+      threadId,
+      checkpointNamespace,
+      checkpointId,
+      entry: [checkpoint, metadataStr, parentCheckpointId],
+    } of candidates) {
+      // Parse metadata
+      const metadata = (await this.serde.loadsTyped(
+        "json",
+        metadataStr
+      )) as CheckpointMetadata;
+
+      if (
+        filter &&
+        !Object.entries(filter).every(
+          ([key, value]) =>
+            (metadata as unknown as Record<string, unknown>)[key] === value
+        )
+      ) {
+        continue;
+      }
+
+      const pendingWrites = await this._deserializeOrderedWrites(
+        this._orderedWrites(threadId, checkpointNamespace, checkpointId)
+      );
+
+      const deserializedCheckpoint = await this.serde.loadsTyped(
+        "json",
+        checkpoint
+      );
+
+      if (deserializedCheckpoint.v < 4 && parentCheckpointId !== undefined) {
+        await this._migratePendingSends(
+          deserializedCheckpoint,
+          threadId,
+          checkpointNamespace,
+          parentCheckpointId
+        );
+      }
+
+      const checkpointTuple: CheckpointTuple = {
+        config: {
+          configurable: {
+            thread_id: threadId,
+            checkpoint_ns: checkpointNamespace,
+            checkpoint_id: checkpointId,
+          },
+        },
+        checkpoint: deserializedCheckpoint,
+        metadata,
+        pendingWrites,
+      };
+      if (parentCheckpointId !== undefined) {
+        checkpointTuple.parentConfig = {
+          configurable: {
+            thread_id: threadId,
+            checkpoint_ns: checkpointNamespace,
+            checkpoint_id: parentCheckpointId,
+          },
+        };
+      }
+      yield checkpointTuple;
+      remaining -= 1;
+      if (remaining <= 0) return;
     }
   }
 
