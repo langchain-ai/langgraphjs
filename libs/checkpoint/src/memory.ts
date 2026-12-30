@@ -537,30 +537,27 @@ export class MemorySaver extends BaseCheckpointSaver {
     assertSafeStorageKey("checkpoint_id", checkpointId);
     assertSafeStorageKey("task_id", taskId);
     const outerKey = _generateKey(threadId, checkpointNamespace, checkpointId);
-    const outerWrites_ = this.writes[outerKey];
     if (this.writes[outerKey] === undefined) {
       this.writes[outerKey] = Object.create(null);
     }
+    const outerWrites = this.writes[outerKey];
 
-    await Promise.all(
-      writes.map(async ([channel, value], idx) => {
-        const [, serializedValue] = await this.serde.dumpsTyped(value);
-        const innerKey: [string, number] = [
-          taskId,
-          WRITES_IDX_MAP[channel] || idx,
-        ];
-        const innerKeyStr = `${innerKey[0]},${innerKey[1]}`;
-        if (innerKey[1] >= 0 && outerWrites_ && innerKeyStr in outerWrites_) {
-          return;
-        }
-        this.writes[outerKey][innerKeyStr] = [
-          taskId,
-          channel,
-          serializedValue,
-          taskPath ?? "",
-        ];
+    // A partially saved batch would block a retry at the same task and index.
+    const serializedWrites = await Promise.all(
+      writes.map(async ([channel, value]) => {
+        const [, bytes] = await this.serde.dumpsTyped(value);
+        return [channel, bytes] as const;
       })
     );
+
+    for (const [idx, [channel, bytes]] of serializedWrites.entries()) {
+      const writeIdx = WRITES_IDX_MAP[channel] || idx;
+      const key = `${taskId},${writeIdx}`;
+      if (writeIdx >= 0 && key in outerWrites) {
+        continue;
+      }
+      outerWrites[key] = [taskId, channel, bytes, taskPath ?? ""];
+    }
   }
 
   async deleteThread(threadId: string): Promise<void> {
