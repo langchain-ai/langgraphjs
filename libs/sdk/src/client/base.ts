@@ -685,7 +685,7 @@ function paramsMissingFrom(
   params: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined {
   if (!params) return params;
-  const query = new URLSearchParams(endpoint.split("?")[1]);
+  const query = new URL(endpoint, "https://localhost").searchParams;
   return Object.fromEntries(
     Object.entries(params).filter(([key]) => !query.has(key))
   );
