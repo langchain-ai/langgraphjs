@@ -310,6 +310,10 @@ describe("RedisSaver Basic", () => {
         }
         return [];
       },
+      // deleteThread reads each document's thread_id to keep only this thread's keys.
+      json: {
+        get: async () => ["thread-1", "", "cp-1"],
+      },
       del: async (keys: string[]) => {
         deletedKeys.push(...keys);
         return keys.length;

@@ -91,3 +91,59 @@ export function assertSafeKeyComponent(
     );
   }
 }
+
+/** RedisSaver stores an empty `checkpoint_ns` as this placeholder. */
+const EMPTY_NS = "__empty__";
+
+/**
+ * Of the keys a `<prefix>:<threadId>:*` KEYS pattern returned, keep the ones
+ * that belong to `threadId`.
+ *
+ * In a Redis pattern `*` also matches `:`, and `:` is allowed in a thread id,
+ * so `checkpoint:a:*` also returns the keys of thread `a:b`. The key alone
+ * cannot tell where the thread id ends (`checkpoint_ns` may contain `:` too),
+ * but every checkpoint, write and blob document stores its own `thread_id`,
+ * `checkpoint_ns` and `checkpoint_id`.
+ *
+ * `docKeys` are JSON document keys; a key whose document has a different
+ * `thread_id` is left out. `zsetKeys` are write-key sorted sets, which hold no
+ * document: one is kept unless it is the sorted set of a document of another
+ * thread found here (`write_keys_zset:<thread>:<ns>:<checkpoint_id>`), so
+ * stray sorted sets of `threadId` are still deleted.
+ */
+export async function keysOwnedByThread(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client: any,
+  threadId: string,
+  docKeys: string[],
+  zsetKeys: string[],
+  zsetPrefix: string
+): Promise<string[]> {
+  const owned: string[] = [];
+  const foreignZsets = new Set<string>();
+  const fields = await Promise.all(
+    docKeys.map((key) =>
+      client.json.get(key, {
+        path: "$['thread_id','checkpoint_ns','checkpoint_id']",
+      })
+    )
+  );
+  docKeys.forEach((key, i) => {
+    const values = fields[i];
+    // Gone since KEYS ran (TTL or a concurrent delete): nothing to delete.
+    if (!Array.isArray(values) || values.length === 0) return;
+    const [docThreadId, ns, checkpointId] = values;
+    if (docThreadId === threadId) {
+      owned.push(key);
+    } else if (typeof docThreadId === "string") {
+      const checkpointNs = ns === EMPTY_NS ? "" : ns;
+      foreignZsets.add(
+        `${zsetPrefix}:${docThreadId}:${checkpointNs}:${checkpointId}`
+      );
+    }
+  });
+  for (const key of zsetKeys) {
+    if (!foreignZsets.has(key)) owned.push(key);
+  }
+  return owned;
+}
