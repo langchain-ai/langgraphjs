@@ -77,6 +77,13 @@ const pool = new pg.Pool({
   connectionString: "postgresql://..."
 });
 
+// The errors of your pool are yours to handle: if nobody listens, a connection
+// lost while it is idle (first line) or in use (second line) ends the process.
+// The second listener can stay empty, because the running query, or else the
+// next one, rejects. `fromConnString` does this for the pool it creates.
+pool.on("error", (error) => console.error(error.message));
+pool.on("connect", (client) => client.on("error", () => {}));
+
 const checkpointer = new PostgresSaver(pool, undefined, {
   schema: "schema_name"
 });
