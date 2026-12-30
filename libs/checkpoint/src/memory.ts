@@ -516,7 +516,7 @@ export class MemorySaver extends BaseCheckpointSaver {
     taskPath?: string
   ): Promise<void> {
     const threadId = config.configurable?.thread_id;
-    const checkpointNamespace = config.configurable?.checkpoint_ns;
+    const checkpointNamespace = config.configurable?.checkpoint_ns ?? "";
     const checkpointId = config.configurable?.checkpoint_id;
     if (threadId === undefined) {
       throw new Error(
