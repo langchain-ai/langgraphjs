@@ -345,6 +345,33 @@ describe("assistants", () => {
     expect(search[0].name.toLowerCase().includes("PLE_run".toLowerCase()));
   });
 
+  it("orders assistant search results before applying the page offset", async () => {
+    const metadata = { batch: randomUUID() };
+    for (const name of ["alpha", "gamma", "beta"]) {
+      await client.assistants.create({ graphId: "agent", name, metadata });
+    }
+
+    const ascending = await client.assistants.search({
+      metadata,
+      sortBy: "name",
+      sortOrder: "asc",
+      limit: 1,
+      offset: 1,
+    });
+    expect(ascending.map((assistant) => assistant.name)).toEqual(["beta"]);
+
+    const descending = await client.assistants.search({
+      metadata,
+      sortBy: "name",
+      sortOrder: "desc",
+    });
+    expect(descending.map((assistant) => assistant.name)).toEqual([
+      "gamma",
+      "beta",
+      "alpha",
+    ]);
+  });
+
   it("count assistants", async () => {
     const count = await client.assistants.count();
     expect(count).toBeGreaterThanOrEqual(11);
