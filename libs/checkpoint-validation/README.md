@@ -92,7 +92,7 @@ validate-checkpointer ./src/my_initializer.ts
 This package exports a test definition function that may be used in any Jest-compatible test framework (including Vitest). If you wish to integrate this tooling into your existing test suite, you can simply import and invoke it from within a test file, as shown below.
 
 ```ts
-import { validate } from "@langchain/langgraph-validation";
+import { validate } from "@langchain/langgraph-checkpoint-validation";
 
 validate(MyCheckpointerInitializer);
 ```
