@@ -3001,6 +3001,9 @@ export class StreamOrchestrator<
   #getRunStreamModes(
     submitOptions?: SubmitOptions<StateType, GetConfigurableType<Bag>>
   ): StreamMode[] | Promise<StreamMode[]> {
+    if (submitOptions?.streamMode != null) {
+      return unique(submitOptions.streamMode);
+    }
     const tracked = unique([
       ...this.#trackedStreamModes,
       ...(this.#options.filterSubagentMessages
