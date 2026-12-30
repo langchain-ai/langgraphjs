@@ -3436,6 +3436,133 @@ describe("StreamOrchestrator runs", () => {
       expect(client.runs.cancel).not.toHaveBeenCalled();
       orch.dispose();
     });
+
+    it.each([
+      {
+        name: "stop({ cancel: false })",
+        end: (orch: StreamOrchestrator<TestState>) =>
+          orch.stop({ cancel: false }),
+      },
+      {
+        name: "dispose()",
+        end: (orch: StreamOrchestrator<TestState>) => orch.dispose(),
+      },
+      {
+        name: "switchThread()",
+        end: (orch: StreamOrchestrator<TestState>) => orch.switchThread("t2"),
+      },
+    ])(
+      "$name before the run's id arrives keeps an onDisconnect: continue request open until acknowledged",
+      async ({ end }) => {
+        const created = deferred();
+        mockRunStream(undefined, { created: created.promise });
+        const onCreated = vi.fn();
+        const orch = orchestrator({ onCreated });
+        orch.initThreadId("t1");
+
+        void orch.submit({ messages: [] });
+        await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+        const request: AbortSignal = (client.runs.stream as Mock).mock
+          .calls[0][2].signal;
+
+        await end(orch);
+        await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+        expect(request.aborted).toBe(false);
+
+        created.resolve();
+        await vi.waitFor(() => expect(request.aborted).toBe(true));
+        expect(client.runs.cancel).not.toHaveBeenCalled();
+        expect(onCreated).not.toHaveBeenCalled();
+        orch.dispose();
+      }
+    );
+
+    it("switchThread() before an id that never arrives closes the request after 5 s without cancelling", async () => {
+      vi.useFakeTimers();
+      try {
+        mockRunStream(undefined, { created: new Promise<void>(() => {}) });
+        const orch = orchestrator();
+        orch.initThreadId("t1");
+        void orch.submit({ messages: [] });
+        await vi.advanceTimersByTimeAsync(0);
+        const request: AbortSignal = (client.runs.stream as Mock).mock
+          .calls[0][2].signal;
+
+        orch.switchThread("t2");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(orch.isLoading).toBe(false);
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(request.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(request.aborted).toBe(true);
+        expect(client.runs.cancel).not.toHaveBeenCalled();
+        orch.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("switchThread() before the run's request is sent still sends an onDisconnect: continue run and closes it once acknowledged", async () => {
+      const info = deferred();
+      const read = vi.fn(() => info.promise.then(() => ({ flags: {} })));
+      client = createMockClient({ info: read } as Partial<Client>);
+      const created = deferred();
+      mockRunStream(undefined, { created: created.promise });
+      const onCreated = vi.fn();
+      const orch = orchestrator({ onCreated });
+      orch.trackStreamMode("tools");
+
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      orch.switchThread("t2");
+      info.resolve();
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+
+      const request: AbortSignal = (client.runs.stream as Mock).mock.calls[0][2]
+        .signal;
+      expect(request.aborted).toBe(false);
+
+      created.resolve();
+      await vi.waitFor(() => expect(request.aborted).toBe(true));
+      expect(client.runs.cancel).not.toHaveBeenCalled();
+      expect(onCreated).not.toHaveBeenCalled();
+      orch.dispose();
+    });
+
+    it("switchThread() before the run's id arrives aborts immediately when onDisconnect is cancel", async () => {
+      mockRunStream(undefined, { created: new Promise<void>(() => {}) });
+      const orch = orchestrator({ durableRuns: false });
+      orch.initThreadId("t1");
+
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalled());
+      const request: AbortSignal = (client.runs.stream as Mock).mock.calls[0][2]
+        .signal;
+
+      orch.switchThread("t2");
+      expect(request.aborted).toBe(true);
+      orch.dispose();
+    });
+
+    it("a submit with interrupt before the previous run's id arrives aborts the previous request immediately", async () => {
+      mockRunStream(undefined, { created: new Promise<void>(() => {}) });
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(1));
+      const firstRequest: AbortSignal = (client.runs.stream as Mock).mock
+        .calls[0][2].signal;
+
+      mockRunStream(undefined, { ended: Promise.resolve() });
+      void orch.submit({ messages: [] }, { multitaskStrategy: "interrupt" });
+
+      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(2));
+      expect(firstRequest.aborted).toBe(true);
+      expect(client.runs.cancel).not.toHaveBeenCalled();
+      orch.dispose();
+    });
   });
 
   describe("its own run", () => {

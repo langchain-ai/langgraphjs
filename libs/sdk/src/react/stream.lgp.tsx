@@ -25,7 +25,11 @@ import {
 } from "../ui/thread-reads.js";
 import { StreamError } from "../ui/errors.js";
 import { getBranchContext } from "../ui/branching.js";
-import { EventStreamEvent, StreamManager } from "../ui/manager.js";
+import {
+  ABORT_PREVIOUS,
+  EventStreamEvent,
+  StreamManager,
+} from "../ui/manager.js";
 import type {
   AnyStreamOptions,
   GetUpdateType,
@@ -686,17 +690,24 @@ export function useStreamLGP<
         if (checkpoint != null) delete checkpoint.thread_id;
         const streamResumable =
           submitOptions?.streamResumable ?? !!runMetadataStorage;
+        const onDisconnect =
+          submitOptions?.onDisconnect ??
+          (streamResumable ? "continue" : "cancel");
 
-        // Only the response names a run that outlives its request, so after a
-        // stop between sending the request and its response, the request
-        // stays open for onRunCreated to cancel the run.
+        // Only the response names a run that outlives its request. After a
+        // stop between sending the request and its response, the request stays
+        // open for onRunCreated to cancel the run; after a non-cancelling
+        // disconnect with onDisconnect: "continue", it stays open until the
+        // server acknowledges the run so the run-start request isn't dropped.
         const request = new AbortController();
         const closeRequest = () => {
+          const keepForCancel = !!runMetadataStorage && stopRun.signal.aborted;
+          const keepForContinue =
+            onDisconnect === "continue" && signal.reason !== ABORT_PREVIOUS;
           if (
-            !runMetadataStorage ||
-            !stopRun.signal.aborted ||
             callbackMeta ||
-            responded
+            responded ||
+            (!keepForCancel && !keepForContinue)
           ) {
             request.abort();
             return;
@@ -704,8 +715,12 @@ export function useStreamLGP<
           const timer = setTimeout(() => request.abort(), STOP_RUN_ID_WAIT_MS);
           request.signal.addEventListener("abort", () => clearTimeout(timer));
         };
-        if (signal.aborted) request.abort();
-        else signal.addEventListener("abort", closeRequest, { once: true });
+        if (signal.aborted) {
+          if (stopRun.signal.aborted) request.abort();
+          else closeRequest();
+        } else {
+          signal.addEventListener("abort", closeRequest, { once: true });
+        }
 
         return client.runs.stream(usableThreadId, options.assistantId, {
           input: values as Record<string, unknown>,
@@ -719,9 +734,7 @@ export function useStreamLGP<
           multitaskStrategy: submitOptions?.multitaskStrategy,
           strictResume: submitOptions?.strictResume,
           onCompletion: submitOptions?.onCompletion,
-          onDisconnect:
-            submitOptions?.onDisconnect ??
-            (streamResumable ? "continue" : "cancel"),
+          onDisconnect,
 
           signal: request.signal,
 
@@ -735,6 +748,16 @@ export function useStreamLGP<
               void client.runs
                 .cancel(usableThreadId!, params.run_id)
                 .catch(() => undefined);
+              request.abort();
+              return;
+            }
+            if (signal.aborted) {
+              if (runMetadataStorage) {
+                runMetadataStorage.setItem(
+                  `lg:stream:${usableThreadId}`,
+                  params.run_id
+                );
+              }
               request.abort();
               return;
             }

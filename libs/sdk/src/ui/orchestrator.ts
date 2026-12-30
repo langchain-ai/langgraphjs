@@ -21,7 +21,11 @@ import type {
   IdleReconnectMode,
   StreamReconnectOptions,
 } from "../utils/stream.js";
-import { StreamManager, type EventStreamEvent } from "./manager.js";
+import {
+  ABORT_PREVIOUS,
+  StreamManager,
+  type EventStreamEvent,
+} from "./manager.js";
 import {
   MessageTupleManager,
   toMessageClass,
@@ -2750,23 +2754,37 @@ export class StreamOrchestrator<
         const streamResumable =
           submitOptions?.streamResumable ??
           (this.#durable || !!this.#runMetadataStorage);
+        const onDisconnect =
+          submitOptions?.onDisconnect ??
+          (streamResumable ? "continue" : "cancel");
 
-        // Only the response names a run that outlives its request, so after a
-        // stop between sending the request and its response, the request
-        // stays open for onRunCreated to cancel the run. A stream stopped
-        // before this point has sent nothing, and anything else closes the
-        // request with the stream.
+        // Only the response names a run that outlives its request. After a
+        // stop between sending the request and its response, the request stays
+        // open for onRunCreated to cancel the run; after a non-cancelling
+        // disconnect (dispose, thread switch, stop({ cancel: false })) with
+        // onDisconnect: "continue", it stays open until the server acknowledges
+        // the run so the run-start request isn't dropped mid-flight.
         const request = new AbortController();
         const closeRequest = () => {
-          if (!stopRun.signal.aborted || runId != null || responded) {
+          const keepForContinue =
+            onDisconnect === "continue" && signal.reason !== ABORT_PREVIOUS;
+          if (
+            runId != null ||
+            responded ||
+            (!stopRun.signal.aborted && !keepForContinue)
+          ) {
             request.abort();
             return;
           }
           const timer = setTimeout(() => request.abort(), STOP_RUN_ID_WAIT_MS);
           request.signal.addEventListener("abort", () => clearTimeout(timer));
         };
-        if (signal.aborted) request.abort();
-        else signal.addEventListener("abort", closeRequest, { once: true });
+        if (signal.aborted) {
+          if (stopRun.signal.aborted) request.abort();
+          else closeRequest();
+        } else {
+          signal.addEventListener("abort", closeRequest, { once: true });
+        }
 
         const runOptions: RunsStreamPayload<StreamMode[], boolean> = {
           input: (input?.dispatchInput ?? values) as Record<string, unknown>,
@@ -2783,9 +2801,7 @@ export class StreamOrchestrator<
           multitaskStrategy: submitOptions?.multitaskStrategy,
           strictResume: submitOptions?.strictResume,
           onCompletion: submitOptions?.onCompletion,
-          onDisconnect:
-            submitOptions?.onDisconnect ??
-            (streamResumable ? "continue" : "cancel"),
+          onDisconnect,
 
           signal: request.signal,
 
@@ -2801,6 +2817,10 @@ export class StreamOrchestrator<
               void client.runs
                 .cancel(usableThreadId!, params.run_id)
                 .catch(() => undefined);
+              request.abort();
+              return;
+            }
+            if (signal.aborted) {
               request.abort();
               return;
             }
