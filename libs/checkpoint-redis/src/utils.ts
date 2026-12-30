@@ -22,6 +22,37 @@ export function escapeRediSearchTagValue(value: string): string {
 }
 
 /**
+ * Split a string into the words that RediSearch indexes a TEXT field by, to
+ * look for them in a query. RediSearch splits at spaces and at ASCII
+ * punctuation other than `_`, unless a backslash escapes it. In a query, some
+ * of that punctuation is syntax: `@prefix:(user:123)` is a syntax error.
+ *
+ * @param value - The string to split
+ * @returns The words, safe to put in a RediSearch TEXT query
+ */
+export function splitRediSearchWords(value: string): string[] {
+  const words = value
+    // RediSearch drops a backslash that escapes nothing, as in `CORP\alice`
+    .replace(/(\\[ -/:-@[-`{-~])|\\/g, "$1")
+    .match(/(?:\\.|[\w\u0080-\uffff])+/g);
+  // A query skips a lone `_`, and reads `1E5` and `INF` as numbers, which only
+  // match in lower case
+  return (words ?? [])
+    .filter((word) => word !== "_")
+    .map((word) => (/^(\d+E\d+|INF)$/i.test(word) ? word.toLowerCase() : word));
+}
+
+/**
+ * Whether an error is RediSearch's reply to a search on an index that does not
+ * exist: `store: no such index`, `No such index store` or
+ * `SEARCH_INDEX_NOT_FOUND Index not found: store`, depending on its version.
+ */
+export function isMissingIndexError(error: unknown): boolean {
+  const message = (error as Error | undefined)?.message ?? "";
+  return /no such index|index not found/i.test(message);
+}
+
+/**
  * Characters that are interpreted as wildcards or escapes by Redis pattern
  * commands (KEYS, SCAN MATCH, PSUBSCRIBE, etc.). Embedding any of these in a
  * caller-controlled key component allows pattern injection: a `thread_id` of

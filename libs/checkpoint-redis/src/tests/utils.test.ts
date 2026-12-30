@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   assertSafeKeyComponent,
   escapeRediSearchTagValue,
+  splitRediSearchWords,
 } from "../utils.js";
 
 describe("escapeRediSearchTagValue", () => {
@@ -68,6 +69,23 @@ describe("escapeRediSearchTagValue", () => {
       "user\\@example\\.com"
     );
     expect(escapeRediSearchTagValue("price: $100")).toBe("price\\:\\ \\$100");
+  });
+});
+
+describe("splitRediSearchWords", () => {
+  it.each([
+    ["users.alice-1", ["users", "alice", "1"]],
+    ["users.user:123", ["users", "user", "123"]],
+    ["org/team (EU)", ["org", "team", "EU"]],
+    ["under_score._", ["under_score"]],
+    ["日本:東京", ["日本", "東京"]],
+    ["-", []],
+    // An escaped separator is part of the word, in a document as in a query
+    ["users.user\\:123", ["users", "user\\:123"]],
+    ["users.CORP\\alice", ["users", "CORPalice"]],
+    ["users.1E5.INF", ["users", "1e5", "inf"]],
+  ])("splits %s like a TEXT field", (value, words) => {
+    expect(splitRediSearchWords(value)).toEqual(words);
   });
 });
 
