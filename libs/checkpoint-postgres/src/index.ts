@@ -795,9 +795,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
       );
       return nextConfig;
     }
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await this._inTransaction(async (client) => {
       for (const serializedBlob of serializedBlobs) {
         await client.query(
           this.SQL_STATEMENTS.UPSERT_CHECKPOINT_BLOBS_SQL,
@@ -808,13 +806,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
         this.SQL_STATEMENTS.UPSERT_CHECKPOINTS_SQL,
         checkpointRow
       );
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
     return nextConfig;
   }
 
@@ -861,19 +853,11 @@ export class PostgresSaver extends BaseCheckpointSaver {
       );
       return;
     }
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await this._inTransaction(async (client) => {
       for await (const dumpedWrite of dumpedWrites) {
         await client.query(query, dumpedWrite);
       }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async end() {
@@ -881,9 +865,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
   }
 
   async deleteThread(threadId: string): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await this._inTransaction(async (client) => {
       await client.query(this.SQL_STATEMENTS.DELETE_CHECKPOINT_BLOBS_SQL, [
         threadId,
       ]);
@@ -893,13 +875,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
       await client.query(this.SQL_STATEMENTS.DELETE_CHECKPOINT_WRITES_SQL, [
         threadId,
       ]);
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   /**
@@ -977,6 +953,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
     isolation?: "REPEATABLE READ"
   ): Promise<void> {
     const client = await this.pool.connect();
+    let rollbackError: Error | undefined;
     try {
       await client.query(
         isolation ? `BEGIN ISOLATION LEVEL ${isolation}` : "BEGIN"
@@ -984,10 +961,15 @@ export class PostgresSaver extends BaseCheckpointSaver {
       await fn(client);
       await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch((e) => {
+        rollbackError = e;
+      });
       throw error;
     } finally {
-      client.release();
+      // If ROLLBACK failed, the transaction can still be open, and what the pool
+      // runs next on this connection would join it. Given an error, `release`
+      // closes the connection instead of returning it to the pool.
+      client.release(rollbackError);
     }
   }
 

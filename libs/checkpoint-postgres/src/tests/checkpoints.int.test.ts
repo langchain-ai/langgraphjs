@@ -579,6 +579,42 @@ describe.each([
     expect(await postgresSaver.getTuple(thread2)).toBeDefined();
   });
 
+  it("does not reuse a connection whose rollback failed", async () => {
+    const thread1 = { configurable: { thread_id: "1", checkpoint_ns: "" } };
+    const thread2 = { configurable: { thread_id: "2", checkpoint_ns: "" } };
+
+    const meta: CheckpointMetadata = {
+      source: "update",
+      step: -1,
+      parents: {},
+    };
+
+    const saver = new PostgresSaver(
+      new Pool({
+        connectionString: currentDbConnectionString,
+        query_timeout: 500,
+      }),
+      undefined,
+      { schema }
+    );
+    postgresSavers.push(saver);
+    await saver.put(thread1, emptyCheckpoint(), meta, {});
+
+    // Held until both a DELETE and the ROLLBACK queued behind it time out.
+    const lock = new pg.Client({ connectionString: currentDbConnectionString });
+    await lock.connect();
+    const { checkpoints } = getTablesWithSchema(schema ?? "public");
+    await lock.query(`BEGIN; LOCK TABLE ${checkpoints}`);
+    await expect(saver.deleteThread("1")).rejects.toThrow("Query read timeout");
+    await lock.end();
+
+    await saver.put(thread2, emptyCheckpoint(), meta, {});
+
+    // Read on other connections, which only see what was committed.
+    expect(await postgresSaver.getTuple(thread1)).toBeDefined();
+    expect(await postgresSaver.getTuple(thread2)).toBeDefined();
+  });
+
   it("pending sends migration", async () => {
     let config: RunnableConfig = {
       configurable: { thread_id: "thread-1", checkpoint_ns: "" },
