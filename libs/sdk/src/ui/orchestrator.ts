@@ -35,7 +35,6 @@ import { ChannelListeners, type ChannelEvent } from "./channels.js";
 import { ScopeRegistry, holdStream } from "./scoped.js";
 import { resolveSubagentNamespaces } from "./namespace-from-history.js";
 import {
-  extractInterrupts,
   resumeCommand,
   userFacingInterruptsFromThreadTasks,
   userFacingInterruptsFromValuesArray,
@@ -1757,20 +1756,9 @@ export class StreamOrchestrator<
     return [{ when: "breakpoint" }];
   }
 
-  /**
-   * The single most relevant interrupt for the current thread state,
-   * or `undefined` if no interrupt is active. Convenience accessor that
-   * delegates to {@link extractInterrupts}.
-   */
+  /** The first visible interrupt, or `undefined` when none are pending. */
   get interrupt(): Interrupt<GetInterruptType<Bag>> | undefined {
-    const interrupt = extractInterrupts<GetInterruptType<Bag>>(this.values, {
-      isLoading: this.isLoading || this.#unconfirmedHead(),
-      threadState: this.branchContext.threadHead,
-      error: this.error,
-    });
-    return interrupt?.id != null && this.#answered.has(interrupt.id)
-      ? undefined
-      : interrupt;
+    return this.interrupts[0];
   }
 
   #visible<T>(interrupts: Interrupt<T>[]): Interrupt<T>[] {

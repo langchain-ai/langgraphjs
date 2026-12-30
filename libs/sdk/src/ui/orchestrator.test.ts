@@ -6121,6 +6121,7 @@ describe("StreamOrchestrator runs", () => {
       orch.initThreadId("t1");
       await orch.hydrationPromise;
 
+      expect(orch.interrupt?.id).toBe("i1");
       await orch.respond("yes");
 
       expect(streamOptions()).toMatchObject({
@@ -6128,6 +6129,38 @@ describe("StreamOrchestrator runs", () => {
         multitaskStrategy: "enqueue",
         strictResume: true,
       });
+      orch.dispose();
+    });
+
+    it("keeps a pending interrupt visible when the last task has none", async () => {
+      const state = pendingState("i1");
+      state.tasks.push({ ...state.tasks[0], id: "task-2", interrupts: [] });
+      (client.threads.getState as Mock).mockResolvedValue(state);
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+
+      expect(orch.interrupt?.id).toBe("i1");
+      orch.dispose();
+    });
+
+    it("shows the next interrupt while the first answer is queued", async () => {
+      mockRunStream([
+        {
+          event: "values",
+          data: { messages: [], __interrupt__: [{ id: "i1" }, { id: "i2" }] },
+        },
+      ]);
+      const orch = orchestrator();
+      orch.initThreadId("t1");
+      void orch.submit({ messages: [] });
+      await vi.waitFor(() => expect(orch.interrupts).toHaveLength(2));
+
+      await orch.respond("yes");
+
+      expect(orch.interrupts.map((i) => i.id)).toEqual(["i2"]);
+      expect(orch.interrupt?.id).toBe("i2");
+      await orch.stop();
       orch.dispose();
     });
 
