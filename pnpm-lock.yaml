@@ -1713,8 +1713,8 @@ importers:
         specifier: ^0.1.10
         version: 0.1.11
       tar:
-        specifier: ^8.1.9
-        version: 8.1.9
+        specifier: ^8.2.1
+        version: 8.2.1
       winston:
         specifier: ^3.17.0
         version: 3.19.0
@@ -9823,8 +9823,8 @@ packages:
   tar-stream@3.3.0:
     resolution: {integrity: sha512-rQZZfW2Q4YDCFJyP8KFDG+gfMzcOHaMYq0gb9jzH2gsK0P5qXVpu+UoKE1qaZcs3/R6QVkJr2228nlZoM1V5PA==}
 
-  tar@8.1.9:
-    resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
+  tar@8.2.1:
+    resolution: {integrity: sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -19297,7 +19297,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@8.1.9: {}
+  tar@8.2.1: {}
 
   teex@1.0.1:
     dependencies:
