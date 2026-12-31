@@ -1,5 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { RedisSaver } from "../index.js";
+import { ShallowRedisSaver } from "../shallow.js";
+
+describe("Redis key prefixes", () => {
+  it.each(["checkpointPrefix", "checkpointWritePrefix"])(
+    "rejects unsafe %s before it can affect deletion patterns",
+    (field) => {
+      for (const Saver of [RedisSaver, ShallowRedisSaver]) {
+        for (const value of ["", "app*", "app?", "[app]", "app\\"]) {
+          expect(() => new Saver({} as never, { [field]: value })).toThrow(field);
+        }
+      }
+    }
+  );
+});
 
 describe("RedisSaver.deleteThread", () => {
   it("deletes checkpoints, writes, zset, and blob keys using correct patterns", async () => {

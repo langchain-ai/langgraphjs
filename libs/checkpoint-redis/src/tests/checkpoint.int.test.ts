@@ -356,6 +356,51 @@ describe("RedisSaver Integration Tests", () => {
     await redisClient.flushAll();
   });
 
+  it("uses custom prefixes for checkpoints, blobs, writes and search indexes", async () => {
+    const saver = await RedisSaver.fromUrl(redisUrl, {
+      checkpointPrefix: "app-1:cp",
+      checkpointWritePrefix: "app-1:write",
+      defaultTTL: 60,
+    });
+    try {
+      const config = {
+        configurable: { thread_id: "prefix", checkpoint_ns: "" },
+      };
+      const checkpoint = {
+        ...emptyCheckpoint(),
+        channel_values: { ch: "value" },
+        channel_versions: { ch: 1 },
+      };
+      const metadata = { source: "loop", step: 0, parents: {} } as const;
+      const other = new RedisSaver(redisClient);
+      await other.put(config, emptyCheckpoint(), metadata, {});
+      const saved = await saver.put(config, checkpoint, metadata, { ch: 1 });
+      await saver.putWrites(saved, [["ch", "pending"]], "task");
+
+      expect(
+        await redisClient.ttl("app-1:cp_blob:prefix::ch:1")
+      ).toBeGreaterThan(0);
+      expect(
+        await redisClient.exists(`app-1:write:prefix::${checkpoint.id}:task:0`)
+      ).toBe(1);
+      const tuple = await saver.getTuple(config);
+      expect(tuple?.checkpoint.channel_values).toEqual({ ch: "value" });
+      expect(tuple?.pendingWrites).toEqual([["task", "ch", "pending"]]);
+      const ids = [];
+      for await (const item of saver.list({})) ids.push(item.checkpoint.id);
+      expect(ids).toEqual([checkpoint.id]);
+      for (const index of ["app-1:cps", "app-1:cp_blobs", "app-1:writes"]) {
+        expect((await redisClient.ft.info(index)).indexName).toBe(index);
+      }
+
+      await saver.deleteThread("prefix");
+      expect(await redisClient.keys("app-1:*")).toEqual([]);
+      expect(await other.getTuple(config)).toBeDefined();
+    } finally {
+      await saver.end();
+    }
+  });
+
   it("keeps each branch's value when two checkpoints from one parent write the same channel", async () => {
     const saver = new RedisSaver(redisClient);
     const parentConfig = await saver.put(
@@ -1584,6 +1629,28 @@ describe("ShallowRedisSaver", () => {
     if (container) {
       await container.stop();
     }
+  });
+
+  it("allows a custom shallow checkpoint prefix with the default write prefix", async () => {
+    const custom = new ShallowRedisSaver(client, {
+      checkpointPrefix: "app_cp",
+    });
+    const config = { configurable: { thread_id: "prefix", checkpoint_ns: "" } };
+    const checkpoint = emptyCheckpoint();
+    const saved = await custom.put(
+      config,
+      checkpoint,
+      { source: "loop", step: 0, parents: {} },
+      {}
+    );
+    await custom.putWrites(saved, [["ch", "pending"]], "task");
+    expect(await client.exists("app_cp:prefix::shallow")).toBe(1);
+    expect(
+      await client.exists(`checkpoint_write:prefix::${checkpoint.id}:task:0`)
+    ).toBe(1);
+    expect((await custom.getTuple(config))?.checkpoint.id).toBe(checkpoint.id);
+    await custom.deleteThread("prefix");
+    expect(await client.exists("app_cp:prefix::shallow")).toBe(0);
   });
 
   it("should only keep the latest checkpoint per thread", async () => {

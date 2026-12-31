@@ -17,17 +17,24 @@ import {
 import { RunnableConfig } from "@langchain/core/runnables";
 import { createClient, createCluster } from "redis";
 import { assertSafeKeyComponent, escapeRediSearchTagValue } from "./utils.js";
-import { WRITE_KEYS_ZSET_PREFIX } from "./constants.js";
+import {
+  CHECKPOINT_PREFIX,
+  CHECKPOINT_WRITE_PREFIX,
+  WRITE_KEYS_ZSET_PREFIX,
+} from "./constants.js";
 
 // Type for Redis client - supports both standalone and cluster
 export type RedisClientType =
   | ReturnType<typeof createClient>
   | ReturnType<typeof createCluster>;
 
-const SCHEMAS = [
+const getSchemas = (
+  checkpointPrefix: string,
+  checkpointWritePrefix: string
+) => [
   {
-    index: "checkpoints",
-    prefix: "checkpoint:",
+    index: `${checkpointPrefix}s`,
+    prefix: `${checkpointPrefix}:`,
     schema: {
       "$.thread_id": { type: "TAG", AS: "thread_id" },
       "$.checkpoint_ns": { type: "TAG", AS: "checkpoint_ns" },
@@ -40,8 +47,8 @@ const SCHEMAS = [
     },
   },
   {
-    index: "checkpoint_blobs",
-    prefix: "checkpoint_blob:",
+    index: `${checkpointPrefix}_blobs`,
+    prefix: `${checkpointPrefix}_blob:`,
     schema: {
       "$.thread_id": { type: "TAG", AS: "thread_id" },
       "$.checkpoint_ns": { type: "TAG", AS: "checkpoint_ns" },
@@ -52,8 +59,8 @@ const SCHEMAS = [
     },
   },
   {
-    index: "checkpoint_writes",
-    prefix: "checkpoint_write:",
+    index: `${checkpointWritePrefix}s`,
+    prefix: `${checkpointWritePrefix}:`,
     schema: {
       "$.thread_id": { type: "TAG", AS: "thread_id" },
       "$.checkpoint_ns": { type: "TAG", AS: "checkpoint_ns" },
@@ -69,6 +76,11 @@ const SCHEMAS = [
 export interface TTLConfig {
   defaultTTL?: number; // TTL in minutes
   refreshOnRead?: boolean; // Whether to refresh TTL when reading
+}
+
+export interface RedisSaverConfig extends TTLConfig {
+  checkpointPrefix?: string;
+  checkpointWritePrefix?: string;
 }
 
 interface CheckpointDocument {
@@ -91,31 +103,43 @@ interface CheckpointDocument {
 export class RedisSaver extends BaseCheckpointSaver {
   private client: RedisClientType;
   private ttlConfig?: TTLConfig;
+  private readonly checkpointPrefix: string;
+  private readonly checkpointWritePrefix: string;
+  private readonly schemas: ReturnType<typeof getSchemas>;
 
-  constructor(client: RedisClientType, ttlConfig?: TTLConfig) {
+  constructor(client: RedisClientType, config?: RedisSaverConfig) {
     super();
     this.client = client;
-    this.ttlConfig = ttlConfig;
+    this.ttlConfig = config;
+    const {
+      checkpointPrefix = CHECKPOINT_PREFIX,
+      checkpointWritePrefix = CHECKPOINT_WRITE_PREFIX,
+    } = config ?? {};
+    assertSafeKeyComponent("checkpointPrefix", checkpointPrefix);
+    assertSafeKeyComponent("checkpointWritePrefix", checkpointWritePrefix);
+    this.checkpointPrefix = checkpointPrefix;
+    this.checkpointWritePrefix = checkpointWritePrefix;
+    this.schemas = getSchemas(checkpointPrefix, checkpointWritePrefix);
   }
 
   static async fromUrl(
     url: string,
-    ttlConfig?: TTLConfig
+    config?: RedisSaverConfig
   ): Promise<RedisSaver> {
     const client = createClient({ url });
+    const saver = new RedisSaver(client, config);
     await client.connect();
-    const saver = new RedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
   }
 
   static async fromCluster(
     rootNodes: Array<{ url: string }>,
-    ttlConfig?: TTLConfig
+    config?: RedisSaverConfig
   ): Promise<RedisSaver> {
     const client = createCluster({ rootNodes });
+    const saver = new RedisSaver(client, config);
     await client.connect();
-    const saver = new RedisSaver(client, ttlConfig);
     await saver.ensureIndexes();
     return saver;
   }
@@ -161,11 +185,11 @@ export class RedisSaver extends BaseCheckpointSaver {
 
     if (checkpointId) {
       // Get specific checkpoint
-      key = `checkpoint:${threadId}:${checkpointNs}:${checkpointId}`;
+      key = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:${checkpointId}`;
       jsonDoc = (await this.client.json.get(key)) as CheckpointDocument | null;
     } else {
       // Get latest checkpoint - need to search
-      const pattern = `checkpoint:${threadId}:${checkpointNs}:*`;
+      const pattern = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:*`;
       // Use keys for simplicity - scan would be better for large datasets
       const keys = await (this.client as any).keys(pattern);
 
@@ -219,7 +243,7 @@ export class RedisSaver extends BaseCheckpointSaver {
 
     const checkpointId = checkpoint.id || uuid6(0);
     assertSafeKeyComponent("checkpoint_id", checkpointId);
-    const key = `checkpoint:${threadId}:${checkpointNs}:${checkpointId}`;
+    const key = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:${checkpointId}`;
 
     // Copy checkpoint and filter channel_values to only include changed channels
     const storedCheckpoint = copyCheckpoint(checkpoint);
@@ -275,7 +299,7 @@ export class RedisSaver extends BaseCheckpointSaver {
         Object.entries(newVersions)
           .filter(([channel]) => channel in channelValues)
           .map(([channel, version]) => {
-            const blobKey = `checkpoint_blob:${threadId}:${checkpointNs}:${channel}:${version}`;
+            const blobKey = `${this.checkpointPrefix}_blob:${threadId}:${checkpointNs}:${channel}:${version}`;
             const blobDoc = {
               thread_id: threadId,
               checkpoint_ns: checkpointNs === "" ? "__empty__" : checkpointNs,
@@ -301,7 +325,7 @@ export class RedisSaver extends BaseCheckpointSaver {
           checkpoint.channel_versions
         ).map(
           ([channel, version]) =>
-            `checkpoint_blob:${threadId}:${checkpointNs}:${channel}:${version}`
+            `${this.checkpointPrefix}_blob:${threadId}:${checkpointNs}:${channel}:${version}`
         );
         if (referencedBlobKeys.length > 0) {
           await this.applyTTL(...referencedBlobKeys);
@@ -442,10 +466,14 @@ export class RedisSaver extends BaseCheckpointSaver {
               ? limit * 10
               : limit;
 
-        const results = await this.client.ft.search("checkpoints", query, {
-          LIMIT: { from: 0, size: fetchLimit },
-          SORTBY: { BY: "checkpoint_ts", DIRECTION: "DESC" },
-        });
+        const results = await this.client.ft.search(
+          `${this.checkpointPrefix}s`,
+          query,
+          {
+            LIMIT: { from: 0, size: fetchLimit },
+            SORTBY: { BY: "checkpoint_ts", DIRECTION: "DESC" },
+          }
+        );
 
         const documents = results.documents;
 
@@ -530,7 +558,7 @@ export class RedisSaver extends BaseCheckpointSaver {
         // Fall back to regular listing with manual filtering when thread_id is specified
         const threadId = config.configurable.thread_id;
         const checkpointNs = config.configurable.checkpoint_ns ?? "";
-        const pattern = `checkpoint:${threadId}:${checkpointNs}:*`;
+        const pattern = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:*`;
         // Use scan for better performance and cluster compatibility
         // Use keys for simplicity - scan would be better for large datasets
         const keys = await (this.client as any).keys(pattern);
@@ -545,7 +573,7 @@ export class RedisSaver extends BaseCheckpointSaver {
             options.before.configurable.thread_id || threadId;
           const beforeCheckpointNs =
             options.before.configurable.checkpoint_ns ?? checkpointNs;
-          const beforeKey = `checkpoint:${beforeThreadId}:${beforeCheckpointNs}:${options.before.configurable.checkpoint_id}`;
+          const beforeKey = `${this.checkpointPrefix}:${beforeThreadId}:${beforeCheckpointNs}:${options.before.configurable.checkpoint_id}`;
 
           const beforeIndex = keys.indexOf(beforeKey);
           if (beforeIndex > 0) {
@@ -600,12 +628,12 @@ export class RedisSaver extends BaseCheckpointSaver {
         // This is needed for validation tests that search globally with 'before' parameter
         const globalPattern =
           config?.configurable?.checkpoint_ns !== undefined
-            ? `checkpoint:*:${
+            ? `${this.checkpointPrefix}:*:${
                 config.configurable.checkpoint_ns === ""
                   ? "__empty__"
                   : config.configurable.checkpoint_ns
               }:*`
-            : "checkpoint:*";
+            : `${this.checkpointPrefix}:*`;
 
         const allKeys = await (this.client as any).keys(globalPattern);
         const allDocuments: { key: string; doc: CheckpointDocument }[] = [];
@@ -749,7 +777,7 @@ export class RedisSaver extends BaseCheckpointSaver {
       // never collide with regular per-step writes (whose `idx` is the
       // ordinal within `writes`).
       const writeIdx = WRITES_IDX_MAP[channel] ?? idx;
-      const writeKey = `checkpoint_write:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:${writeIdx}`;
+      const writeKey = `${this.checkpointWritePrefix}:${threadId}:${checkpointNs}:${checkpointId}:${taskId}:${writeIdx}`;
       writeKeys.push(writeKey);
 
       const writeDoc = {
@@ -805,7 +833,7 @@ export class RedisSaver extends BaseCheckpointSaver {
     }
 
     // Update checkpoint to indicate it has writes
-    const checkpointKey = `checkpoint:${threadId}:${checkpointNs}:${checkpointId}`;
+    const checkpointKey = `${this.checkpointPrefix}:${threadId}:${checkpointNs}:${checkpointId}`;
     const checkpointExists = await this.client.exists(checkpointKey);
     if (checkpointExists) {
       // Get the current document and update it
@@ -826,14 +854,14 @@ export class RedisSaver extends BaseCheckpointSaver {
     assertSafeKeyComponent("thread_id", threadId);
 
     // Delete checkpoints
-    const checkpointPattern = `checkpoint:${threadId}:*`;
+    const checkpointPattern = `${this.checkpointPrefix}:${threadId}:*`;
     const checkpointKeys = await (this.client as any).keys(checkpointPattern);
 
     if (checkpointKeys.length > 0) {
       await this.client.del(checkpointKeys);
     }
 
-    const writesPattern = `checkpoint_write:${threadId}:*`;
+    const writesPattern = `${this.checkpointWritePrefix}:${threadId}:*`;
     const writesKeys = await (this.client as any).keys(writesPattern);
 
     if (writesKeys.length > 0) {
@@ -850,7 +878,7 @@ export class RedisSaver extends BaseCheckpointSaver {
     // Delete channel blobs written by put(). Without this the
     // `checkpoint_blob:*` keys orphan forever, leaking memory and leaving
     // thread deletion incomplete. Mirrors PostgresSaver.deleteThread().
-    const blobPattern = `checkpoint_blob:${threadId}:*`;
+    const blobPattern = `${this.checkpointPrefix}_blob:${threadId}:*`;
     const blobKeys = await (this.client as any).keys(blobPattern);
 
     if (blobKeys.length > 0) {
@@ -882,7 +910,7 @@ export class RedisSaver extends BaseCheckpointSaver {
     assertSafeKeyComponent("checkpoint_ns", checkpointNs, { allowEmpty: true });
     assertSafeKeyComponent("checkpoint_id", checkpointId);
     // Search for all write documents for this checkpoint
-    const pattern = `checkpoint_write:${threadId}:${checkpointNs}:${checkpointId}:*`;
+    const pattern = `${this.checkpointWritePrefix}:${threadId}:${checkpointNs}:${checkpointId}:*`;
     const writeKeys = await (this.client as any).keys(pattern);
 
     if (writeKeys.length === 0) {
@@ -949,7 +977,7 @@ export class RedisSaver extends BaseCheckpointSaver {
       ).filter(([channel]) => !(channel in (checkpoint.channel_values ?? {})));
       const reconstructed = await Promise.all(
         missingChannels.map(async ([channel, version]) => {
-          const blobKey = `checkpoint_blob:${jsonDoc.thread_id}:${actualNs}:${channel}:${version}`;
+          const blobKey = `${this.checkpointPrefix}_blob:${jsonDoc.thread_id}:${actualNs}:${channel}:${version}`;
           const blobDoc = (await this.client.json.get(blobKey)) as any;
           // A carried-over blob may be gone here if it expired during an idle gap
           // > `defaultTTL`; skip the channel cleanly (absent, not corrupt) rather
@@ -1150,7 +1178,7 @@ export class RedisSaver extends BaseCheckpointSaver {
   private async ensureIndexes(): Promise<void> {
     // Runs before every write, so send all the commands at once: one round trip.
     await Promise.all(
-      SCHEMAS.map(async (schema) => {
+      this.schemas.map(async (schema) => {
         try {
           // Try to create the index
           await this.client.ft.create(schema.index, schema.schema as any, {
