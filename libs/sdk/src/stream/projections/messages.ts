@@ -24,13 +24,14 @@ import {
 } from "../assembled-to-message.js";
 import type { Message } from "../../types.messages.js";
 import type { ProjectionSpec, ProjectionRuntime } from "../types.js";
-import { ensureMessageInstances } from "../message-coercion.js";
-import { isRootNamespace, namespaceKey } from "../namespace.js";
+import { ensureMessageInstances } from "../../ui/message-coercion.js";
+import { isRootNamespace, namespaceKey } from "../../ui/namespace.js";
 import {
   buildMessageIndex,
   reconcileMessagesFromValues,
   shouldPreferValuesMessage,
 } from "../message-reconciliation.js";
+import { queueTask } from "../../ui/utils.js";
 import { openProjectionSubscription } from "./runtime.js";
 
 export function messagesProjection(
@@ -300,13 +301,13 @@ export function messagesProjection(
         if (!isRootNamespace(event.params.namespace)) return;
         const lifecycle = (event.params.data as { event?: string })?.event;
         if (lifecycle === "running") {
-          setTimeout(() => !disposed && closeRun(false), 0);
+          queueTask(() => !disposed && closeRun(false));
         } else if (
           lifecycle === "completed" ||
           lifecycle === "interrupted" ||
           lifecycle === "failed"
         ) {
-          setTimeout(() => !disposed && closeRun(true), 0);
+          queueTask(() => !disposed && closeRun(true));
         }
       });
 

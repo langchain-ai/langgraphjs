@@ -1,13 +1,11 @@
 # `client.threads`
 
 A **thread** is the durable carrier of an agent's state, backed by
-checkpoints. Most runs operate on a thread — either creating one
-implicitly (via `client.threads.stream(...)`) or attaching to an
-existing thread id.
+checkpoints. Most runs operate on a thread: create one with
+`client.threads.create(...)`, then start runs on its id.
 
-This guide covers the non-streaming CRUD, state, and history APIs.
-For **streaming**, see [Streaming](./streaming.md) — it's the
-recommended API for any real-time consumption.
+This guide covers the CRUD, state, and history APIs. To stream runs,
+see [Streaming](./streaming.md).
 
 ## Quick reference
 
@@ -25,8 +23,8 @@ recommended API for any real-time consumption.
 | [`updateState(threadId, options)`](#updatestate)          | Write new state (also creates a checkpoint).  |
 | [`patchState(threadIdOrConfig, metadata)`](#patchstate)   | Patch state metadata.                         |
 | [`getHistory(threadId, options?)`](#history)              | List past checkpoints.                        |
-| [`stream(threadId?, options)`](./streaming.md)            | Open a `ThreadStream` (recommended).          |
-| [`joinStream(threadId, options?)`](#joinstream-legacy)    | Legacy. Replay an in-flight v1 run.           |
+| [`joinStream(threadId, options?)`](#joinstream)           | Follow the runs on a thread.                  |
+| [`stream(threadId?, options)`](#stream-deprecated)        | Deprecated. Open a `ThreadStream`.            |
 
 ## CRUD
 
@@ -194,33 +192,25 @@ const history = await client.threads.getHistory<MyState>(threadId, {
 Each entry is a `ThreadState` with `values`, `next`, `tasks`,
 `checkpoint`, `parent_checkpoint`, `metadata`, `created_at`.
 
-## `joinStream` (legacy)
+## `joinStream`
 
-`client.threads.joinStream(threadId, options?)` re-attaches to an
-in-flight v1 run and replays its event stream:
+`client.threads.joinStream(threadId, options?)` streams the runs on a
+thread, including runs that other clients start:
 
 ```ts
 for await (const event of client.threads.joinStream(threadId, {
   lastEventId: "123",
-  streamMode: ["messages", "values"],
+  streamMode: ["run_modes", "lifecycle"],
 })) {
   console.log(event.event, event.data);
 }
 ```
 
-> **Deprecated for new code.** For all new streaming work, use
-> [`client.threads.stream(...)`](./streaming.md). The v2 primitive
-> has built-in re-attach semantics (just pass the existing `threadId`),
-> dedup, backfill, and typed projections.
+See [Follow a thread](./streaming.md#follow-a-thread) for its stream
+modes.
 
-## `stream(...)`
+## `stream` (deprecated)
 
-See the full guide at [Streaming](./streaming.md).
-
-```ts
-// New thread.
-const thread = client.threads.stream({ assistantId: "agent" });
-
-// Attach to an existing thread.
-const attached = client.threads.stream(threadId, { assistantId: "agent" });
-```
+`client.threads.stream(...)` and the `ThreadStream` it returns are
+removed in the next major. Use [`client.runs.stream(...)`](./streaming.md)
+instead. See the [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).

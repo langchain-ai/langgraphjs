@@ -41,14 +41,9 @@ export const interruptMatchers = {
 
 expect.extend(interruptMatchers);
 
-interface InterruptMatchers {
-  toBeInterrupted(): unknown;
-  toHaveInterruptValue(expected: unknown): unknown;
-}
-
 declare module "vitest" {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-object-type
-  interface Assertion<T = any> extends InterruptMatchers {}
-  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-  interface AsymmetricMatchersContaining extends InterruptMatchers {}
+  interface Matchers<R> {
+    toBeInterrupted(): R;
+    toHaveInterruptValue(expected: unknown): R;
+  }
 }

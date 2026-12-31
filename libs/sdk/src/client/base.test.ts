@@ -118,7 +118,7 @@ describe.each([["global"], ["mocked"]])(
     describe("header coalescing", () => {
       it("should properly merge headers with conflicting name casing", async () => {
         const client = new Client({ apiKey: "test-api-key" });
-        await (client.threads as any).fetch("/test", {
+        await (client.threads as any).request("/test", {
           headers: { "X-Api-Key": "custom-value" },
         });
         expect(expectedFetchMock).toHaveBeenCalledWith(
@@ -140,7 +140,7 @@ describe.each([["global"], ["mocked"]])(
           },
         });
 
-        await (client.threads as any).fetch("/test", {
+        await (client.threads as any).request("/test", {
           headers: {
             "x-custom": "custom-value",
             "x-override": "custom-value",
@@ -162,7 +162,7 @@ describe.each([["global"], ["mocked"]])(
         vi.clearAllMocks();
 
         // Test with null/undefined values
-        await (client.threads as any).fetch("/test", {
+        await (client.threads as any).request("/test", {
           headers: {
             "x-null": null,
             "x-undefined": undefined,
@@ -197,7 +197,7 @@ describe.each([["global"], ["mocked"]])(
         headers.append("x-multi", "value1");
         headers.append("x-multi", "value2");
 
-        await (client.threads as any).fetch("/test", { headers });
+        await (client.threads as any).request("/test", { headers });
 
         expect(expectedFetchMock).toHaveBeenCalledWith(
           expect.any(String),
@@ -223,7 +223,7 @@ describe.each([["global"], ["mocked"]])(
           ["x-multi", "value2"],
         ];
 
-        await (client.threads as any).fetch("/test", { headers });
+        await (client.threads as any).request("/test", { headers });
 
         expect(expectedFetchMock).toHaveBeenCalledWith(
           expect.any(String),
@@ -235,6 +235,20 @@ describe.each([["global"], ["mocked"]])(
             }),
           })
         );
+      });
+    });
+
+    describe("deprecated fetch()", () => {
+      it("forwards to request()", async () => {
+        const client = new Client({ apiKey: "test-api-key" });
+        const threads = client.threads as any;
+        const requestSpy = vi.spyOn(threads, "request");
+        const options = { method: "POST", json: { a: 1 } };
+
+        const result = await threads.fetch("/test", options);
+
+        expect(requestSpy).toHaveBeenCalledWith("/test", options);
+        expect(result).toBe(await requestSpy.mock.results[0].value);
       });
     });
 
@@ -314,6 +328,31 @@ describe.each([["global"], ["mocked"]])(
         await Promise.all([p1, p2]);
       });
 
+      it("does not coalesce a selected getState read with a full read", async () => {
+        const client = new Client({ apiKey: "k" });
+        const p1 = client.threads.getState("t-select");
+        const p2 = client.threads.getState("t-select", undefined, {
+          select: ["values.messages"],
+        });
+        await tick();
+        expect(expectedFetchMock).toHaveBeenCalledTimes(2);
+        flush();
+        await Promise.all([p1, p2]);
+      });
+
+      it("does not coalesce a selected getHistory read with a full read", async () => {
+        const client = new Client({ apiKey: "k" });
+        const p1 = client.threads.getHistory("t-hist-select", { limit: 20 });
+        const p2 = client.threads.getHistory("t-hist-select", {
+          limit: 20,
+          select: ["checkpoint", "tasks"],
+        });
+        await tick();
+        expect(expectedFetchMock).toHaveBeenCalledTimes(2);
+        flush();
+        await Promise.all([p1, p2]);
+      });
+
       it("does not coalesce when the caller supplies an AbortSignal", async () => {
         const client = new Client({ apiKey: "k" });
         const ac = new AbortController();
@@ -380,7 +419,7 @@ describe.each([["global"], ["mocked"]])(
           });
 
         const client = new Client();
-        await (client.threads as any).fetch("/test");
+        await (client.threads as any).request("/test");
 
         expect(expectedFetchMock).toHaveBeenNthCalledWith(
           1,
@@ -393,7 +432,7 @@ describe.each([["global"], ["mocked"]])(
         );
 
         const client2 = new Client({ apiKey: undefined });
-        await (client2.threads as any).fetch("/test");
+        await (client2.threads as any).request("/test");
 
         expect(expectedFetchMock).toHaveBeenNthCalledWith(
           2,
@@ -417,7 +456,7 @@ describe.each([["global"], ["mocked"]])(
           });
 
         const client = new Client({ apiKey: null });
-        await (client.threads as any).fetch("/test");
+        await (client.threads as any).request("/test");
 
         expect(expectedFetchMock).toHaveBeenCalledWith(
           expect.any(String),
@@ -442,7 +481,7 @@ describe.each([["global"], ["mocked"]])(
         const client = new Client({
           apiKey: "explicit-api-key",
         });
-        await (client.threads as any).fetch("/test");
+        await (client.threads as any).request("/test");
 
         expect(expectedFetchMock).toHaveBeenCalledWith(
           expect.any(String),
@@ -626,6 +665,93 @@ describe("identifier path encoding", () => {
     const req = lastRequest();
     expect(req.pathname).toBe("/threads/thread_123");
     expect(req.apiKey).toBe("secret");
+  });
+});
+
+describe("thread state select", () => {
+  let requests: { method: string; url: URL; body: unknown }[];
+  let fetchMock: MockFetch;
+
+  const checkpoint = {
+    thread_id: "thread_123",
+    checkpoint_ns: "",
+    checkpoint_id: "cp_1",
+    checkpoint_map: null,
+  };
+
+  beforeEach(() => {
+    requests = [];
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        method: init?.method ?? "GET",
+        url: new URL(String(input)),
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return new Response("{}", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as MockFetch;
+    overrideFetchImplementation(fetchMock);
+  });
+
+  it("getState sends select as repeated query params", async () => {
+    const client = new Client({ apiKey: "k" });
+    await client.threads.getState("thread_123", undefined, {
+      select: ["values.messages", "next"],
+    });
+    await client.threads.getState("thread_123", "cp_1", {
+      select: ["values.messages"],
+    });
+
+    const [latest, byId] = requests;
+    expect(latest.method).toBe("GET");
+    expect(latest.url.pathname).toBe("/threads/thread_123/state");
+    expect(latest.url.searchParams.getAll("select")).toEqual([
+      "values.messages",
+      "next",
+    ]);
+    expect(byId.url.pathname).toBe("/threads/thread_123/state/cp_1");
+    expect(byId.url.searchParams.getAll("select")).toEqual(["values.messages"]);
+  });
+
+  it("getState sends select in the body for a checkpoint object", async () => {
+    const client = new Client({ apiKey: "k" });
+    await client.threads.getState("thread_123", checkpoint, {
+      select: ["values.messages"],
+    });
+
+    const [req] = requests;
+    expect(req.method).toBe("POST");
+    expect(req.url.pathname).toBe("/threads/thread_123/state/checkpoint");
+    expect(req.body).toEqual({ checkpoint, select: ["values.messages"] });
+  });
+
+  it("getHistory sends select in the body", async () => {
+    const client = new Client({ apiKey: "k" });
+    await client.threads.getHistory("thread_123", {
+      select: ["values.messages", "checkpoint"],
+    });
+
+    const [req] = requests;
+    expect(req.method).toBe("POST");
+    expect(req.url.pathname).toBe("/threads/thread_123/history");
+    expect(req.body).toEqual({
+      limit: 10,
+      select: ["values.messages", "checkpoint"],
+    });
+  });
+
+  it("omits select when not passed", async () => {
+    const client = new Client({ apiKey: "k" });
+    await client.threads.getState("thread_123");
+    await client.threads.getState("thread_123", checkpoint);
+    await client.threads.getHistory("thread_123");
+
+    const [latest, byCheckpoint, history] = requests;
+    expect(latest.url.searchParams.has("select")).toBe(false);
+    expect(byCheckpoint.body).not.toHaveProperty("select");
+    expect(history.body).not.toHaveProperty("select");
   });
 });
 

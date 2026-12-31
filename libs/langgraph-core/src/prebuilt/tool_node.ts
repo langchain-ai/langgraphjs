@@ -5,7 +5,8 @@ import {
   isBaseMessage,
   isAIMessage,
 } from "@langchain/core/messages";
-import { RunnableToolLike } from "@langchain/core/runnables";
+import { mergeConfigs, RunnableToolLike } from "@langchain/core/runnables";
+import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import {
   DynamicTool,
   StructuredToolInterface,
@@ -226,9 +227,20 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
 
   protected async runTool(
     call: ToolCall,
-    config: LangGraphRunnableConfig,
+    nodeConfig: LangGraphRunnableConfig,
     state: unknown
   ): Promise<ToolMessage | Command> {
+    /**
+     * The tool runs with its call's id in its metadata, as `lc_tool_call_id`,
+     * so the runs it traces and the graphs it runs carry the id, and
+     * checkpointers that copy config metadata store it. A call without an id
+     * sets it to `undefined`, so they don't name an outer call. The tool runs
+     * in this config's async context too, so a graph it runs without passing
+     * its config on still gets the id.
+     */
+    const config = mergeConfigs<LangGraphRunnableConfig>(nodeConfig, {
+      metadata: { lc_tool_call_id: call.id },
+    });
     const tool = this.tools.find((tool) => tool.name === call.name);
     try {
       if (tool === undefined) {
@@ -244,7 +256,10 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
         store: (config.store as ToolRuntime["store"] | undefined) ?? null,
         writer: config.writer ?? config.configurable?.writer ?? null,
       };
-      const output = await tool.invoke(toolCall, runtime);
+      const output = await AsyncLocalStorageProviderSingleton.runWithConfig(
+        config,
+        () => tool.invoke(toolCall, runtime)
+      );
 
       if (
         (isBaseMessage(output) && output.getType() === "tool") ||

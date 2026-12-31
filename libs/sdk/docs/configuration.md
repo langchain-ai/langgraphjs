@@ -26,7 +26,7 @@ const client = new Client(config);
 | `timeoutMs`      | `number`                                              | No timeout                                                        |
 | `defaultHeaders` | `Record<string, string \| null \| undefined>`         | `{}`                                                              |
 | `onRequest`      | `(url, init) => RequestInit \| Promise<RequestInit>`  | —                                                                 |
-| `streamProtocol` | `"legacy" \| "v2" \| "v2-websocket"`                  | `"legacy"` (only affects the default transport for `threads.stream`) |
+| `streamProtocol` | `"legacy" \| "v2" \| "v2-websocket"`                  | `"legacy"` (deprecated, see [below](#streamprotocol))             |
 | `callerOptions`  | `AsyncCallerParams`                                   | `{ maxRetries: 4, maxConcurrency: 4 }`                            |
 
 ### `apiUrl`
@@ -82,17 +82,20 @@ new Client({
 });
 ```
 
-The hook applies to plain REST calls **and** to the SSE reconnect path
-on `client.threads.stream(...)`. It does not apply to the WebSocket
-transport's handshake.
+The hook applies to REST calls and to the streams of `runs.stream`,
+`runs.joinStream` and `threads.joinStream`, reconnects included.
 
 ### `streamProtocol`
+
+> **Deprecated:** only `client.threads.stream(...)` reads it, and both
+> are removed in the next major. `client.runs.stream(...)` needs no
+> protocol setting. See the [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
 
 Opt-in switch for the streaming protocol the SDK uses by default.
 
 | Value             | Effect                                                                           |
 | ----------------- | -------------------------------------------------------------------------------- |
-| `"legacy"`        | Default. `client.runs.stream(...)` uses the v1 protocol; `threads.stream` still works. |
+| `"legacy"`        | Default. `client.threads.stream(...)` uses the SSE transport.                    |
 | `"v2"`            | `client.threads.stream(...)` uses SSE transport (unchanged).                     |
 | `"v2-websocket"`  | `client.threads.stream(...)` uses the WebSocket transport by default.            |
 
@@ -129,7 +132,7 @@ Surrounding quotes are stripped automatically.
 
 ## Injecting a custom `fetch`
 
-Two paths:
+Pass it in `callerOptions`:
 
 ```ts
 new Client({
@@ -137,18 +140,9 @@ new Client({
 });
 ```
 
-applies `customFetch` to every REST call. For the streaming transport
-specifically, pass `fetch` through `threads.stream(...)`:
-
-```ts
-const thread = client.threads.stream({
-  assistantId: "agent",
-  fetch: customFetch,
-});
-```
-
-This is handy for injecting auth proxies, test mocks, or running in
-Next.js route handlers where you want to forward cookies.
+applies `customFetch` to every request, streams included. This is
+handy for injecting auth proxies, test mocks, or running in Next.js
+route handlers where you want to forward cookies.
 
 ## Aborting requests
 
@@ -161,4 +155,5 @@ setTimeout(() => ctrl.abort(), 5_000);
 await client.threads.search({ signal: ctrl.signal });
 ```
 
-For streaming, abort the run via `thread.close()`.
+For streaming, pass `signal` to `client.runs.stream(...)` and abort
+it to stop reading.

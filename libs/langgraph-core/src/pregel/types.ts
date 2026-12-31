@@ -71,6 +71,7 @@ interface StreamTasksResultOutput<
   StreamUpdates,
 > extends StreamTasksOutputBase {
   result: [Keys, StreamUpdates][];
+  error: unknown;
 }
 
 type StreamTasksOutput<StreamUpdates, StreamValues, Nodes = string> =
@@ -568,6 +569,11 @@ export type PregelParams<
    * Stream transformer factories registered at compile time.  These run
    * automatically for every `streamEvents(..., { version: "v3" })` call,
    * before any call-site transformers.
+   *
+   * @deprecated Stream transformers will be removed with event streaming in
+   * `@langchain/langgraph` 2.0. Write custom data with `config.writer` and
+   * read it with `graph.stream()` and `streamMode: "custom"` instead. See
+   * https://docs.langchain.com/oss/javascript/migrate/event-streaming
    */
   streamTransformers?: TStreamTransformers;
 };

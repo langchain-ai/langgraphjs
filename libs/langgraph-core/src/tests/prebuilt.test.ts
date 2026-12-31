@@ -49,6 +49,8 @@ import {
 // Enable automatic config passing
 import {
   Annotation,
+  type Checkpoint,
+  type CheckpointMetadata,
   Command,
   getCurrentTaskInput,
   GraphInterrupt,
@@ -3072,6 +3074,144 @@ describe("ToolNode", () => {
         aiMessage2,
       ],
     });
+  });
+});
+
+describe("ToolNode tool call id", () => {
+  /** Copies config metadata into each checkpoint, as the Agent Server does. */
+  class MetadataCopyingSaver extends MemorySaver {
+    async put(
+      config: RunnableConfig,
+      checkpoint: Checkpoint,
+      metadata: CheckpointMetadata
+    ): Promise<RunnableConfig> {
+      return super.put(config, checkpoint, { ...config.metadata, ...metadata });
+    }
+  }
+
+  /** A graph for a tool to run, as a Deep Agents subagent is run. */
+  const noteTaker = new StateGraph(
+    Annotation.Root({ topic: Annotation<string> })
+  )
+    .addNode("note", (state) => ({ topic: state.topic }))
+    .addEdge("__start__", "note")
+    .compile();
+
+  const research = tool(
+    async ({ topic }, config) => {
+      // A tool runs its graph with metadata of its own on top of the tool's,
+      // as Deep Agents does.
+      await noteTaker.invoke(
+        { topic },
+        { metadata: { ...config.metadata, lc_subagent_tool_call_id: "own" } }
+      );
+      return topic;
+    },
+    {
+      name: "research",
+      description: "Research a topic.",
+      schema: z.object({ topic: z.string() }),
+    }
+  );
+
+  const researchCalls = ["apples", "bananas"].map((topic) => ({
+    name: "research",
+    args: { topic },
+    id: `call_${topic}`,
+    type: "tool_call" as const,
+  }));
+
+  /**
+   * The tool call ids the parent's checkpoints name, and the
+   * "<call id> <topic>" pairs the tools' graphs' checkpoints name.
+   */
+  async function namedCalls(checkpointer: MemorySaver, config: RunnableConfig) {
+    const parentCalls = new Set<unknown>();
+    const toolGraphCalls = new Set<string>();
+    for await (const c of checkpointer.list(config)) {
+      const call = (c.metadata as Record<string, unknown>).lc_tool_call_id;
+      const topic = c.checkpoint.channel_values.topic;
+      if (!c.config.configurable?.checkpoint_ns) parentCalls.add(call);
+      else if (topic) toolGraphCalls.add(`${call} ${topic}`);
+    }
+    return { parentCalls, toolGraphCalls };
+  }
+
+  const eachGraphNamesItsCall = {
+    parentCalls: new Set([undefined]),
+    toolGraphCalls: new Set(["call_apples apples", "call_bananas bananas"]),
+  };
+
+  it("names the tool call in the checkpoints of graphs tools run", async () => {
+    const checkpointer = new MetadataCopyingSaver();
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode("tools", new ToolNode([research]))
+      .addEdge("__start__", "tools")
+      .compile({ checkpointer });
+    const config = { configurable: { thread_id: "1" } };
+
+    await graph.invoke(
+      { messages: [new AIMessage({ content: "", tool_calls: researchCalls })] },
+      config
+    );
+
+    expect(await namedCalls(checkpointer, config)).toEqual(
+      eachGraphNamesItsCall
+    );
+  });
+
+  it("names the tool call when a tool runs a graph without passing its config", async () => {
+    // Only tools made with `tool()` run in their own config's async context.
+    class Research extends StructuredTool {
+      name = "research";
+
+      description = "Research a topic.";
+
+      schema = z.object({ topic: z.string() });
+
+      async _call({ topic }: { topic: string }) {
+        await noteTaker.invoke({ topic });
+        return topic;
+      }
+    }
+    const checkpointer = new MetadataCopyingSaver();
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode("tools", new ToolNode([new Research()]))
+      .addEdge("__start__", "tools")
+      .compile({ checkpointer });
+    const config = { configurable: { thread_id: "1" } };
+
+    await graph.invoke(
+      { messages: [new AIMessage({ content: "", tool_calls: researchCalls })] },
+      config
+    );
+
+    expect(await namedCalls(checkpointer, config)).toEqual(
+      eachGraphNamesItsCall
+    );
+  });
+
+  it("names the tool call when createReactAgent sends each call to ToolNode", async () => {
+    const checkpointer = new MetadataCopyingSaver();
+    const agent = createReactAgent({
+      llm: new FakeToolCallingChatModel({
+        sleep: 0,
+        responses: [
+          new AIMessage({ content: "", tool_calls: researchCalls }),
+          new AIMessage("done"),
+        ],
+      }),
+      tools: [research],
+      checkpointer,
+      version: "v2",
+    });
+    const config = { configurable: { thread_id: "1" } };
+
+    await agent.invoke({ messages: [new HumanMessage("research")] }, config);
+
+    expect(await namedCalls(checkpointer, config)).toEqual(
+      eachGraphNamesItsCall
+    );
   });
 });
 

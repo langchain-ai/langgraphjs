@@ -39,7 +39,13 @@ import {
   isDeltaWritesVersioned,
 } from "../channels/base.js";
 import type { DeltaChannel } from "../channels/delta.js";
-import { isMessagesDeltaReducer } from "../graph/messages_reducer.js";
+import { isBinaryOperatorAggregate } from "../channels/binop.js";
+import {
+  inputMessageId,
+  isMessagesDeltaReducer,
+  isMessagesStateReducer,
+  isUuid,
+} from "../graph/messages_reducer.js";
 import { advanceDeltaCounters, checkpointSuperseded } from "./checkpoint.js";
 import type {
   Call,
@@ -65,6 +71,7 @@ import {
   ERROR_SOURCE_NODE,
   INPUT,
   INTERRUPT,
+  isTaskOutput,
   NULL_TASK_ID,
   RESUME,
   TAG_HIDDEN,
@@ -76,7 +83,9 @@ import {
   CONFIG_KEY_CHECKPOINT_ID,
   CONFIG_KEY_RESUME_MAP,
   CONFIG_KEY_REPLAY_STATE,
+  CONFIG_KEY_STRICT_RESUME,
   START,
+  type Interrupt,
 } from "../constants.js";
 import { ReplayState } from "./replay.js";
 import {
@@ -106,6 +115,7 @@ import {
   EmptyInputError,
   GraphInterrupt,
   isGraphInterrupt,
+  UnknownInterruptError,
 } from "../errors.js";
 import { getNewChannelVersions, patchConfigurable } from "./utils/index.js";
 import {
@@ -131,81 +141,180 @@ import type {
 const INPUT_DONE = Symbol.for("INPUT_DONE");
 const INPUT_RESUMING = Symbol.for("INPUT_RESUMING");
 const DEFAULT_LOOP_LIMIT = 25;
+const ROOT = "__root__";
 
 /**
- * Give the messages written to DeltaChannels stable ids, and return the writes
- * in `writes` that go to a DeltaChannel.
+ * Give the messages written to messages channels ids before they are saved,
+ * and return the writes in `writes` that go to a DeltaChannel.
  *
- * A DeltaChannel replays its saved writes on every read, and its reducer may
- * not assign missing ids (`messagesDeltaReducer` doesn't), so a message saved
- * without an id comes back without one, or with a new one on every read, and
- * nothing can target it by id, for example `RemoveMessage`.
+ * Otherwise the reducer mints the id when it reads the write, so `updates`,
+ * the saved write and state disagree, and a replay, fork or resume mints a new
+ * one; a DeltaChannel replays its saved writes on every read.
  *
- * In a channel whose reducer is {@link messagesDeltaReducer}, every
- * message-like it accepts (a message, a plain object, a string, a
- * `[role, content]` pair; alone, in an array or in an `Overwrite`) gets an id.
- * A plain message object stays plain, with the id on a copy, except in an
- * `Overwrite`, whose value the channel keeps as it is, so there it becomes a
- * message. Other DeltaChannels may hold other data, so there only message
- * objects get ids. Anything that can't become a message is left as it is, so
- * it fails where it always has, when the reducer reads it.
+ * A StateGraph's input is one write to START, so its values get ids by the
+ * channel they go to (the whole input in a root-channel graph).
  *
- * A write that changes is replaced in `writes` by a new `[channel, value]`
- * pair: arrays and pairs the caller passed in are never changed, only the ids
- * of message objects.
+ * `inputRunId` marks `writes` as the input of that run. A message in them
+ * without an id, or with an empty one, gets {@link inputMessageId}; others get
+ * a random id. A run id that is not a UUID gives random ids too, and so does
+ * an id a message in `channels` already has.
+ *
+ * Otherwise {@link messagesStateReducer} keeps an empty id, as its reducer
+ * does; {@link messagesDeltaReducer} replaces it. Plain message objects stay
+ * plain, with the id on a copy, except in a DeltaChannel `Overwrite`. Strings
+ * and `[role, content]` pairs become messages. Other DeltaChannels only get ids
+ * on message objects. Anything that can't become a message is left as it is.
+ *
+ * Changed writes are replaced in `writes`: arrays and objects the caller passed
+ * in are never changed, only the ids of message objects.
  */
-export function ensureDeltaMessageIds<W extends [PropertyKey, unknown]>(
+export function ensureMessageIds<W extends [PropertyKey, unknown]>(
   channels: Record<string, BaseChannel>,
-  writes: W[]
+  writes: W[],
+  inputRunId?: unknown
 ): W[] {
+  const runId = isUuid(inputRunId) ? inputRunId : undefined;
   const deltaWrites: W[] = [];
   for (let i = 0; i < writes.length; i += 1) {
     const [channelName, value] = writes[i];
     const channel = channels[String(channelName)];
-    if (!isDeltaChannel(channel)) continue;
-    if (isMessagesDeltaReducer((channel as DeltaChannel<unknown>).reducer)) {
-      const newValue = withMessageIds(value);
-      if (newValue !== value) writes[i] = [channelName, newValue] as W;
-    } else {
-      stampMessageIds(value);
-    }
-    deltaWrites.push(writes[i]);
+    const newValue =
+      channelName === START
+        ? inputWithMessageIds(channels, value, runId)
+        : channelValueWithMessageIds(
+            channel,
+            value,
+            inputIds(runId, String(channelName), channel)
+          );
+    if (newValue !== value) writes[i] = [channelName, newValue] as W;
+    if (isDeltaChannel(channel)) deltaWrites.push(writes[i]);
   }
   return deltaWrites;
 }
 
-function withMessageIds(value: unknown): unknown {
+/** The id of the input message at an index, for one channel. */
+type InputIds = (index: number) => string;
+
+function inputIds(
+  runId: string | undefined,
+  key: string,
+  saved: BaseChannel | undefined
+): InputIds | undefined {
+  if (runId === undefined) return undefined;
+  let taken: Set<string> | undefined;
+  return (index) => {
+    const id = inputMessageId(runId, key, index);
+    taken ??= savedMessageIds(saved);
+    if (!taken.has(id)) return id;
+    console.warn(
+      `Run ${runId} reuses an earlier run's id: the input message at ${key}[${index}] gets a random id so it does not replace that run's message.`
+    );
+    return uuidv4();
+  };
+}
+
+function savedMessageIds(channel: BaseChannel | undefined): Set<string> {
+  if (channel === undefined || !channel.isAvailable()) return new Set();
+  const value = channel.get();
+  if (!Array.isArray(value)) return new Set();
+  const ids = new Set<string>();
+  for (const item of value) {
+    const id = BaseMessage.isInstance(item)
+      ? item.id
+      : typeof item === "object" && item !== null
+        ? (item as { id?: unknown }).id
+        : undefined;
+    if (typeof id === "string") ids.add(id);
+  }
+  return ids;
+}
+
+function idAt(ids: InputIds | undefined, index: number): () => string {
+  return ids === undefined ? uuidv4 : () => ids(index);
+}
+
+function channelValueWithMessageIds(
+  channel: BaseChannel,
+  value: unknown,
+  ids?: InputIds
+): unknown {
+  if (isDeltaChannel(channel)) {
+    if (isMessagesDeltaReducer((channel as DeltaChannel<unknown>).reducer)) {
+      return withMessageIds(value, ids);
+    }
+    stampMessageIds(value, ids);
+    return value;
+  }
+  if (
+    isBinaryOperatorAggregate(channel) &&
+    isMessagesStateReducer(channel.operator)
+  ) {
+    return withStateMessageIds(value, ids);
+  }
+  return value;
+}
+
+function inputWithMessageIds(
+  channels: Record<string, BaseChannel>,
+  value: unknown,
+  runId: string | undefined
+): unknown {
+  if (ROOT in channels) {
+    return channelValueWithMessageIds(
+      channels[ROOT],
+      value,
+      inputIds(runId, ROOT, channels[ROOT])
+    );
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const changed: Record<string, unknown> = {};
+  let anyChanged = false;
+  for (const [key, item] of Object.entries(value)) {
+    const newItem = channelValueWithMessageIds(
+      channels[key],
+      item,
+      inputIds(runId, key, channels[key])
+    );
+    if (newItem !== item) {
+      changed[key] = newItem;
+      anyChanged = true;
+    }
+  }
+  if (!anyChanged) return value;
+  return Object.assign(
+    Object.create(Object.getPrototypeOf(value)),
+    value,
+    changed
+  );
+}
+
+function withStateMessageIds(value: unknown, ids?: InputIds): unknown {
   const [isOverwrite, overwriteValue] = _getOverwriteValue<unknown>(value);
-  if (!isOverwrite) {
-    return Array.isArray(value)
-      ? mapItems(value, writtenMessageWithId)
-      : writtenMessageWithId(value);
-  }
-  if (!Array.isArray(overwriteValue)) return value;
-  const items = mapItems(overwriteValue, messageWithId);
-  return items === overwriteValue ? value : new Overwrite(items);
+  const items = isOverwrite ? overwriteValue : value;
+  // The reducer keeps an empty id; an input id replaces it.
+  const keepEmpty = ids === undefined;
+  const newItems = Array.isArray(items)
+    ? mapItems(items, ids, (item, newId) =>
+        stateMessageWithId(item, newId, keepEmpty)
+      )
+    : stateMessageWithId(items, idAt(ids, 0), keepEmpty);
+  if (newItems === items) return value;
+  return isOverwrite ? new Overwrite(newItems) : newItems;
 }
 
-function mapItems(items: unknown[], fn: (item: unknown) => unknown): unknown[] {
-  const mapped = items.map(fn);
-  return mapped.every((item, i) => item === items[i]) ? items : mapped;
+function needsId(id: unknown, keepEmpty: boolean): boolean {
+  return id == null || (!keepEmpty && !id);
 }
 
-function writtenMessageWithId(item: unknown): unknown {
-  if (!isPlainObject(item)) return messageWithId(item);
-  // A plain message object stays plain: it's smaller to save and faster to
-  // replay, and the reducer makes the same message from it.
-  try {
-    if (coerceMessageLikeToMessage(item as BaseMessageLike).id) return item;
-  } catch {
-    return item;
-  }
-  return { ...item, id: uuidv4() };
-}
-
-function messageWithId(item: unknown): unknown {
+function stateMessageWithId(
+  item: unknown,
+  newId: () => string,
+  keepEmpty: boolean
+): unknown {
   if (BaseMessage.isInstance(item)) {
-    stampMessageIds(item);
+    if (needsId(item.id, keepEmpty)) setMessageId(item, newId);
     return item;
   }
   let message: BaseMessage;
@@ -214,7 +323,58 @@ function messageWithId(item: unknown): unknown {
   } catch {
     return item;
   }
-  if (!message.id) setMessageId(message);
+  if (isPlainObject(item)) {
+    return needsId(message.id, keepEmpty) ? { ...item, id: newId() } : item;
+  }
+  if (needsId(message.id, keepEmpty)) setMessageId(message, newId);
+  return message;
+}
+
+function withMessageIds(value: unknown, ids?: InputIds): unknown {
+  const [isOverwrite, overwriteValue] = _getOverwriteValue<unknown>(value);
+  if (!isOverwrite) {
+    return Array.isArray(value)
+      ? mapItems(value, ids, writtenMessageWithId)
+      : writtenMessageWithId(value, idAt(ids, 0));
+  }
+  if (!Array.isArray(overwriteValue)) return value;
+  const items = mapItems(overwriteValue, ids, messageWithId);
+  return items === overwriteValue ? value : new Overwrite(items);
+}
+
+function mapItems(
+  items: unknown[],
+  ids: InputIds | undefined,
+  fn: (item: unknown, newId: () => string) => unknown
+): unknown[] {
+  const mapped = items.map((item, i) => fn(item, idAt(ids, i)));
+  return mapped.every((item, i) => item === items[i]) ? items : mapped;
+}
+
+function writtenMessageWithId(item: unknown, newId: () => string): unknown {
+  if (!isPlainObject(item)) return messageWithId(item, newId);
+  // A plain message object stays plain: it's smaller to save and faster to
+  // replay, and the reducer makes the same message from it.
+  try {
+    if (coerceMessageLikeToMessage(item as BaseMessageLike).id) return item;
+  } catch {
+    return item;
+  }
+  return { ...item, id: newId() };
+}
+
+function messageWithId(item: unknown, newId: () => string): unknown {
+  if (BaseMessage.isInstance(item)) {
+    if (!item.id) setMessageId(item, newId);
+    return item;
+  }
+  let message: BaseMessage;
+  try {
+    message = coerceMessageLikeToMessage(item as BaseMessageLike);
+  } catch {
+    return item;
+  }
+  if (!message.id) setMessageId(message, newId);
   return message;
 }
 
@@ -224,21 +384,26 @@ function isPlainObject(item: unknown): item is Record<string, unknown> {
   return (proto === Object.prototype || proto === null) && !("lc" in item);
 }
 
-function stampMessageIds(value: unknown): void {
-  if (BaseMessage.isInstance(value)) {
-    if (value.id == null) setMessageId(value);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) stampMessageIds(item);
-    return;
-  }
+function stampMessageIds(value: unknown, ids?: InputIds): void {
   const [isOverwrite, overwriteValue] = _getOverwriteValue<unknown>(value);
-  if (isOverwrite) stampMessageIds(overwriteValue);
+  const items = isOverwrite ? overwriteValue : value;
+  if (Array.isArray(items)) {
+    items.forEach((item, i) => stampMessageId(item, idAt(ids, i)));
+  } else {
+    stampMessageId(items, idAt(ids, 0));
+  }
 }
 
-function setMessageId(message: BaseMessage): void {
-  message.id = uuidv4();
+function stampMessageId(item: unknown, newId: () => string): void {
+  if (BaseMessage.isInstance(item)) {
+    if (!item.id) setMessageId(item, newId);
+  } else if (Array.isArray(item) || _isOverwriteValue(item)) {
+    stampMessageIds(item);
+  }
+}
+
+function setMessageId(message: BaseMessage, newId: () => string): void {
+  message.id = newId();
   if (message.lc_kwargs != null) message.lc_kwargs.id = message.id;
 }
 
@@ -282,6 +447,7 @@ type PregelLoopParams = {
   checkpointNamespace: string[];
   addressed: boolean;
   isNested: boolean;
+  inputRunId?: unknown;
   resumeAtHead: boolean;
   addressedCheckpointSuperseded: boolean;
   manager?: CallbackManagerForChainRun;
@@ -411,6 +577,12 @@ export class PregelLoop {
   protected checkpointerGetNextVersion: (current: number | undefined) => number;
 
   channels: Record<string, BaseChannel>;
+
+  // Channel kinds are fixed for a run, so they are looked up once here
+  // instead of scanning every channel on each task and step.
+  protected deltaChannels: Record<string, BaseChannel>;
+
+  protected hasUntrackedChannels: boolean;
 
   protected checkpoint: Checkpoint;
 
@@ -553,6 +725,9 @@ export class PregelLoop {
 
   isNested: boolean;
 
+  /** The run whose input this loop applies, when it gives input messages ids. */
+  protected inputRunId: unknown;
+
   /** True when an explicit checkpoint_id targets the latest saved checkpoint. */
   protected resumeAtHead: boolean;
 
@@ -687,6 +862,12 @@ export class PregelLoop {
     this.checkpointMetadata = params.checkpointMetadata;
     this.checkpointPreviousVersions = params.checkpointPreviousVersions;
     this.channels = params.channels;
+    this.deltaChannels = Object.fromEntries(
+      Object.entries(this.channels).filter(([, c]) => isDeltaChannel(c))
+    );
+    this.hasUntrackedChannels = Object.values(this.channels).some(
+      (c) => c.lc_graph_name === "UntrackedValue"
+    );
     this.checkpointPendingWrites = params.checkpointPendingWrites;
     // Capture before this run's Command processing adds writes: these are the
     // delta writes already stored on the loaded checkpoint. RESUME writes are
@@ -705,6 +886,7 @@ export class PregelLoop {
     this.config = params.config;
     this.checkpointConfig = params.checkpointConfig;
     this.isNested = params.isNested;
+    this.inputRunId = params.inputRunId;
     this.resumeAtHead = params.resumeAtHead;
     this.addressedCheckpointSuperseded = params.addressedCheckpointSuperseded;
     this.manager = params.manager;
@@ -921,6 +1103,11 @@ export class PregelLoop {
       checkpointNamespace,
       channels,
       isNested,
+      // Not `metadata.run_id`: a graph a node invokes on its own thread
+      // inherits it, and its input would get the caller's ids. Not `runId`: it
+      // names a trace, and a caller that reuses it on a thread would replace
+      // earlier turns' messages.
+      inputRunId: isNested ? undefined : config.configurable?.run_id,
       resumeAtHead,
       addressedCheckpointSuperseded,
       manager: params.manager,
@@ -981,7 +1168,7 @@ export class PregelLoop {
     this._writtenTaskIds.add(taskId);
     // Before the writes are saved, kept in `checkpointPendingWrites` or
     // applied, so all of them hold the same message ids.
-    const deltaWrites = ensureDeltaMessageIds(this.channels, writes);
+    const deltaWrites = ensureMessageIds(this.channels, writes);
 
     // deduplicate writes to special channels, last write wins
     if (writesCopy.every(([key]) => key in WRITES_IDX_MAP)) {
@@ -990,21 +1177,9 @@ export class PregelLoop {
       );
     }
 
-    // Check if any channels are UntrackedValue (manual loop for perf)
-    let hasUntrackedChannels = false;
-    for (const key in this.channels) {
-      if (Object.prototype.hasOwnProperty.call(this.channels, key)) {
-        const channel = this.channels[key];
-        if (channel.lc_graph_name === "UntrackedValue") {
-          hasUntrackedChannels = true;
-          break;
-        }
-      }
-    }
-
     // Sanitize writes for checkpointing: remove UntrackedValue writes and sanitize Send packets
     let writesToSave = writesCopy;
-    if (hasUntrackedChannels) {
+    if (this.hasUntrackedChannels) {
       writesToSave = writesCopy
         .filter(([c]) => {
           // Don't persist UntrackedValue channel writes
@@ -1386,8 +1561,19 @@ export class PregelLoop {
     // drain was requested and tasks remain, stop here (without dispatching
     // them) so the run can be resumed later from the saved checkpoint. This
     // comes after the breakpoint check: a resume passes the next step's
-    // breakpoints, so draining in front of one would skip it.
-    if (this.control != null && this.control.drainRequested) {
+    // breakpoints, so draining in front of one would skip it. A subgraph that
+    // doesn't save as it goes (`checkpointer: false`, or `durability: "exit"`)
+    // finishes and its parent drains instead: a resume reruns the parent's
+    // node, which would repeat that subgraph's steps, and those of any
+    // subgraph the node called before it.
+    if (
+      this.control != null &&
+      this.control.drainRequested &&
+      !(
+        this.isNested &&
+        (this.checkpointer == null || this.durability === "exit")
+      )
+    ) {
       this.status = "draining";
       return false;
     }
@@ -1714,6 +1900,18 @@ export class PregelLoop {
         throw new Error("Cannot use Command(resume=...) without checkpointer");
       }
 
+      if (
+        hasResume &&
+        this.config.configurable?.[CONFIG_KEY_STRICT_RESUME] === true &&
+        // Nested calls inherit the parent's configurable.
+        !this.isNested &&
+        // A finished task can rerun and interrupt again on replay, while its
+        // earlier output still makes its interrupt look answered.
+        !this.addressedCheckpointSuperseded
+      ) {
+        this._refuseUnmatchedResume(command.resume);
+      }
+
       const writes: { [key: string]: PendingWrite[] } = {};
 
       // group writes by task id
@@ -1732,7 +1930,7 @@ export class PregelLoop {
       for (const [tid, ws] of Object.entries(writes)) {
         if (forks) {
           // These skip `putWrites`, which gives messages their ids.
-          ensureDeltaMessageIds(this.channels, ws);
+          ensureMessageIds(this.channels, ws);
           for (const [c, v] of ws) carried.push([tid, c, v]);
         } else {
           this.putWrites(tid, ws);
@@ -1853,9 +2051,10 @@ export class PregelLoop {
       if (inputWrites.length > 0) {
         // Before the input is applied, so this run reads the message ids that
         // are saved with it.
-        const deltaInput = ensureDeltaMessageIds(
+        const deltaInput = ensureMessageIds(
           this.channels,
-          inputWrites as PendingWrite[]
+          inputWrites as PendingWrite[],
+          this.inputRunId
         );
         const discardTasks = _prepareNextTasks(
           this.checkpoint,
@@ -2117,7 +2316,7 @@ export class PregelLoop {
     let newCounters: Record<string, [number, number]>;
     if (!exiting) {
       newCounters = advanceDeltaCounters(
-        this.channels,
+        this.deltaChannels,
         this.updatedChannels ?? new Set<string>(),
         this.checkpointMetadata.counters_since_delta_snapshot
       );
@@ -2139,7 +2338,7 @@ export class PregelLoop {
 
     const channelsToSnapshot = doCheckpoint
       ? deltaChannelsToSnapshot(
-          this.channels,
+          this.deltaChannels,
           newCounters,
           this._deltaWritesVersioned
             ? this.checkpoint.channel_versions
@@ -2227,7 +2426,7 @@ export class PregelLoop {
     const counters =
       this.checkpointMetadata.counters_since_delta_snapshot ?? {};
     const channelsToSnapshot = deltaChannelsToSnapshot(
-      this.channels,
+      this.deltaChannels,
       counters,
       this._deltaWritesVersioned ? this.checkpoint.channel_versions : undefined
     );
@@ -2362,19 +2561,55 @@ export class PregelLoop {
     tasks: Record<string, PregelExecutableTask<any, any>>
   ) {
     for (const [tid, k, v] of this.checkpointPendingWrites) {
-      if (
-        k === ERROR ||
-        k === ERROR_SOURCE_NODE ||
-        k === INTERRUPT ||
-        k === RESUME
-      ) {
-        continue;
-      }
+      if (!isTaskOutput(k)) continue;
       const task = tasks[tid];
       if (task) {
         task.writes.push([k, v]);
         this._reappliedTaskIds.add(tid);
       }
+    }
+  }
+
+  /** Ids of the interrupts still waiting for an answer: those of tasks with no output. */
+  protected _pendingInterruptIds(): Set<string> {
+    const finished = new Set(
+      this.checkpointPendingWrites
+        .filter(([, k]) => isTaskOutput(k))
+        .map(([tid]) => tid)
+    );
+    const interrupts = this.checkpointPendingWrites
+      .filter(([tid, k]) => k === INTERRUPT && !finished.has(tid))
+      .flatMap(([, , v]) => v) as Interrupt[];
+    return new Set(interrupts.flatMap(({ id }) => (id == null ? [] : [id])));
+  }
+
+  /**
+   * Strict resume mode: refuses a resume that names an interrupt that isn't
+   * pending, is an empty map, or is one value while several are pending.
+   */
+  protected _refuseUnmatchedResume(resume: unknown) {
+    const pending = this._pendingInterruptIds();
+    const pendingIds = [...pending].sort();
+    if (isPlainObject(resume) && Object.keys(resume).every(isXXH3)) {
+      const ids = Object.keys(resume);
+      if (ids.length === 0) {
+        throw new UnknownInterruptError("The resume map names no interrupt", {
+          reason: "empty_map",
+          pendingIds,
+        });
+      }
+      const unknown = ids.filter((id) => !pending.has(id)).sort();
+      if (unknown.length > 0) {
+        throw new UnknownInterruptError(
+          `Unknown or already-consumed interrupt: ${unknown[0]}`,
+          { reason: "not_pending", interruptIds: unknown, pendingIds }
+        );
+      }
+    } else if (pending.size > 1) {
+      throw new UnknownInterruptError(
+        "When there are multiple pending interrupts, you must specify the interrupt id when resuming.",
+        { reason: "ambiguous", pendingIds }
+      );
     }
   }
 

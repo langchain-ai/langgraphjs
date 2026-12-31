@@ -1,16 +1,28 @@
 import { zValidator } from "@hono/zod-validator";
 
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
 import { v7 as uuid7 } from "@langchain/core/utils/uuid";
 
 import { z } from "zod/v3";
 import * as schemas from "../schemas.mjs";
-import { stateSnapshotToThreadState } from "../state.mjs";
+import { selectThreadState, stateSnapshotToThreadState } from "../state.mjs";
 import { threads } from "../storage/context.mjs";
 import type { RunnableConfig, ThreadSelectField } from "../storage/types.mjs";
 import { jsonExtra } from "../utils/hono.mjs";
+import { serialiseAsDict } from "../utils/serde.mjs";
 
 const api = new Hono();
+
+const threadStreamModes = (parse: (value: string) => string[]) =>
+  z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((value) => [value ?? []].flat().flatMap(parse))
+    .pipe(z.array(z.enum(["lifecycle", "run_modes"])));
+
+const LIFECYCLE_EVENTS = new Set(["metadata", "interrupts", "gap"]);
 
 // Threads Routes
 api.post("/threads", zValidator("json", schemas.ThreadCreate), async (c) => {
@@ -211,19 +223,31 @@ api.get(
         .default("10")
         .transform((value) => parseInt(value, 10)),
       before: z.string().optional(),
+      select: z
+        .union([
+          schemas.ThreadStateSelectField,
+          z.array(schemas.ThreadStateSelectField),
+        ])
+        .optional()
+        .transform((value) => [value ?? []].flat()),
     })
   ),
   async (c) => {
     // Get Thread History
     const { thread_id } = c.req.valid("param");
-    const { limit, before } = c.req.valid("query");
+    const { limit, before, select } = c.req.valid("query");
 
     const states = await threads().state.list(
       { configurable: { thread_id, checkpoint_ns: "" } },
       { limit, before },
       c.var.auth
     );
-    return jsonExtra(c, states.map(stateSnapshotToThreadState));
+    return jsonExtra(
+      c,
+      states.map((state) =>
+        selectThreadState(stateSnapshotToThreadState(state), select)
+      )
+    );
   }
 );
 
@@ -234,7 +258,7 @@ api.post(
   async (c) => {
     // Get Thread History Post
     const { thread_id } = c.req.valid("param");
-    const { limit, before, metadata, checkpoint } = c.req.valid("json");
+    const { limit, before, metadata, checkpoint, select } = c.req.valid("json");
 
     const states = await threads().state.list(
       { configurable: { thread_id, checkpoint_ns: "", ...checkpoint } },
@@ -242,7 +266,12 @@ api.post(
       c.var.auth
     );
 
-    return jsonExtra(c, states.map(stateSnapshotToThreadState));
+    return jsonExtra(
+      c,
+      states.map((state) =>
+        selectThreadState(stateSnapshotToThreadState(state), select)
+      )
+    );
   }
 );
 
@@ -279,6 +308,56 @@ api.patch(
       c,
       await threads().patch(thread_id, { metadata }, c.var.auth)
     );
+  }
+);
+
+api.get(
+  "/threads/:thread_id/stream",
+  zValidator("param", z.object({ thread_id: z.string().uuid() })),
+  zValidator(
+    "query",
+    z.object({
+      stream_mode: threadStreamModes(schemas.parseStreamMode),
+      stream_modes: threadStreamModes((value) =>
+        value.split(",").filter(Boolean)
+      ),
+    })
+  ),
+  zValidator(
+    "header",
+    z.object({
+      "last-event-id": z
+        .string()
+        .regex(/^(-|-?\d+)?$/)
+        .optional(),
+    })
+  ),
+  async (c) => {
+    const { thread_id } = c.req.valid("param");
+    const query = c.req.valid("query");
+    const lastEventId = c.req.valid("header")["last-event-id"] || undefined;
+    const modes = [...query.stream_mode, ...query.stream_modes];
+    const lifecycleOnly =
+      modes.length > 0 && modes.every((mode) => mode === "lifecycle");
+
+    const stream = threads().stream;
+    if (stream == null) throw new HTTPException(404);
+    const events = await stream.join(
+      thread_id,
+      { lastEventId, signal: c.req.raw.signal },
+      c.var.auth
+    );
+
+    c.header(
+      "Location",
+      `/threads/${thread_id}/stream${new URL(c.req.url).search}`
+    );
+    return streamSSE(c, async (sse) => {
+      for await (const { id, event, data } of events) {
+        if (lifecycleOnly && !LIFECYCLE_EVENTS.has(event)) continue;
+        await sse.writeSSE({ id, event, data: serialiseAsDict(data) });
+      }
+    });
   }
 );
 

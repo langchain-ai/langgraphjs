@@ -7,7 +7,9 @@ import {
   type SerializerProtocol,
   type PendingWrite,
   type CheckpointMetadata,
+  type CheckpointPendingWrite,
   type ChannelVersions,
+  type DeltaChannelHistory,
   compareWritesSortKeys,
   writesSortKey,
   WRITES_IDX_MAP,
@@ -19,8 +21,16 @@ import { parse as parseArray } from "postgres-array";
 
 import { getMigrations } from "./migrations.js";
 import {
+  type DeltaStage1Row,
+  type DeltaStage2Row,
   type SQL_STATEMENTS,
   type SQL_TYPES,
+  MAX_BATCH_ROWS,
+  PRUNE_STRATEGIES,
+  type PruneStrategy,
+  getDeltaStage1SQL,
+  getDeltaStage2SQL,
+  getPruneSQLStatements,
   getSQLStatements,
   getTablesWithSchema,
 } from "./sql.js";
@@ -61,6 +71,93 @@ const _ensureCompleteOptions = (
 };
 
 const { Pool } = pg;
+
+/** Checkpoints per stage-1 page, as Python's `_DELTA_PAGE_SIZE`. */
+const DELTA_PAGE_SIZE = 1024;
+
+/** One channel's walk up the target's ancestors. */
+type DeltaWalk = {
+  channel: string;
+  /** Ancestors walked, the target's parent first. */
+  chain: string[];
+  /** The next ancestor: unset until the target is read, null once ended. */
+  cursor?: string | null;
+  /** The version whose stored blob ended the walk. */
+  seedVersion?: string;
+};
+
+/**
+ * Python's `_try_advance_walks` for one channel: walks as far as the stage-1
+ * rows read so far allow, up to a stored value, a root, or an ancestor on a
+ * page not read yet.
+ */
+function tryAdvanceWalk(
+  walk: DeltaWalk,
+  i: number,
+  targetId: string,
+  rows: Map<string, DeltaStage1Row>
+): void {
+  if (walk.cursor === undefined) {
+    const target = rows.get(targetId);
+    if (target === undefined) return;
+    walk.cursor = target.parent_checkpoint_id;
+  }
+  while (walk.cursor != null) {
+    const row = rows.get(walk.cursor);
+    if (row === undefined) return;
+    // More steps than rows read means a loop of parent links, on which the
+    // base walk never returns.
+    if (walk.chain.length === rows.size) {
+      throw new Error(`Checkpoint ${walk.cursor} is its own ancestor.`);
+    }
+    walk.chain.push(row.checkpoint_id);
+    if (row[`hb_${i}`]) {
+      walk.seedVersion = row[`ver_${i}`] as string;
+      walk.cursor = null;
+    } else {
+      walk.cursor = row.parent_checkpoint_id;
+    }
+  }
+}
+
+/**
+ * Thrown by `PostgresSaver.prune` in 1.2 for threads that use a `DeltaChannel`.
+ *
+ * @deprecated `prune` accepts those threads now, so nothing throws this. It
+ * will be removed in the next major version.
+ */
+export class DeltaChannelPruneError extends Error {
+  readonly threadIds: string[];
+
+  constructor(threadIds: string[]) {
+    super(
+      `keep_latest can't prune threads that use a DeltaChannel: ${threadIds.join(", ")}`
+    );
+    this.name = "DeltaChannelPruneError";
+    this.threadIds = threadIds;
+  }
+}
+
+/** A channel version, as the checkpoints reference it and `checkpoint_blobs` stores it. */
+type BlobVersion = { channel: string; version: string };
+
+/** Blobs a deleted checkpoint used and no kept one does, by channel. */
+function garbageBlobs(
+  freed: BlobVersion[],
+  referenced: BlobVersion[]
+): Map<string, string[]> {
+  const kept = new Set(
+    referenced.map((r) => JSON.stringify([r.channel, r.version]))
+  );
+  const garbage = new Map<string, string[]>();
+  for (const { channel, version } of freed) {
+    if (kept.has(JSON.stringify([channel, version]))) continue;
+    const versions = garbage.get(channel);
+    if (versions) versions.push(version);
+    else garbage.set(channel, [version]);
+  }
+  return garbage;
+}
 
 /**
  * LangGraph checkpointer that uses a Postgres instance as the backing store.
@@ -108,6 +205,8 @@ export class PostgresSaver extends BaseCheckpointSaver {
 
   private readonly SQL_STATEMENTS: SQL_STATEMENTS;
 
+  private readonly PRUNE_SQL: ReturnType<typeof getPruneSQLStatements>;
+
   protected isSetup: boolean;
 
   constructor(
@@ -120,6 +219,7 @@ export class PostgresSaver extends BaseCheckpointSaver {
     this.isSetup = false;
     this.options = _ensureCompleteOptions(options);
     this.SQL_STATEMENTS = getSQLStatements(this.options.schema);
+    this.PRUNE_SQL = getPruneSQLStatements(this.options.schema);
   }
 
   /**
@@ -676,6 +776,25 @@ export class PostgresSaver extends BaseCheckpointSaver {
       this._dumpMetadata(metadata),
     ]);
 
+    const checkpointRow = [
+      thread_id,
+      checkpoint_ns,
+      checkpoint.id,
+      checkpoint_id,
+      serializedCheckpoint,
+      serializedMetadata,
+    ];
+    if (serializedBlobs.length <= MAX_BATCH_ROWS) {
+      await this.pool.query(
+        serializedBlobs.length > 0
+          ? this.SQL_STATEMENTS.UPSERT_CHECKPOINT_WITH_BLOBS_SQL(
+              serializedBlobs.length
+            )
+          : this.SQL_STATEMENTS.UPSERT_CHECKPOINTS_SQL,
+        [...checkpointRow, ...serializedBlobs.flatMap((b) => b.slice(2))]
+      );
+      return nextConfig;
+    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -685,14 +804,10 @@ export class PostgresSaver extends BaseCheckpointSaver {
           serializedBlob
         );
       }
-      await client.query(this.SQL_STATEMENTS.UPSERT_CHECKPOINTS_SQL, [
-        thread_id,
-        checkpoint_ns,
-        checkpoint.id,
-        checkpoint_id,
-        serializedCheckpoint,
-        serializedMetadata,
-      ]);
+      await client.query(
+        this.SQL_STATEMENTS.UPSERT_CHECKPOINTS_SQL,
+        checkpointRow
+      );
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK");
@@ -729,6 +844,23 @@ export class PostgresSaver extends BaseCheckpointSaver {
       writes,
       taskPath ?? ""
     );
+    if (
+      query === this.SQL_STATEMENTS.INSERT_CHECKPOINT_WRITES_SQL &&
+      dumpedWrites.length <= MAX_BATCH_ROWS
+    ) {
+      // One statement is atomic alone, so this skips BEGIN and COMMIT and a
+      // round trip per row.
+      await this.pool.query(
+        this.SQL_STATEMENTS.INSERT_CHECKPOINT_WRITES_BATCH_SQL(
+          dumpedWrites.length
+        ),
+        [
+          ...dumpedWrites[0].slice(0, 5),
+          ...dumpedWrites.flatMap((w) => w.slice(5)),
+        ]
+      );
+      return;
+    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -768,5 +900,401 @@ export class PostgresSaver extends BaseCheckpointSaver {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Prune checkpoints for the given threads. Ported from langgraph (Python)'s
+   * `PostgresSaver.prune`.
+   *
+   * `"delete"` removes every checkpoint, write and blob of the threads, in one
+   * transaction.
+   *
+   * `"keep_latest"` (the default) keeps the latest checkpoint of each
+   * namespace (the one `getTuple` loads, plus its parent when it predates v4
+   * and has pending sends), with its pending writes and the blobs it
+   * references, and deletes the rest. A subgraph call's namespace is deleted
+   * with the root checkpoint the call started from, except a
+   * `checkpointer: true` subgraph's, which keeps its latest checkpoint. Each
+   * thread is pruned in its own transaction, on one snapshot of it, so a run
+   * appending to the thread meanwhile is safe (with a `DeltaChannel`, from
+   * `@langchain/langgraph` 1.5.0 and this version of the package). Runs that
+   * overlap on the thread, or fork or replay from a checkpoint being deleted,
+   * can lose earlier values without an error. A thread that fails because
+   * another transaction changed it leaves the threads before it pruned, and
+   * retrying is safe.
+   *
+   * A `DeltaChannel`'s latest value is rebuilt from older checkpoints, so
+   * `"keep_latest"` also keeps the ones holding its writes, back to its last
+   * snapshot. After `updateState`, it can keep more than it needs until the next
+   * run. A kept checkpoint's parent becomes the next one kept, if any. Only the
+   * latest checkpoint is promised to read right: with several `DeltaChannel`s,
+   * an older one can miss part of a value.
+   *
+   * @param threadIds - The thread IDs to prune.
+   * @param options.strategy - `"keep_latest"` (default) or `"delete"`.
+   * @throws {TypeError} If `threadIds` is a single string.
+   * @throws {Error} If `strategy` is unknown, or if another transaction, such
+   * as a second prune, changes a thread's rows while `"keep_latest"` prunes it
+   * (Postgres serialization failure or deadlock). Retrying is safe.
+   */
+  async prune(
+    threadIds: string[],
+    options?: { strategy?: PruneStrategy }
+  ): Promise<void> {
+    const strategy = options?.strategy ?? "keep_latest";
+    if (typeof threadIds === "string") {
+      throw new TypeError(
+        "threadIds must be an array of thread IDs, not a string"
+      );
+    }
+    if (!PRUNE_STRATEGIES.includes(strategy)) {
+      throw new Error(`Unknown prune strategy: ${JSON.stringify(strategy)}`);
+    }
+    const ids = threadIds.map(String);
+    if (ids.length === 0) return;
+
+    if (strategy === "delete") {
+      await this._inTransaction(async (client) => {
+        for (const sql of this.PRUNE_SQL.DELETE_THREADS_SQL) {
+          await client.query(sql, [ids]);
+        }
+      });
+      return;
+    }
+
+    for (const threadId of ids) {
+      // A snapshot of the thread: what a run saves meanwhile is neither seen
+      // nor deleted, whatever its checkpoint id.
+      await this._inTransaction(
+        (client) => this._keepLatest(client, threadId),
+        "REPEATABLE READ"
+      );
+    }
+  }
+
+  private async _inTransaction(
+    fn: (client: pg.PoolClient) => Promise<void>,
+    isolation?: "REPEATABLE READ"
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query(
+        isolation ? `BEGIN ISOLATION LEVEL ${isolation}` : "BEGIN"
+      );
+      await fn(client);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** One thread's `keep_latest` statements, in its transaction. */
+  private async _keepLatest(
+    client: pg.PoolClient,
+    threadId: string
+  ): Promise<void> {
+    const sql = this.PRUNE_SQL;
+    const { rows: heads } = await client.query<{
+      checkpoint_ns: string;
+      head: string;
+      sends_parent: string | null;
+      root: string | null;
+      root_saved: boolean;
+    }>(sql.HEADS_SQL, [threadId]);
+    const { rows: found } = await client.query<{
+      checkpoint_ns: string;
+      channels: string[];
+    }>(sql.DELTA_CHANNELS_SQL, [threadId]);
+    const deltaChannels = new Map(
+      found.map((row) => [row.checkpoint_ns, row.channels])
+    );
+
+    const kept = new Map<string, string[]>(
+      heads.map((h) => [
+        h.checkpoint_ns,
+        [h.head, h.sends_parent].filter((id): id is string => !!id),
+      ])
+    );
+    // A subgraph call's namespace has its task id after a ":", unlike a
+    // `checkpointer: true` subgraph's, whose state outlives each call. A call
+    // goes with the root checkpoint it started from, but only once that one is
+    // saved: runs save in the background, so a call can commit first.
+    const calls = new Set(
+      heads
+        .filter(
+          (h) =>
+            h.checkpoint_ns.includes(":") &&
+            h.root_saved &&
+            !(kept.get("") ?? []).includes(h.root as string)
+        )
+        .map((h) => h.checkpoint_ns)
+    );
+    if (calls.size > 0) {
+      for (const statement of sql.SUBGRAPH_CALLS_SQL) {
+        await client.query(statement, [threadId, [...calls]]);
+      }
+    }
+    for (const [ns, latest] of kept) {
+      if (calls.has(ns)) continue;
+      let ids = latest;
+      const channels = deltaChannels.get(ns);
+      if (channels !== undefined) {
+        const read = await this._deltaCheckpoints(
+          client,
+          threadId,
+          ns,
+          latest[0],
+          channels
+        );
+        ids = [...new Set([...latest, ...read])];
+        await client.query(sql.COUNTERS_SQL, [
+          threadId,
+          ns,
+          ids[ids.length - 1],
+          Object.fromEntries(channels.map((ch) => [ch, [0, 0]])),
+          channels,
+        ]);
+      }
+      const { rows: unkept } = await client.query<{ checkpoint_id: string }>(
+        sql.UNKEPT_SQL,
+        [threadId, ns, ids]
+      );
+      if (unkept.length > 0) {
+        await client.query(sql.WRITES_SQL, [
+          threadId,
+          ns,
+          unkept.map((row) => row.checkpoint_id),
+        ]);
+      }
+      const { rows: freed } = await client.query<BlobVersion>(
+        sql.CHECKPOINTS_SQL,
+        [threadId, ns, ids]
+      );
+      await client.query(sql.PARENTS_SQL, [
+        threadId,
+        ns,
+        Object.fromEntries(ids.map((id, i) => [id, ids[i + 1] ?? null])),
+      ]);
+      if (freed.length > 0) {
+        const { rows: referenced } = await client.query<BlobVersion>(
+          sql.REFERENCED_BLOBS_SQL,
+          [threadId, ns]
+        );
+        for (const [channel, versions] of garbageBlobs(freed, referenced)) {
+          await client.query(sql.BLOBS_SQL, [threadId, ns, channel, versions]);
+        }
+      }
+    }
+  }
+
+  /**
+   * The checkpoints `head` reads its `DeltaChannel`s from, newest first: up its
+   * ancestors, a channel's writes until the nearest stored value, as
+   * `tryAdvanceWalk` walks them.
+   *
+   * Includes every checkpoint down to the first that names all its
+   * `DeltaChannel`s: a channel that nothing names is stored there, and these
+   * hold its writes since.
+   */
+  private async _deltaCheckpoints(
+    client: pg.PoolClient,
+    threadId: string,
+    ns: string,
+    head: string,
+    channels: string[]
+  ): Promise<string[]> {
+    const sql = this.PRUNE_SQL;
+    const params = [threadId, ns, channels];
+    const { rows: chain } = await client.query<{
+      checkpoint_id: string;
+      parent_checkpoint_id: string | null;
+      names_all: boolean | null;
+      channel: string | null;
+      version: string | null;
+      inline: boolean | null;
+    }>(sql.CHAIN_SQL, params);
+    const { rows: blobs } = await client.query<BlobVersion>(
+      sql.STORED_SQL,
+      params
+    );
+    const { rows: writes } = await client.query<{
+      checkpoint_id: string;
+      channel: string;
+    }>(sql.WRITTEN_SQL, params);
+
+    const key = (...parts: (string | null)[]) => JSON.stringify(parts);
+    // langgraph-checkpoint-postgres (Python) 3.1.0 and 3.1.1 find a snapshot
+    // only on the checkpoint with its marker.
+    const marked = new Set(
+      chain.filter((c) => c.inline).map((c) => key(c.channel, c.version))
+    );
+    const versions = new Set(
+      blobs.map((b) => key(b.channel, b.version)).filter((v) => !marked.has(v))
+    );
+    const stored = new Set(
+      chain
+        .filter((c) => c.inline || versions.has(key(c.channel, c.version)))
+        .map((c) => key(c.checkpoint_id, c.channel))
+    );
+    const used = new Set([
+      ...stored,
+      ...writes.map((w) => key(w.checkpoint_id, w.channel)),
+    ]);
+    const unvisited = new Map(chain.map((c) => [c.checkpoint_id, c]));
+    const read: string[] = [];
+    let unread = channels;
+    let unnamed = true;
+    let row = unvisited.get(head);
+    while (row !== undefined && (unnamed || unread.length > 0)) {
+      const id = row.checkpoint_id;
+      if (unnamed || unread.some((ch) => used.has(key(id, ch)))) read.push(id);
+      unread = unread.filter((ch) => !stored.has(key(id, ch)));
+      unnamed &&= !row.names_all;
+      // Visits each checkpoint once, so a loop of parent links ends the walk.
+      unvisited.delete(id);
+      row = unvisited.get(row.parent_checkpoint_id ?? "");
+    }
+    return read;
+  }
+
+  /**
+   * Port of langgraph (Python)'s `PostgresSaver.get_delta_channel_history`:
+   * the base walk's result without a `getTuple` per ancestor.
+   *
+   * Stage 1 pages through the thread's checkpoints newest first, starting at
+   * the target, reading each one's parent and, per channel, its version and
+   * whether a blob is stored at it, and walks each channel's ancestors over
+   * the rows read up to its first stored value. Paging stops once every
+   * channel has one or a page comes back short. If a walk is left on an
+   * ancestor no page held, they start over on every checkpoint, read in one
+   * statement. Stage 2 reads the walked writes and the stored values' blobs
+   * in one query. Unlike Python, only blobs count as stored values, as `put`
+   * stores every value as one, and writes follow `writesSortKey`, as the base
+   * walk's do.
+   *
+   * @remarks Beta. See {@link BaseCheckpointSaver.getDeltaChannelHistory}.
+   */
+  async getDeltaChannelHistory(options: {
+    config: RunnableConfig;
+    channels: string[];
+  }): Promise<Record<string, DeltaChannelHistory>> {
+    const channels = Array.from(new Set(options.channels));
+    if (channels.length === 0) return {};
+    const { thread_id, checkpoint_ns = "" } = options.config.configurable ?? {};
+    let targetId: string = options.config.configurable?.checkpoint_id;
+    if (!targetId) {
+      const target = await this.getTuple(options.config);
+      if (target === undefined) {
+        return Object.fromEntries(channels.map((ch) => [ch, { writes: [] }]));
+      }
+      targetId = target.config.configurable?.checkpoint_id;
+    }
+
+    let stage1SQL = getDeltaStage1SQL(
+      this.options.schema,
+      channels.length,
+      true
+    );
+    const rows = new Map<string, DeltaStage1Row>();
+    const startWalks = (): DeltaWalk[] =>
+      channels.map((channel) => ({ channel, chain: [] }));
+    let walks = startWalks();
+    let cursor = targetId;
+    for (;;) {
+      const { rows: page }: { rows: DeltaStage1Row[] } = await this.pool.query(
+        stage1SQL,
+        [...channels, thread_id, checkpoint_ns, cursor, DELTA_PAGE_SIZE]
+      );
+      // The first page opens with the target if it is stored.
+      if (
+        page.length === 0 ||
+        (cursor === targetId && page[0].checkpoint_id !== targetId)
+      ) {
+        break;
+      }
+      for (const row of page) rows.set(row.checkpoint_id, row);
+      walks.forEach((walk, i) => tryAdvanceWalk(walk, i, targetId, rows));
+      if (
+        walks.every((walk) => walk.seedVersion !== undefined) ||
+        page.length < DELTA_PAGE_SIZE
+      ) {
+        break;
+      }
+      cursor = page[page.length - 1].checkpoint_id;
+      stage1SQL = getDeltaStage1SQL(this.options.schema, channels.length);
+    }
+    // A walk is left on an ancestor no page held: never stored, deleted by a
+    // prune between two pages, or above the target, as JS's uuid6 does not clamp
+    // to the last id. So walk every checkpoint, read in one statement, which no
+    // prune can split.
+    if (walks.some((walk) => walk.cursor != null)) {
+      const { rows: all } = await this.pool.query<DeltaStage1Row>(stage1SQL, [
+        ...channels,
+        thread_id,
+        checkpoint_ns,
+        null,
+        null,
+      ]);
+      const allRows = new Map(all.map((row) => [row.checkpoint_id, row]));
+      walks = startWalks();
+      walks.forEach((walk, i) => tryAdvanceWalk(walk, i, targetId, allRows));
+    }
+
+    const chained = walks.filter((walk) => walk.chain.length > 0);
+    const seeded = walks.filter((walk) => walk.seedVersion !== undefined);
+    const { rows: stage2Rows } =
+      chained.length > 0
+        ? await this.pool.query<DeltaStage2Row>(
+            getDeltaStage2SQL(
+              this.options.schema,
+              chained.length,
+              seeded.length
+            ),
+            [
+              thread_id,
+              checkpoint_ns,
+              ...chained.flatMap((walk) => [walk.channel, walk.chain]),
+              ...seeded.flatMap((walk) => [walk.channel, walk.seedVersion]),
+            ]
+          )
+        : { rows: [] };
+
+    const result: Record<string, DeltaChannelHistory> = {};
+    for (const { channel, chain } of walks) {
+      const writesOf = new Map(
+        chain.map((id) => [id, [] as Extract<DeltaStage2Row, { _kind: "w" }>[]])
+      );
+      let seed: DeltaStage2Row | undefined;
+      for (const row of stage2Rows) {
+        if (row.channel !== channel) continue;
+        if (row._kind === "w") writesOf.get(row.checkpoint_id)?.push(row);
+        else seed = row;
+      }
+      const writes: CheckpointPendingWrite[] = [];
+      for (const id of chain.slice().reverse()) {
+        const rowsOfId = (writesOf.get(id) ?? []).sort((a, b) =>
+          compareWritesSortKeys(
+            writesSortKey(a.task_path, a.task_id, a.idx),
+            writesSortKey(b.task_path, b.task_id, b.idx)
+          )
+        );
+        for (const row of rowsOfId) {
+          writes.push([
+            row.task_id,
+            channel,
+            await this.serde.loadsTyped(row.type, row.blob),
+          ]);
+        }
+      }
+      const entry: DeltaChannelHistory = { writes };
+      if (seed !== undefined && seed.type !== "empty") {
+        entry.seed = await this.serde.loadsTyped(seed.type, seed.blob);
+      }
+      result[channel] = entry;
+    }
+    return result;
   }
 }

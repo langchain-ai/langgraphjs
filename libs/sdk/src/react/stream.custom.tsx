@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EventStreamEvent, StreamManager } from "../ui/manager.js";
-import { DEFAULT_MESSAGES_KEY } from "../stream/constants.js";
+import { DEFAULT_MESSAGES_KEY } from "../ui/constants.js";
 import type {
   GetUpdateType,
   GetCustomEventType,
@@ -185,8 +185,7 @@ export function useStreamCustom<
 
   useEffect(() => {
     if (shouldReconstructSubagents) {
-      // skipIfPopulated: true ensures we don't overwrite subagents from active streaming
-      stream.reconstructSubagents(historyMessages, { skipIfPopulated: true });
+      stream.reconstructSubagents(historyMessages);
     }
     // We intentionally only run this when shouldReconstructSubagents changes
     // to avoid unnecessary reconstructions during streaming
@@ -263,13 +262,18 @@ export function useStreamCustom<
         },
         onError(error) {
           options.onError?.(error, undefined);
+          submitOptions?.onError?.(error, undefined);
         },
+        isReplaying: true,
       }
     );
   };
 
   const handledToolsRef = useRef<Set<string>>(new Set());
+  const handledThreadIdRef = useRef(threadId);
   useEffect(() => {
+    if (handledThreadIdRef.current === threadId) return;
+    handledThreadIdRef.current = threadId;
     handledToolsRef.current.clear();
   }, [threadId]);
 

@@ -6,6 +6,7 @@ import type {
 import {
   Client,
   type MessagesTupleStreamEvent,
+  type StreamMode,
 } from "@langchain/langgraph-sdk";
 import { RemoteGraph } from "@langchain/langgraph/remote";
 import postgres from "postgres";
@@ -22,9 +23,16 @@ import {
   it,
   vi,
 } from "vitest";
-import { findLast, gatherIterator, truncate } from "./utils.mjs";
+import {
+  assertEnded,
+  findLast,
+  gatherIterator,
+  truncate,
+} from "./utils.mjs";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { connect } from "node:net";
 import waitPort from "wait-port";
 
 const API_URL = "http://localhost:2024";
@@ -802,6 +810,111 @@ describe("threads copy", () => {
     expect(filteredHistory.at(-1)?.values.messages.length).toBe(4);
   });
 
+  it.concurrent("history before a checkpoint config", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    await client.runs.wait(thread.thread_id, assistant.assistant_id, {
+      input: { messages: [{ type: "human", content: "foo" }] },
+      config: globalConfig,
+    });
+
+    const history = await client.threads.getHistory(thread.thread_id);
+    const page = await client.threads.getHistory(thread.thread_id, {
+      before: {
+        configurable: { checkpoint_id: history[1].checkpoint.checkpoint_id },
+      },
+    });
+
+    expect(page.map((state) => state.checkpoint.checkpoint_id)).toEqual(
+      history.slice(2).map((state) => state.checkpoint.checkpoint_id)
+    );
+
+    // Deprecated: a checkpoint ID string, until 2.0.0.
+    const legacy = await fetch(
+      `${API_URL}/threads/${thread.thread_id}/history`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ before: history[1].checkpoint.checkpoint_id }),
+      }
+    ).then((res) => res.json());
+    expect(legacy).toEqual(page);
+  });
+
+  it.concurrent("history with select", async () => {
+    const thread = await client.threads.create();
+    await client.runs.wait(thread.thread_id, "agent", {
+      input: { messages: [{ type: "human", content: "foo" }] },
+      config: globalConfig,
+    });
+
+    const history = await client.threads.getHistory<AgentState>(
+      thread.thread_id,
+      { select: ["values.messages", "tasks"] }
+    );
+
+    expect(history).toHaveLength(5);
+    for (const state of history) {
+      expect(Object.keys(state).sort()).toEqual(["tasks", "values"]);
+      expect(Object.keys(state.values)).toEqual(["messages"]);
+    }
+    expect(history[0].values.messages).toHaveLength(4);
+
+    const query = "select=values.messages&select=tasks";
+    const getHistory = await fetch(
+      `${API_URL}/threads/${thread.thread_id}/history?${query}`
+    ).then((res) => res.json());
+    expect(getHistory).toEqual(history);
+
+    const full = await client.threads.getHistory<AgentState>(thread.thread_id);
+    expect(Object.keys(full[0].values).length).toBeGreaterThan(1);
+
+    // An empty select returns full entries.
+    expect(
+      await client.threads.getHistory(thread.thread_id, { select: [] })
+    ).toEqual(full);
+
+    // `values` keeps every key, even next to `values.<key>`.
+    const allValues = await client.threads.getHistory(thread.thread_id, {
+      select: ["values", "values.messages"],
+    });
+    expect(allValues).toEqual(full.map(({ values }) => ({ values })));
+
+    // A key the state doesn't have is left out.
+    const missing = await client.threads.getHistory(thread.thread_id, {
+      select: ["values.missing"],
+    });
+    expect(missing).toEqual(full.map(() => ({ values: {} })));
+
+    // GET with a single field.
+    const single = await fetch(
+      `${API_URL}/threads/${thread.thread_id}/history?select=next`
+    ).then((res) => res.json());
+    expect(single).toEqual(full.map(({ next }) => ({ next })));
+  });
+
+  it.concurrent("history with select when values aren't an object", async () => {
+    const thread = await client.threads.create();
+    await gatherIterator(
+      client.runs.stream(thread.thread_id, "functional", { input: "foo" })
+    );
+
+    const history = await client.threads.getHistory(thread.thread_id, {
+      select: ["values.messages", "next"],
+    });
+
+    expect(history.length).toBeGreaterThan(0);
+    for (const state of history) expect(Object.keys(state)).toEqual(["next"]);
+  });
+
+  it.concurrent("history rejects an invalid select field", async () => {
+    for (const field of ["files", "values.", "values.a.b"]) {
+      await expect(
+        client.threads.getHistory(randomUUID(), { select: [field as never] })
+      ).rejects.toThrow("HTTP 400");
+    }
+  });
+
   it.concurrent("copy update", async () => {
     const assistantId = "agent";
     const thread = await client.threads.create();
@@ -832,6 +945,269 @@ describe("threads copy", () => {
       thread.thread_id
     );
     expect(currentOriginalThreadState).toEqual(originalState);
+  });
+});
+
+describe("thread stream", () => {
+  type ThreadStreamEvent = {
+    id?: string;
+    event: string;
+    data: { run_id?: string; status?: string } & Record<string, unknown>;
+  };
+
+  const openThreadStream = (
+    threadId: string,
+    options: { query?: string; lastEventId?: string } = {}
+  ) =>
+    fetch(
+      `${API_URL}/threads/${threadId}/stream${options.query ? `?${options.query}` : ""}`,
+      {
+        headers:
+          options.lastEventId != null
+            ? { "Last-Event-ID": options.lastEventId }
+            : {},
+      }
+    );
+
+  async function* readEvents(
+    response: Response
+  ): AsyncGenerator<ThreadStreamEvent> {
+    expect(response.status).toBe(200);
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for await (const chunk of response.body!) {
+      buffer += decoder.decode(chunk, { stream: true });
+      for (let end = buffer.indexOf("\n\n"); end !== -1; ) {
+        const fields = Object.fromEntries(
+          buffer
+            .slice(0, end)
+            .split("\n")
+            .map((line) => [
+              line.slice(0, line.indexOf(":")),
+              line.slice(line.indexOf(":") + 2),
+            ])
+        );
+        buffer = buffer.slice(end + 2);
+        end = buffer.indexOf("\n\n");
+        yield {
+          id: fields.id,
+          event: fields.event,
+          data: JSON.parse(fields.data),
+        };
+      }
+    }
+  }
+
+  const untilRunDone = async (response: Response, runId: string) => {
+    const events: ThreadStreamEvent[] = [];
+    for await (const event of readEvents(response)) {
+      events.push(event);
+      if (event.data.status === "run_done" && event.data.run_id === runId) {
+        return events;
+      }
+    }
+    return events;
+  };
+
+  const withoutIds = (events: ThreadStreamEvent[]) =>
+    events.map(({ event, data }) => ({ event, data }));
+
+  const input = { messages: [{ type: "human", content: "foo" }] };
+
+  it.concurrent.for([
+    "stream_mode=lifecycle",
+    "stream_modes=lifecycle",
+    `stream_mode=${encodeURIComponent('["lifecycle"]')}`,
+  ])(
+    "%s gets a run another client starts, then run_done once the run and the thread show it ended",
+    async (query) => {
+      const thread = await client.threads.create();
+      const stream = await openThreadStream(thread.thread_id, { query });
+      const run = await client.runs.create(thread.thread_id, "agent", {
+        input,
+        config: globalConfig,
+      });
+
+      const events: ThreadStreamEvent[] = [];
+      for await (const event of readEvents(stream)) {
+        events.push(event);
+        if (event.data.status === "run_done") {
+          const [ran, threadNow] = await Promise.all([
+            client.runs.get(thread.thread_id, run.run_id),
+            client.threads.get(thread.thread_id),
+          ]);
+          expect([ran.status, threadNow.status]).toEqual(["success", "idle"]);
+          break;
+        }
+      }
+      expect(withoutIds(events)).toEqual([
+        { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+        { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+      ]);
+    }
+  );
+
+  it.concurrent("lifecycle gets the interrupts a resume by id answers", async () => {
+    const thread = await client.threads.create();
+    const context = { tenant: "t", interrupt: true };
+    const first = await client.runs.wait(thread.thread_id, "factory_context", {
+      input: {},
+      context,
+    });
+    const [{ id }] = first.__interrupt__;
+    const stream = await openThreadStream(thread.thread_id, {
+      query: "stream_mode=lifecycle",
+    });
+
+    const run = await client.runs.create(thread.thread_id, "factory_context", {
+      command: { resume: { [id]: "continue" } },
+      context,
+    });
+
+    expect(withoutIds(await untilRunDone(stream, run.run_id))).toEqual([
+      { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+      { event: "interrupts", data: { run_id: run.run_id, answered: [id] } },
+      { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+    ]);
+  });
+
+  it.concurrent.for(["", "stream_mode=run_modes"])(
+    "with %j streams every event of a thread's runs in order with rising ids",
+    async (query) => {
+      const thread = await client.threads.create();
+      const stream = await openThreadStream(thread.thread_id, { query });
+      const runs = [];
+      for (let i = 0; i < 2; i += 1) {
+        const run = await client.runs.create(thread.thread_id, "agent", {
+          input,
+          config: globalConfig,
+          streamMode: ["values", "updates"],
+        });
+        await client.runs.join(thread.thread_id, run.run_id);
+        runs.push(run);
+      }
+
+      const events = await untilRunDone(stream, runs[1].run_id);
+      const expected = [];
+      for (const run of runs) {
+        const runEvents = await gatherIterator(
+          client.runs.joinStream(thread.thread_id, run.run_id, {
+            lastEventId: "-1",
+          })
+        );
+        expected.push(
+          ...withoutIds(runEvents.filter(({ event }) => event !== "end")),
+          {
+            event: "metadata",
+            data: { run_id: run.run_id, status: "run_done" },
+          }
+        );
+      }
+      expect(withoutIds(events)).toEqual(expected);
+      const ids = events.map(({ id }) => Number(id));
+      expect(ids, "rising ids").toEqual([...ids].sort((a, b) => a - b));
+      expect(new Set(ids).size, "distinct ids").toBe(ids.length);
+
+      const firstRunDone = expected.findIndex(
+        ({ data }) => data.status === "run_done"
+      );
+      const resumed = await openThreadStream(thread.thread_id, {
+        query,
+        lastEventId: events[firstRunDone].id,
+      });
+      expect(
+        await untilRunDone(resumed, runs[1].run_id),
+        "resumed after the first run's run_done"
+      ).toEqual(events.slice(firstRunDone + 1));
+    }
+  );
+
+  it.concurrent("a v3 protocol run's events and its run_done reach the thread stream", async () => {
+    const thread = await client.threads.create();
+    const stream = await openThreadStream(thread.thread_id);
+    const response = await fetch(
+      `${API_URL}/threads/${thread.thread_id}/commands`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: 1,
+          method: "run.start",
+          params: { assistant_id: "agent", input, config: globalConfig },
+        }),
+      }
+    );
+    const { result } = await response.json();
+
+    const events = withoutIds(await untilRunDone(stream, result.run_id));
+    expect(events.at(0)).toEqual({
+      event: "metadata",
+      data: { run_id: result.run_id, attempt: 1 },
+    });
+    expect(events.length, "the run's own events").toBeGreaterThan(2);
+    expect(events.at(-1)).toEqual({
+      event: "metadata",
+      data: { run_id: result.run_id, status: "run_done" },
+    });
+  });
+
+  it.concurrent("waits on a thread with no events yet, even one that doesn't exist", async () => {
+    const threadId = randomUUID();
+    const stream = await openThreadStream(threadId, {
+      query: "stream_mode=lifecycle",
+    });
+    await client.threads.create({ threadId });
+    const run = await client.runs.create(threadId, "agent", {
+      input,
+      config: globalConfig,
+    });
+
+    expect(withoutIds(await untilRunDone(stream, run.run_id))).toEqual([
+      { event: "metadata", data: { run_id: run.run_id, attempt: 1 } },
+      { event: "metadata", data: { run_id: run.run_id, status: "run_done" } },
+    ]);
+  });
+
+  it.concurrent("sends a Location that reconnects to the same stream", async () => {
+    const threadId = randomUUID();
+    const query = "stream_mode=lifecycle&stream_modes=lifecycle";
+    const stream = await openThreadStream(threadId, { query });
+    await stream.body?.cancel();
+
+    expect(stream.headers.get("Location")).toBe(
+      `/threads/${threadId}/stream?${query}`
+    );
+  });
+
+  it.concurrent.for<[string, string, string | undefined]>([
+    ["a thread id that isn't a UUID", "/threads/abc/stream", undefined],
+    [
+      "an unknown mode",
+      `/threads/${randomUUID()}/stream?stream_mode=values`,
+      undefined,
+    ],
+    [
+      "state_update",
+      `/threads/${randomUUID()}/stream?stream_mode=state_update`,
+      undefined,
+    ],
+    [
+      "state_update in stream_modes",
+      `/threads/${randomUUID()}/stream?stream_modes=lifecycle,state_update`,
+      undefined,
+    ],
+    [
+      "a Last-Event-ID that isn't an integer",
+      `/threads/${randomUUID()}/stream`,
+      "abc",
+    ],
+    ["a fractional Last-Event-ID", `/threads/${randomUUID()}/stream`, "1.5"],
+  ])("rejects %s with a 400", async ([, path, lastEventId]) => {
+    const response = await fetch(`${API_URL}${path}`, {
+      headers: lastEventId != null ? { "Last-Event-ID": lastEventId } : {},
+    });
+    await response.body?.cancel();
+    expect(response.status).toBe(400);
   });
 });
 
@@ -901,8 +1277,8 @@ describe("runs", () => {
       }
     }
 
-    expect(chunk.event).toBe("values");
-    expect(seenEventTypes).toEqual(new Set(["metadata", "values"]));
+    expect(chunk).toMatchObject({ event: "end", data: { status: "success" } });
+    expect(seenEventTypes).toEqual(new Set(["metadata", "values", "end"]));
 
     expect(runId).not.toBeNull();
     const run = await client.runs.get(thread.thread_id, runId as string);
@@ -992,8 +1368,8 @@ describe("runs", () => {
 
     expect(seenNodes).toEqual(["agent", "tool", "agent"]);
 
-    expect(chunk.event).toBe("updates");
-    expect(seenEventTypes).toEqual(new Set(["metadata", "updates"]));
+    expect(chunk).toMatchObject({ event: "end", data: { status: "success" } });
+    expect(seenEventTypes).toEqual(new Set(["metadata", "updates", "end"]));
 
     expect(runId).not.toBeNull();
     const run = await client.runs.get(thread.thread_id, runId as string);
@@ -1012,7 +1388,7 @@ describe("runs", () => {
       { input, streamMode: "events", config: globalConfig }
     );
 
-    const events = await gatherIterator(stream);
+    const events = assertEnded(await gatherIterator(stream), "success");
     expect(new Set(events.map((i) => i.event))).toEqual(
       new Set(["metadata", "events"])
     );
@@ -1077,13 +1453,14 @@ describe("runs", () => {
     expect(lastMessage).not.toBeNull();
     expect(lastMessage.content).toBe("end");
 
-    expect(chunk.event).toBe("messages/complete");
+    expect(chunk).toMatchObject({ event: "end", data: { status: "success" } });
     expect(seenEventTypes).toEqual(
       new Set([
         "metadata",
         "messages/metadata",
         "messages/partial",
         "messages/complete",
+        "end",
       ])
     );
 
@@ -1109,7 +1486,7 @@ describe("runs", () => {
       }
     );
 
-    const chunks = await gatherIterator(stream);
+    const chunks = assertEnded(await gatherIterator(stream), "success");
     const runId = findLast(chunks, (i) => i.event === "metadata")?.data.run_id;
     expect(runId).not.toBeUndefined();
     expect(runId).not.toBeNull();
@@ -1147,7 +1524,7 @@ describe("runs", () => {
       { input, streamMode: ["messages", "values"], config: globalConfig }
     );
 
-    const chunks = await gatherIterator(stream);
+    const chunks = assertEnded(await gatherIterator(stream), "success");
     expect(chunks.at(-1)?.event).toBe("messages/complete");
     expect(chunks.filter((i) => i.event === "error").length).toBe(0);
 
@@ -1176,6 +1553,200 @@ describe("runs", () => {
     const run = await client.runs.get(thread.thread_id, runId!);
     expect(run.status).toBe("success");
   });
+
+  it.concurrent(
+    "join stream returns only the requested stream modes",
+    async () => {
+      const assistant = await client.assistants.create({ graphId: "agent" });
+      const thread = await client.threads.create();
+      const run = await client.runs.create(
+        thread.thread_id,
+        assistant.assistant_id,
+        {
+          input: { messages: [{ type: "human", content: "foo" }] },
+          streamMode: ["values", "updates", "messages", "messages-tuple"],
+          streamResumable: true,
+          config: globalConfig,
+        }
+      );
+
+      const join = async (streamMode?: StreamMode | StreamMode[]) =>
+        assertEnded(
+          await gatherIterator(
+            client.runs.joinStream(thread.thread_id, run.run_id, {
+              lastEventId: "-1",
+              streamMode,
+            })
+          ),
+          "success"
+        );
+
+      const all = await join();
+      expect(new Set(all.map((i) => i.event))).toEqual(
+        new Set([
+          "metadata",
+          "values",
+          "updates",
+          "messages/metadata",
+          "messages/partial",
+          "messages/complete",
+          "messages",
+        ])
+      );
+
+      const messages = all.filter((i) => i.event.startsWith("messages"));
+      const valuesAndMessages = all.filter(
+        (i) => i.event === "values" || i.event.startsWith("messages")
+      );
+      expect(await join("messages")).toEqual(messages);
+      expect(await join(["values", "messages-tuple"])).toEqual(
+        valuesAndMessages
+      );
+      expect(
+        await join(JSON.stringify(["values", "messages-tuple"]) as StreamMode),
+        "one JSON array, as SDKs before 1.12 send"
+      ).toEqual(valuesAndMessages);
+      expect(await join("" as StreamMode), "empty stream_mode").toEqual(all);
+      expect(
+        await join("[values" as StreamMode),
+        "malformed JSON array"
+      ).toEqual([]);
+    }
+  );
+
+  it.concurrent("join stream does not read a run on another thread", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    const otherThread = await client.threads.create();
+    const run = await client.runs.create(
+      thread.thread_id,
+      assistant.assistant_id,
+      {
+        input: { messages: [{ type: "human", content: "foo" }] },
+        streamResumable: true,
+        config: globalConfig,
+      }
+    );
+    const join = (threadId: string) =>
+      gatherIterator(
+        client.runs.joinStream(threadId, run.run_id, { lastEventId: "-1" })
+      );
+
+    const events = await join(thread.thread_id);
+    expect(events.map((i) => i.event)).toContain("values");
+    await expect(join(otherThread.thread_id)).rejects.toThrow("HTTP 404");
+
+    await client.runs.delete(thread.thread_id, run.run_id);
+    await expect(join(thread.thread_id), "after delete").rejects.toThrow(
+      "HTTP 404"
+    );
+  });
+
+  it.concurrent("join of a run on another thread or of a deleted run gets a 404", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    const otherThread = await client.threads.create();
+    const run = await client.runs.create(
+      thread.thread_id,
+      assistant.assistant_id,
+      {
+        input: { messages: [{ type: "human", content: "foo" }] },
+        config: globalConfig,
+      }
+    );
+    await client.runs.join(thread.thread_id, run.run_id);
+
+    await expect(
+      client.runs.join(otherThread.thread_id, run.run_id),
+      "on another thread"
+    ).rejects.toThrow("HTTP 404");
+
+    await client.runs.delete(thread.thread_id, run.run_id);
+    await expect(
+      client.runs.join(thread.thread_id, run.run_id),
+      "deleted"
+    ).rejects.toThrow("HTTP 404");
+  });
+
+  it.concurrent(
+    "ends a late join, filtered or not, with the run's status",
+    async () => {
+      const assistant = await client.assistants.create({ graphId: "agent" });
+      const thread = await client.threads.create();
+      const run = await client.runs.create(
+        thread.thread_id,
+        assistant.assistant_id,
+        {
+          input: { messages: [{ type: "human", content: "foo" }] },
+          config: globalConfig,
+        }
+      );
+      await client.runs.join(thread.thread_id, run.run_id);
+
+      for (const streamMode of [undefined, "values" as const]) {
+        const chunks = await gatherIterator(
+          client.runs.joinStream(thread.thread_id, run.run_id, { streamMode })
+        );
+        expect(chunks.map(({ event, data }) => ({ event, data }))).toEqual([
+          { event: "end", data: { run_id: run.run_id, status: "success" } },
+        ]);
+      }
+    }
+  );
+
+  it.concurrent(
+    "ends a rolled-back stateless run's stream with rollback",
+    async () => {
+      const assistant = await client.assistants.create({ graphId: "delay" });
+      const run = await client.runs.create(null, assistant.assistant_id, {
+        input: { messages: [], delay: 5_000 },
+      });
+      const chunks = gatherIterator(
+        client.runs.joinStream(null, run.run_id, { lastEventId: "-1" })
+      );
+      await expect
+        .poll(
+          async () => (await client.runs.get(run.thread_id, run.run_id)).status,
+          { timeout: 5_000 }
+        )
+        .toBe("running");
+
+      await client.runs.cancel(run.thread_id, run.run_id, false, "rollback");
+
+      assertEnded(await chunks, "rollback");
+    }
+  );
+
+  it.concurrent(
+    "stateless join stream keeps subgraph events of the requested stream mode",
+    async () => {
+      const assistant = await client.assistants.create({ graphId: "nested" });
+      const run = await client.runs.create(null, assistant.assistant_id, {
+        input: { messages: [] },
+        streamMode: ["values", "updates"],
+        streamSubgraphs: true,
+      });
+
+      const chunks = assertEnded(
+        await gatherIterator(
+          client.runs.joinStream(null, run.run_id, {
+            lastEventId: "-1",
+            streamMode: "updates",
+          })
+        ),
+        "success"
+      );
+
+      expect(chunks.map((i) => i.event.replace(/:[^|]+/g, ""))).toEqual([
+        "updates",
+        "updates|gp_two",
+        "updates|gp_two|p_two",
+        "updates|gp_two|p_two",
+        "updates|gp_two",
+        "updates",
+      ]);
+    }
+  );
 
   it.concurrent(
     "human in the loop - no modification",
@@ -1347,6 +1918,454 @@ describe("runs", () => {
         client.runs.stream(thread.thread_id, "non-existent", { input })
       )
     ).rejects.toThrow(/No assistant found for/);
+  });
+
+  const postAndDropBeforeTheResponse = async (
+    path: string,
+    body: Record<string, unknown>
+  ) => {
+    const url = new URL(path, API_URL);
+    const payload = JSON.stringify(body);
+    const socket = connect({ host: url.hostname, port: Number(url.port) });
+    socket.write(
+      [
+        `POST ${url.pathname} HTTP/1.1`,
+        `Host: ${url.host}`,
+        "Content-Type: application/json",
+        `Content-Length: ${Buffer.byteLength(payload)}`,
+        "",
+        payload,
+      ].join("\r\n"),
+      () => socket.destroy()
+    );
+    await once(socket, "close");
+  };
+
+  it.concurrent.for([
+    { stateless: false, onDisconnect: "cancel", status: "interrupted" },
+    { stateless: false, onDisconnect: "continue", status: "success" },
+    { stateless: true, onDisconnect: "cancel", status: "interrupted" },
+    { stateless: true, onDisconnect: "continue", status: "success" },
+  ] as const)(
+    "stream request dropped before the response (stateless: $stateless, on_disconnect: $onDisconnect) leaves the run $status",
+    async ({ stateless, onDisconnect, status }) => {
+      const assistant = await client.assistants.create({ graphId: "agent" });
+      const marker = randomUUID();
+      const thread = stateless ? undefined : await client.threads.create();
+
+      await postAndDropBeforeTheResponse(
+        stateless
+          ? "/runs/stream"
+          : `/threads/${thread!.thread_id}/runs/stream`,
+        {
+          assistant_id: assistant.assistant_id,
+          input: { messages: [{ type: "human", content: "foo" }], sleep: 1 },
+          config: globalConfig,
+          metadata: { marker },
+          on_completion: "keep",
+          on_disconnect: onDisconnect,
+          stream_resumable: true,
+        }
+      );
+
+      const findRun = async () => {
+        const [owner] = stateless
+          ? await client.threads.search({ metadata: { marker } })
+          : [thread!];
+        if (owner == null) return undefined;
+        const [run] = await client.runs.list(owner.thread_id);
+        return run;
+      };
+      let run = await findRun();
+      for (let attempt = 0; run == null && attempt < 50; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        run = await findRun();
+      }
+      expect(run).toBeDefined();
+
+      await client.runs.join(run!.thread_id, run!.run_id);
+      expect((await client.runs.get(run!.thread_id, run!.run_id)).status).toBe(
+        status
+      );
+    }
+  );
+
+  it.concurrent.for([
+    { onDisconnect: "cancel", threadLeft: false },
+    { onDisconnect: "continue", threadLeft: true },
+  ] as const)(
+    "stateless stream request deleted on completion and dropped before the response (on_disconnect: $onDisconnect) leaves its thread: $threadLeft",
+    async ({ onDisconnect, threadLeft }) => {
+      const assistant = await client.assistants.create({ graphId: "agent" });
+      const marker = randomUUID();
+
+      await postAndDropBeforeTheResponse("/runs/stream", {
+        assistant_id: assistant.assistant_id,
+        input: { messages: [{ type: "human", content: "foo" }], sleep: 3 },
+        config: globalConfig,
+        metadata: { marker },
+        on_disconnect: onDisconnect,
+        stream_resumable: true,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      const threads = await client.threads.search({ metadata: { marker } });
+      expect(threads.length > 0).toBe(threadLeft);
+
+      // The run writes the store key the shared state tests read; let it end.
+      await vi.waitFor(
+        async () =>
+          expect(
+            await client.threads.search({ metadata: { marker } })
+          ).toHaveLength(0),
+        { timeout: 10_000 }
+      );
+    }
+  );
+
+  it.concurrent("cancelling a pending stateless run with wait deletes it and its thread", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const run = await client.runs.create(null, assistant.assistant_id, {
+      input: { messages: [{ type: "human", content: "foo" }] },
+      config: globalConfig,
+      afterSeconds: 30,
+    });
+
+    await client.runs.cancel(run.thread_id, run.run_id, true);
+
+    await expect(client.threads.get(run.thread_id)).rejects.toThrow(/HTTP 404/);
+  });
+
+  it.concurrent("cancelling a pending stateless run keeps its thread and the other runs on it", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const input = { messages: [{ type: "human", content: "foo" }] };
+    const pending = await client.runs.create(null, assistant.assistant_id, {
+      input,
+      config: globalConfig,
+      afterSeconds: 30,
+    });
+    const other = await client.runs.create(
+      pending.thread_id,
+      assistant.assistant_id,
+      { input, config: globalConfig, multitaskStrategy: "enqueue" }
+    );
+
+    await client.runs.cancel(pending.thread_id, pending.run_id);
+    await client.runs.join(pending.thread_id, other.run_id);
+
+    expect(
+      (await client.runs.get(pending.thread_id, other.run_id)).status
+    ).toBe("success");
+  });
+
+  it("keeps the interrupts a resume by id answers out of its run stream", async () => {
+    const thread = await client.threads.create();
+    const context = { tenant: "t", interrupt: true };
+    const first = await client.runs.wait(thread.thread_id, "factory_context", {
+      input: {},
+      context,
+    });
+    const [{ id }] = first.__interrupt__;
+
+    const events = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, "factory_context", {
+          command: { resume: { [id]: "continue" } },
+          context,
+        })
+      ),
+      "success"
+    );
+
+    expect(events.map(({ event }) => event)).not.toContain("interrupts");
+  });
+
+  it.concurrent("a plain run after a fork continues from the forked branch", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    const send = (content: string, checkpointId?: string) =>
+      client.runs.wait(thread.thread_id, assistant.assistant_id, {
+        input: { messages: [{ type: "human", content }] },
+        config: globalConfig,
+        checkpointId,
+      });
+
+    await send("first");
+    const history = await client.threads.getHistory(thread.thread_id);
+    await send("edited", history.at(-1)?.checkpoint.checkpoint_id);
+    const values = (await send("second")) as AgentState;
+
+    expect(
+      values.messages
+        .filter((message) => message.type === "human")
+        .map((message) => message.content)
+    ).toEqual(["edited", "second"]);
+  });
+});
+
+describe("checkpoint joins", () => {
+  type StreamPart = { id?: string; event: string; data: any };
+  type RunRef = { thread_id: string; run_id: string };
+
+  const STEP_MODES: StreamMode[] = [
+    "values",
+    "updates",
+    "custom",
+    "messages-tuple",
+  ];
+  const STEPS_RUN = [
+    "metadata",
+    "values 0",
+    "custom 1",
+    "messages 1",
+    "updates 1",
+    "values 1",
+    "custom 2",
+    "messages 2",
+    "updates 2",
+    "values 2",
+    "custom 3",
+    "messages 3",
+    "updates 3",
+    "values 3",
+    "end",
+  ];
+
+  const stepOf = ({ event, data }: StreamPart): number => {
+    if (event === "messages") return data[1].langgraph_step;
+    if (event === "custom") return data.step;
+    const { messages } =
+      event === "updates" ? Object.values<any>(data)[0] : data;
+    return Number(messages?.at(-1)?.content ?? 0);
+  };
+  const summarize = (parts: StreamPart[]) =>
+    parts.map((part) =>
+      part.event === "metadata" || part.event === "end"
+        ? part.event
+        : `${part.event} ${stepOf(part)}`
+    );
+
+  const startSteps = (threadId: string, delay?: number) =>
+    client.runs.create(threadId, "steps", {
+      input: { messages: [], delay },
+      streamMode: STEP_MODES,
+    });
+  const runSteps = async (threadId: string) => {
+    const run = await startSteps(threadId);
+    await client.runs.join(threadId, run.run_id);
+    return run;
+  };
+  const checkpointOfStep = async (threadId: string, step: number) =>
+    (await client.threads.getHistory(threadId)).find(
+      (state) => state.metadata?.step === step
+    )?.checkpoint.checkpoint_id ?? undefined;
+  const joinRun = (
+    run: RunRef,
+    options: {
+      lastEventId?: string;
+      checkpointId?: string;
+      streamMode?: StreamMode;
+    }
+  ) =>
+    gatherIterator(client.runs.joinStream(run.thread_id, run.run_id, options));
+
+  it.concurrent("a run's stream and its joins carry none of its checkpoint marks", async () => {
+    const thread = await client.threads.create();
+    const streamed = await gatherIterator(
+      client.runs.stream(thread.thread_id, "steps", {
+        input: { messages: [] },
+        streamMode: STEP_MODES,
+      })
+    );
+    const run = {
+      thread_id: thread.thread_id,
+      run_id: streamed[0].data.run_id,
+    };
+
+    expect(summarize(streamed)).toEqual(STEPS_RUN);
+    expect(await joinRun(run, { lastEventId: "-1" })).toEqual(streamed);
+  });
+
+  it.concurrent("the thread's stream carries none of its runs' checkpoint marks", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+
+    const fromThread: StreamPart[] = [];
+    for await (const part of client.threads.joinStream(thread.thread_id, {
+      lastEventId: "-",
+    })) {
+      if (part.data.status === "run_done") break;
+      fromThread.push(part);
+    }
+    const fromRun = await joinRun(run, { lastEventId: "-1" });
+
+    const withoutIds = (parts: StreamPart[]) =>
+      parts.map(({ event, data }) => ({ event, data }));
+    expect(summarize(fromThread)).toEqual(STEPS_RUN.slice(0, -1));
+    expect(withoutIds(fromThread)).toEqual(withoutIds(fromRun.slice(0, -1)));
+  });
+
+  it.concurrent("a join from a checkpoint mid-run gets metadata, then only the events after that checkpoint", async () => {
+    const thread = await client.threads.create();
+    const run = await startSteps(thread.thread_id, 300);
+    for await (const part of client.runs.joinStream(
+      thread.thread_id,
+      run.run_id,
+      { lastEventId: "-1" }
+    )) {
+      if (part.event === "values" && stepOf(part) === 1) break;
+    }
+
+    const fromStepOne = await joinRun(run, {
+      lastEventId: "-1",
+      checkpointId: await checkpointOfStep(thread.thread_id, 1),
+    });
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(summarize(whole)).toEqual(STEPS_RUN);
+    expect(fromStepOne).toEqual([
+      {
+        id: expect.any(String),
+        event: "metadata",
+        data: { run_id: run.run_id, attempt: 1 },
+      },
+      ...whole.slice(summarize(whole).indexOf("values 1") + 1),
+    ]);
+  });
+
+  it.concurrent("a join from another run's checkpoint or an unknown one gets the whole run", async () => {
+    const thread = await client.threads.create();
+    await runSteps(thread.thread_id);
+    const previousHead = await checkpointOfStep(thread.thread_id, 3);
+    const run = await runSteps(thread.thread_id);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: previousHead }),
+      "from the head before the run"
+    ).toEqual(whole);
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: randomUUID() }),
+      "from an unknown checkpoint"
+    ).toEqual(whole);
+  });
+
+  it.concurrent("a join of a run that saves no checkpoint until it ends, from the head it started from, gets the whole run", async () => {
+    const thread = await client.threads.create();
+    await runSteps(thread.thread_id);
+    const head = await checkpointOfStep(thread.thread_id, 3);
+    const run = await client.runs.create(thread.thread_id, "steps", {
+      input: { messages: [] },
+      streamMode: STEP_MODES,
+      config: { configurable: { __pregel_durability: "exit" } },
+    });
+    await client.runs.join(thread.thread_id, run.run_id);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      await joinRun(run, { lastEventId: "-1", checkpointId: head })
+    ).toEqual(whole);
+  });
+
+  it.concurrent("a Last-Event-ID other than -1 wins over checkpoint_id", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+    const whole = await joinRun(run, { lastEventId: "-1" });
+
+    expect(
+      summarize(await joinRun(run, { lastEventId: whole[1].id, checkpointId }))
+    ).toEqual(STEPS_RUN.slice(2));
+  });
+
+  it.concurrent("a rejoin after a checkpoint join continues with the event after the last one it saw", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+    const fromStepOne = await joinRun(run, { lastEventId: "-1", checkpointId });
+
+    expect(summarize(fromStepOne)).toEqual(["metadata", ...STEPS_RUN.slice(6)]);
+    expect(
+      await joinRun(run, { lastEventId: fromStepOne[0].id, checkpointId }),
+      "after the metadata"
+    ).toEqual(fromStepOne.slice(1));
+    expect(
+      await joinRun(run, { lastEventId: fromStepOne[1].id, checkpointId }),
+      "after the first event"
+    ).toEqual(fromStepOne.slice(2));
+  });
+
+  it.concurrent("a checkpoint join's metadata goes through stream_mode like any other event", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+
+    expect(
+      summarize(
+        await joinRun(run, {
+          lastEventId: "-1",
+          checkpointId,
+          streamMode: "values",
+        })
+      )
+    ).toEqual(["values 2", "values 3", "end"]);
+  });
+
+  it.concurrent("a join of a run by its id alone starts from a checkpoint like a join by its thread", async () => {
+    const thread = await client.threads.create();
+    const run = await runSteps(thread.thread_id);
+    const checkpointId = await checkpointOfStep(thread.thread_id, 1);
+
+    expect(
+      await gatherIterator(
+        client.runs.joinStream(null, run.run_id, {
+          lastEventId: "-1",
+          checkpointId,
+        })
+      )
+    ).toEqual(await joinRun(run, { lastEventId: "-1", checkpointId }));
+  });
+
+  it.concurrent("a join of a Command resume from the checkpoint it resumed gets the whole run", async () => {
+    const thread = await client.threads.create();
+    const asked = await client.runs.create(thread.thread_id, "agent", {
+      input: { messages: [{ type: "human", content: "foo" }], interrupt: true },
+      config: globalConfig,
+    });
+    await client.runs.join(thread.thread_id, asked.run_id);
+    const [resumed] = await client.threads.getHistory(thread.thread_id, {
+      limit: 1,
+    });
+    const resume = await client.runs.create(thread.thread_id, "agent", {
+      command: { resume: "yes", update: { keyOne: "from the resume" } },
+      config: globalConfig,
+    });
+    await client.runs.join(thread.thread_id, resume.run_id);
+    const whole = await joinRun(resume, { lastEventId: "-1" });
+
+    expect(
+      whole[1],
+      "the update the resume streams before its first checkpoint"
+    ).toMatchObject({ event: "values", data: { keyOne: "from the resume" } });
+    expect(
+      await joinRun(resume, {
+        lastEventId: "-1",
+        checkpointId: resumed.checkpoint.checkpoint_id ?? undefined,
+      })
+    ).toEqual(whole);
+  });
+
+  it.concurrent("rejects a checkpoint_id that isn't a UUID on both join routes", async () => {
+    for (const threadId of [randomUUID(), null]) {
+      await expect(
+        gatherIterator(
+          client.runs.joinStream(threadId, randomUUID(), {
+            checkpointId: "not-a-uuid",
+          })
+        ),
+        threadId == null ? "the run route" : "the thread's run route"
+      ).rejects.toThrow("HTTP 400");
+    }
   });
 });
 
@@ -1579,13 +2598,16 @@ describe("subgraphs", () => {
 
     // run until the interrupt
     let lastMessageBeforeInterrupt: { content?: string } | null = null;
-    const chunks = await gatherIterator(
-      client.runs.stream(thread.thread_id, assistant.assistant_id, {
-        input: {
-          messages: [{ role: "human", content: "SF", id: "initial-message" }],
-        },
-        interruptBefore: ["tool"],
-      })
+    const chunks = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, assistant.assistant_id, {
+          input: {
+            messages: [{ role: "human", content: "SF", id: "initial-message" }],
+          },
+          interruptBefore: ["tool"],
+        })
+      ),
+      "success"
     );
 
     for (const chunk of chunks) {
@@ -1619,7 +2641,7 @@ describe("subgraphs", () => {
             },
           ],
         },
-        id: "1",
+        id: "2",
       },
       {
         event: "values",
@@ -1635,14 +2657,14 @@ describe("subgraphs", () => {
           ],
           route: "weather",
         },
-        id: "2",
+        id: "4",
       },
       {
         data: {
           __interrupt__: [],
         },
         event: "values",
-        id: "3",
+        id: "6",
       },
     ]);
 
@@ -1721,12 +2743,15 @@ describe("subgraphs", () => {
     expect(threadAfterInterrupt.status).toBe("interrupted");
 
     // continue after interrupt
-    const chunksSubgraph = await gatherIterator(
-      client.runs.stream(thread.thread_id, assistant.assistant_id, {
-        input: null,
-        streamMode: ["values", "updates"],
-        streamSubgraphs: true,
-      })
+    const chunksSubgraph = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, assistant.assistant_id, {
+          input: null,
+          streamMode: ["values", "updates"],
+          streamSubgraphs: true,
+        })
+      ),
+      "success"
     );
 
     expect(chunksSubgraph.filter((i) => i.event === "error")).toEqual([]);
@@ -1935,10 +2960,13 @@ describe("subgraphs", () => {
     ]);
 
     // continue after interrupt
-    chunks = await gatherIterator(
-      client.runs.stream(thread.thread_id, assistant.assistant_id, {
-        input: null,
-      })
+    chunks = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, assistant.assistant_id, {
+          input: null,
+        })
+      ),
+      "success"
     );
 
     expect(chunks.filter((i) => i.event === "error")).toEqual([]);
@@ -2016,14 +3044,54 @@ describe("subgraphs", () => {
       ],
     });
 
-    const stream = await gatherIterator(
-      client.runs.stream(thread.thread_id, assistant.assistant_id, {
-        command: { resume: "i want to resume" },
-      })
+    const stream = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, assistant.assistant_id, {
+          command: { resume: "i want to resume" },
+        })
+      ),
+      "success"
     );
 
     expect(stream.at(-1)?.event).toBe("values");
     expect(stream.at(-1)?.data.messages.length).toBe(4);
+  });
+
+  it.concurrent("refuses a stale answer only when the run sets strict_resume", async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    await client.runs.wait(thread.thread_id, assistant.assistant_id, {
+      input: {
+        messages: [{ role: "human", content: "SF", id: "initial-message" }],
+        interrupt: true,
+      },
+      config: globalConfig,
+    });
+
+    const answerStaleCard = async (strictResume: boolean) => {
+      const response = await fetch(
+        new URL(`/threads/${thread.thread_id}/runs`, API_URL),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assistant_id: assistant.assistant_id,
+            command: { resume: { ["0".repeat(32)]: "yes" } },
+            config: globalConfig,
+            strict_resume: strictResume,
+          }),
+        }
+      );
+      const { run_id } = await response.json();
+      await client.runs.join(thread.thread_id, run_id);
+      return (await client.runs.get(thread.thread_id, run_id)).status;
+    };
+
+    expect(await answerStaleCard(true)).toBe("error");
+    expect((await client.threads.get(thread.thread_id)).status).toBe(
+      "interrupted"
+    );
+    expect(await answerStaleCard(false)).toBe("success");
   });
 });
 
@@ -2032,11 +3100,14 @@ describe("errors", () => {
     const assistant = await client.assistants.create({ graphId: "error" });
     const thread = await client.threads.create();
 
-    const stream = await gatherIterator(
-      client.runs.stream(thread.thread_id, assistant.assistant_id, {
-        input: { messages: [] },
-        streamMode: ["debug", "events"],
-      })
+    const stream = assertEnded(
+      await gatherIterator(
+        client.runs.stream(thread.thread_id, assistant.assistant_id, {
+          input: { messages: [] },
+          streamMode: ["debug", "events"],
+        })
+      ),
+      "error"
     );
 
     expect(stream.at(-1)).toMatchObject({
@@ -2073,8 +3144,13 @@ describe("errors", () => {
       { input: { messages: [] } }
     );
 
-    const stream = await gatherIterator(
-      client.runs.joinStream(thread.thread_id, run.run_id)
+    const stream = assertEnded(
+      await gatherIterator(
+        client.runs.joinStream(thread.thread_id, run.run_id, {
+          lastEventId: "-1",
+        })
+      ),
+      "error"
     );
 
     expect(stream.at(-1)).toMatchObject({
@@ -2088,6 +3164,34 @@ describe("errors", () => {
     const runState = await client.runs.get(thread.thread_id, run.run_id);
     expect(runState.status).toEqual("error");
   });
+
+  it.concurrent(
+    "create + stream join keeps the error when filtering stream modes",
+    async () => {
+      const assistant = await client.assistants.create({ graphId: "error" });
+      const thread = await client.threads.create();
+
+      const run = await client.runs.create(
+        thread.thread_id,
+        assistant.assistant_id,
+        { input: { messages: [] } }
+      );
+
+      const stream = assertEnded(
+        await gatherIterator(
+          client.runs.joinStream(thread.thread_id, run.run_id, {
+            lastEventId: "-1",
+            streamMode: "updates",
+          })
+        ),
+        "error"
+      );
+
+      expect(stream).toMatchObject([
+        { event: "error", data: { error: "CustomError", message: "Boo!" } },
+      ]);
+    }
+  );
 });
 
 describe("long running tasks", () => {
@@ -2397,11 +3501,10 @@ describe("multitasking", () => {
     }
   });
 
-  it("multitasking rollback", { timeout: 8_000, retry: 3 }, async () => {
+  it("multitasking rollback", { timeout: 8_000 }, async () => {
     const assistant = await client.assistants.create({ graphId: "agent" });
     const thread = await client.threads.create();
 
-    // Start first run
     const input1 = {
       messages: [{ role: "human", content: "foo", id: "initial-message-1" }],
       sleep: 4,
@@ -2412,7 +3515,23 @@ describe("multitasking", () => {
       { input: input1, config: globalConfig }
     );
 
-    // Start second run that should rollback first
+    await expect
+      .poll(
+        async () => {
+          const state = await client.threads.getState<AgentState>(
+            thread.thread_id
+          );
+          return state.values.messages?.map((message) => message.content);
+        },
+        { timeout: 5_000 }
+      )
+      .toEqual(["foo"]);
+    const run1Stream = client.runs.joinStream(thread.thread_id, run1.run_id, {
+      lastEventId: "-1",
+    });
+    const first = await run1Stream.next();
+    const run1Events = gatherIterator(run1Stream);
+
     const input2 = {
       messages: [{ role: "human", content: "bar", id: "initial-message-2" }],
     };
@@ -2422,17 +3541,50 @@ describe("multitasking", () => {
       { input: input2, multitaskStrategy: "rollback", config: globalConfig }
     );
 
-    // First run should be deleted
-    await expect(() =>
-      pollRun(thread.thread_id, run1.run_id)
-    ).rejects.toThrow();
+    expect(await pollRun(thread.thread_id, run2.run_id)).toBe("success");
+    await expect(
+      client.runs.get(thread.thread_id, run1.run_id)
+    ).rejects.toThrow("HTTP 404: Run not found");
+    expect(first.value?.event).toBe("metadata");
+    expect((await run1Events).map((event) => event.event)).toEqual(["values"]);
 
-    const run2Status = await pollRun(thread.thread_id, run2.run_id);
-    expect(run2Status).toBe("success");
+    const history = await client.threads.getHistory(thread.thread_id);
+    expect(new Set(history.map((state) => state.metadata?.run_id))).toEqual(
+      new Set([run2.run_id])
+    );
 
     const state = await client.threads.getState<AgentState>(thread.thread_id);
-    expect(state.values.messages.length).toBe(4);
-    expect(state.values.messages.at(0)?.content).toBe("bar");
+    expect(state.values.messages.map((message) => message.content)).toEqual([
+      "bar",
+      "begin",
+      "tool_call__begin",
+      "end",
+    ]);
+    expect((await client.threads.get(thread.thread_id)).status).toBe("idle");
+  });
+
+  it("multitasking defaults to enqueue", { timeout: 8_000 }, async () => {
+    const assistant = await client.assistants.create({ graphId: "agent" });
+    const thread = await client.threads.create();
+    const first = await client.runs.create(
+      thread.thread_id,
+      assistant.assistant_id,
+      {
+        input: { messages: [{ role: "human", content: "foo" }], sleep: 2 },
+        config: globalConfig,
+      }
+    );
+    const second = await client.runs.create(
+      thread.thread_id,
+      assistant.assistant_id,
+      {
+        input: { messages: [{ role: "human", content: "bar" }], sleep: 0 },
+        config: globalConfig,
+      }
+    );
+
+    expect(await pollRun(thread.thread_id, first.run_id)).toBe("success");
+    expect(await pollRun(thread.thread_id, second.run_id)).toBe("success");
   });
 
   it("multitasking enqueue", { timeout: 8_000, retry: 3 }, async () => {
@@ -2795,12 +3947,15 @@ it("tasks / checkpoints stream mode", async () => {
   const assistant = await client.assistants.create({ graphId: "agent" });
   const thread = await client.threads.create();
 
-  const stream = await gatherIterator(
-    client.runs.stream(thread.thread_id, assistant.assistant_id, {
-      input: { messages: [{ role: "human", content: "input" }] },
-      streamMode: ["tasks", "checkpoints"],
-      config: globalConfig,
-    })
+  const stream = assertEnded(
+    await gatherIterator(
+      client.runs.stream(thread.thread_id, assistant.assistant_id, {
+        input: { messages: [{ role: "human", content: "input" }] },
+        streamMode: ["tasks", "checkpoints"],
+        config: globalConfig,
+      })
+    ),
+    "success"
   );
 
   expect(stream).toMatchObject([
@@ -3150,5 +4305,349 @@ describe("graph factory config", () => {
         message: expect.stringContaining("Factory rejected context"),
       },
     });
+  });
+});
+
+describe("subagent lifecycle", () => {
+  type LifecycleData = {
+    event: string;
+    namespace: string[];
+    tool_call_id?: string;
+    error?: unknown;
+  };
+  const lifecycleOf = (chunks: { event: string; data: unknown }[]) =>
+    chunks.filter((c) => c.event.startsWith("lifecycle|"));
+
+  it("is reported in /info", async () => {
+    const res = await fetch(new URL("/info", API_URL));
+    expect((await res.json()).flags.stream_lifecycle).toBe(true);
+  });
+
+  it.concurrent.each([false, true])(
+    "sends started and completed per subagent, with stream_subgraphs %s",
+    async (streamSubgraphs) => {
+      const thread = await client.threads.create();
+      const chunks = await gatherIterator(
+        client.runs.stream(thread.thread_id, "subagents", {
+          input: { results: [] },
+          streamMode: ["values", "lifecycle"] as any,
+          streamSubgraphs,
+        })
+      );
+
+      const byCall: Record<string, string[]> = {};
+      for (const chunk of lifecycleOf(chunks)) {
+        const data = chunk.data as LifecycleData;
+        expect(chunk.event).toBe(`lifecycle|${data.namespace.join("|")}`);
+        (byCall[data.tool_call_id ?? ""] ??= []).push(data.event);
+      }
+      expect(byCall).toEqual({
+        call_weather: ["started", "completed"],
+        call_news: ["started", "completed"],
+      });
+    }
+  );
+
+  it.concurrent.each([false, true])(
+    "a failing subagent ends failed with its error, with stream_subgraphs %s",
+    async (streamSubgraphs) => {
+      const thread = await client.threads.create();
+      const chunks = await gatherIterator(
+        client.runs.stream(thread.thread_id, "subagents", {
+          input: { results: [], topics: ["fail"] },
+          streamMode: ["lifecycle"] as any,
+          streamSubgraphs,
+        })
+      );
+
+      expect(lifecycleOf(chunks).map((c) => c.data)).toEqual([
+        expect.objectContaining({
+          event: "started",
+          tool_call_id: "call_fail",
+        }),
+        expect.objectContaining({
+          event: "failed",
+          tool_call_id: "call_fail",
+          error: { error: "Error", message: "connect to db://admin:hunter2" },
+        }),
+      ]);
+    }
+  );
+
+  it.concurrent(
+    "a subagent that asks for approval is interrupted, then starts again",
+    async () => {
+      const thread = await client.threads.create();
+      const eventsOf = (chunks: { event: string; data: unknown }[]) =>
+        lifecycleOf(chunks)
+          .map((c) => {
+            const data = c.data as LifecycleData;
+            return `${data.tool_call_id} ${data.event}`;
+          })
+          .sort();
+
+      const paused = eventsOf(
+        await gatherIterator(
+          client.runs.stream(thread.thread_id, "subagents", {
+            input: { results: [], topics: ["weather"], askApproval: true },
+            streamMode: ["lifecycle"] as any,
+          })
+        )
+      );
+      const resumed = eventsOf(
+        await gatherIterator(
+          client.runs.stream(thread.thread_id, "subagents", {
+            command: { resume: "yes" },
+            streamMode: ["lifecycle"] as any,
+          })
+        )
+      );
+
+      expect(paused).toEqual([
+        "call_weather interrupted",
+        "call_weather started",
+      ]);
+      expect(resumed).toEqual([
+        "call_weather completed",
+        "call_weather started",
+      ]);
+    }
+  );
+
+  it.concurrent.each([
+    [false, ["started", "failed", "started", "completed"]],
+    [true, ["started", "completed"]],
+  ])(
+    "a retried subagent ends completed, with stream_subgraphs %s",
+    async (streamSubgraphs, expected) => {
+      const thread = await client.threads.create();
+      const lifecycle = lifecycleOf(
+        await gatherIterator(
+          client.runs.stream(thread.thread_id, "subagents", {
+            input: { results: [], topics: ["flaky"] },
+            streamMode: ["lifecycle"] as any,
+            streamSubgraphs,
+          })
+        )
+      );
+
+      expect(lifecycle.map((c) => (c.data as LifecycleData).event)).toEqual(
+        expected
+      );
+      expect(new Set(lifecycle.map((c) => c.event)).size).toBe(1);
+    }
+  );
+});
+
+describe("namespace filter", () => {
+  type StreamEvent = { id?: string; event: string; data: any };
+
+  const SUBAGENTS_RUN = {
+    assistant_id: "subagents",
+    input: { results: [] },
+    stream_mode: ["values", "lifecycle"],
+    stream_subgraphs: true,
+  };
+
+  const withNamespaces = (path: string, namespaces: string[] = []) => {
+    const url = new URL(path, API_URL);
+    for (const namespace of namespaces) {
+      url.searchParams.append("namespace", namespace);
+    }
+    return url;
+  };
+
+  const postStream = (
+    path: string,
+    namespaces?: string[],
+    body: Record<string, unknown> = SUBAGENTS_RUN
+  ) =>
+    fetch(withNamespaces(path, namespaces), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const joinStream = (path: string, namespaces?: string[]) =>
+    fetch(withNamespaces(path, namespaces), {
+      headers: { "Last-Event-ID": "-1" },
+    });
+
+  const eventsOf = async (response: Response): Promise<StreamEvent[]> => {
+    expect(response.status).toBe(200);
+    return (await response.text())
+      .split("\n\n")
+      .filter((block) => block.trim() !== "")
+      .map((block) => {
+        const field = (name: string) =>
+          block
+            .split("\n")
+            .filter((line) => line.startsWith(`${name}: `))
+            .map((line) => line.slice(name.length + 2));
+        return {
+          id: field("id")[0],
+          event: field("event")[0],
+          data: JSON.parse(field("data").join("\n")),
+        };
+      });
+  };
+
+  const kindsOf = (events: StreamEvent[]) =>
+    new Set(events.map(({ event }) => event.replace(/:[^|]+/g, "")));
+
+  const EVERY_KIND = new Set([
+    "metadata",
+    "checkpoints",
+    "values",
+    "checkpoints|tools",
+    "values|tools",
+    "lifecycle|tools",
+    "end",
+  ]);
+
+  const lifecycleByCall = (events: StreamEvent[]) => {
+    const byCall: Record<string, string[]> = {};
+    for (const { event, data } of events) {
+      if (!event.startsWith("lifecycle|")) continue;
+      (byCall[data.tool_call_id] ??= []).push(data.event);
+    }
+    return byCall;
+  };
+
+  it("is reported in /info", async () => {
+    const res = await fetch(new URL("/info", API_URL));
+    expect((await res.json()).flags.stream_namespaces).toBe(true);
+  });
+
+  it.concurrent.each([true, false])(
+    "a run stream with namespace= sends the root graph and its subagents' lifecycle, and without namespace every event (on a thread: %s)",
+    async (onThread) => {
+      const path = onThread
+        ? `/threads/${(await client.threads.create()).thread_id}/runs/stream`
+        : "/runs/stream";
+
+      const [all, root] = await Promise.all([
+        postStream(path).then(eventsOf),
+        postStream(path, [""]).then(eventsOf),
+      ]);
+
+      expect(kindsOf(all)).toEqual(EVERY_KIND);
+      expect(kindsOf(root)).toEqual(
+        new Set(["metadata", "checkpoints", "values", "lifecycle|tools", "end"])
+      );
+      expect(lifecycleByCall(root)).toEqual({
+        call_weather: ["started", "completed"],
+        call_news: ["started", "completed"],
+      });
+    }
+  );
+
+  it.concurrent.each([true, false])(
+    "a join with namespace= sends the root graph and its subagents' lifecycle, and with namespace=tools:<id> that subagent alone (on a thread: %s)",
+    async (onThread) => {
+      const thread = onThread ? await client.threads.create() : undefined;
+      const run = await client.runs.create(
+        thread?.thread_id ?? null,
+        "subagents",
+        {
+          input: { results: [] },
+          streamMode: ["values", "lifecycle"],
+          streamSubgraphs: true,
+          onCompletion: "keep",
+        }
+      );
+      const path = thread
+        ? `/threads/${thread.thread_id}/runs/${run.run_id}/stream`
+        : `/runs/${run.run_id}/stream`;
+
+      const all = await eventsOf(await joinStream(path));
+      expect(kindsOf(all)).toEqual(EVERY_KIND);
+      const weather = all
+        .find(
+          ({ event, data }) =>
+            event.startsWith("lifecycle|") &&
+            data.tool_call_id === "call_weather"
+        )!
+        .data.namespace.join("|");
+
+      const [root, subagent] = await Promise.all([
+        joinStream(path, [""]).then(eventsOf),
+        joinStream(path, [weather]).then(eventsOf),
+      ]);
+
+      expect(root).toEqual(
+        all.filter(
+          ({ event }) => !event.includes("|") || event.startsWith("lifecycle|")
+        )
+      );
+      expect(subagent).toEqual(
+        all.filter(({ event }) =>
+          [
+            "metadata",
+            `checkpoints|${weather}`,
+            `values|${weather}`,
+            "end",
+          ].includes(event)
+        )
+      );
+      expect(subagent.some(({ event }) => event === `values|${weather}`)).toBe(
+        true
+      );
+    }
+  );
+
+  it.concurrent.for([
+    { name: "a||b", namespaces: ["a||b"] },
+    { name: "tools:a|", namespaces: ["tools:a|"] },
+    { name: "|a", namespaces: ["|a"] },
+    {
+      name: "33 distinct values",
+      namespaces: Array.from({ length: 33 }, (_, i) => `tools:${i}`),
+    },
+  ])(
+    "refuses namespace $name with a 400 on every run stream route, before a run is created",
+    async ({ namespaces }) => {
+      const thread = await client.threads.create();
+      const marker = randomUUID();
+      const body = {
+        ...SUBAGENTS_RUN,
+        metadata: { marker },
+        on_completion: "keep",
+      };
+
+      const statuses = await Promise.all(
+        [
+          postStream(
+            `/threads/${thread.thread_id}/runs/stream`,
+            namespaces,
+            body
+          ),
+          postStream("/runs/stream", namespaces, body),
+          joinStream(
+            `/threads/${thread.thread_id}/runs/${randomUUID()}/stream`,
+            namespaces
+          ),
+          joinStream(`/runs/${randomUUID()}/stream`, namespaces),
+        ].map(async (request) => {
+          const response = await request;
+          await response.body?.cancel();
+          return response.status;
+        })
+      );
+
+      expect(statuses).toEqual([400, 400, 400, 400]);
+      expect(await client.runs.list(thread.thread_id)).toEqual([]);
+      expect(await client.threads.search({ metadata: { marker } })).toEqual([]);
+    }
+  );
+
+  it.concurrent("accepts 32 distinct namespaces however often each repeats", async () => {
+    const namespaces = Array.from({ length: 32 }, (_, i) => `tools:${i}`);
+    const response = await joinStream(`/runs/${randomUUID()}/stream`, [
+      ...namespaces,
+      ...namespaces,
+    ]);
+    await response.body?.cancel();
+    expect(response.status).toBe(200);
   });
 });

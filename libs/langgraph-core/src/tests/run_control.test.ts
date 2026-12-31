@@ -24,6 +24,13 @@ const State = Annotation.Root({
   value: Annotation<string>,
 });
 
+const LogState = Annotation.Root({
+  log: Annotation<string[]>({
+    reducer: (a, b) => [...a, ...b],
+    default: () => [],
+  }),
+});
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("RunControl", () => {
@@ -434,6 +441,108 @@ describe("Graph draining", () => {
   });
 });
 
+describe("A drained subgraph never reruns a step", () => {
+  // A resume reruns the parent's unfinished node. A subgraph that doesn't
+  // save as it goes (`checkpointer: false`, or `durability: "exit"`) would
+  // repeat its finished steps, so it finishes and its parent drains instead.
+  it.each([
+    // saves as it goes: drains after a, resumes at b
+    ["durability: async", undefined, "async", ["a"]],
+    // doesn't save as it goes: finishes, and its parent drains instead
+    ["durability: exit", undefined, "exit", ["a", "b", "c"]],
+    ["checkpointer: false", false, "async", ["a", "b", "c"]],
+  ] as const)(
+    "%s",
+    async (_name, childCheckpointer, durability, ranBeforeDrain) => {
+      const control = new RunControl();
+      const runs: Record<string, number> = {};
+      const step = (name: string) => () => {
+        runs[name] = (runs[name] ?? 0) + 1;
+        if (name === "a") control.requestDrain("sigterm");
+        return { log: [name] };
+      };
+
+      const child = new StateGraph(LogState)
+        .addNode("a", step("a"))
+        .addNode("b", step("b"))
+        .addNode("c", step("c"))
+        .addEdge(START, "a")
+        .addEdge("a", "b")
+        .addEdge("b", "c")
+        .addEdge("c", END)
+        .compile({ checkpointer: childCheckpointer });
+      const parent = new StateGraph(LogState)
+        .addNode("child", child)
+        .addNode("after", step("after"))
+        .addEdge(START, "child")
+        .addEdge("child", "after")
+        .addEdge("after", END)
+        .compile({ checkpointer: new MemorySaver() });
+      const config = {
+        configurable: { thread_id: "drain-subgraph-no-rerun" },
+        durability,
+      };
+
+      await expect(parent.invoke({}, { ...config, control })).rejects.toThrow(
+        /Graph drained: sigterm/
+      );
+      expect(runs).toEqual(
+        Object.fromEntries(ranBeforeDrain.map((name) => [name, 1]))
+      );
+
+      await parent.invoke(null, config);
+      expect(runs).toEqual({ a: 1, b: 1, c: 1, after: 1 });
+    }
+  );
+
+  // A node calls x, then y. A drain during y must not make the resume run x
+  // again: under "exit" x saved nothing, so y finishes before the drain.
+  it.each(["async", "exit"] as const)(
+    "nor an earlier subgraph in the same node (durability: %s)",
+    async (durability) => {
+      const control = new RunControl();
+      const runs: Record<string, number> = {};
+      const subgraph = (prefix: string) => {
+        const step = (name: string) => () => {
+          runs[name] = (runs[name] ?? 0) + 1;
+          if (name === "y1") control.requestDrain("sigterm");
+          return { log: [name] };
+        };
+        return new StateGraph(LogState)
+          .addNode(`${prefix}1`, step(`${prefix}1`))
+          .addNode(`${prefix}2`, step(`${prefix}2`))
+          .addEdge(START, `${prefix}1`)
+          .addEdge(`${prefix}1`, `${prefix}2`)
+          .addEdge(`${prefix}2`, END)
+          .compile();
+      };
+      const x = subgraph("x");
+      const y = subgraph("y");
+
+      const graph = new StateGraph(LogState)
+        .addNode("both", async () => ({
+          log: [...(await x.invoke({})).log, ...(await y.invoke({})).log],
+        }))
+        .addNode("after", () => ({ log: ["after"] }))
+        .addEdge(START, "both")
+        .addEdge("both", "after")
+        .addEdge("after", END)
+        .compile({ checkpointer: new MemorySaver() });
+      const config = {
+        configurable: { thread_id: "drain-two-subgraphs" },
+        durability,
+      };
+
+      await expect(graph.invoke({}, { ...config, control })).rejects.toThrow(
+        /Graph drained: sigterm/
+      );
+      await graph.invoke(null, config);
+
+      expect(runs).toEqual({ x1: 1, x2: 1, y1: 1, y2: 1 });
+    }
+  );
+});
+
 describe("Draining before an interruptBefore breakpoint", () => {
   // A resume passes the next step's breakpoints, so a drain right before a
   // breakpoint must stop there instead, or the resumed run skips it.
@@ -506,6 +615,126 @@ describe("Draining before an interruptBefore breakpoint", () => {
     });
     expect(secondRuns()).toBe(1);
   });
+});
+
+describe("A breakpoint beside a drain in the same step", () => {
+  // A drained run is resumed with no input, which continues past breakpoints.
+  // So when one subgraph in a step stops at a breakpoint and another drains,
+  // the step ends as an interrupt whichever stops first, and the drained
+  // subgraph carries on from its checkpoint when the run is resumed. A real
+  // error in the same step wins over both.
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  // `gated` stops before g2 and `drainer` drains after d1, in one parent
+  // step. `first` picks which of the two reaches the parent first.
+  const buildGraph = (first: "breakpoint" | "drain") => {
+    const runs: string[] = [];
+    const gatedStarted = deferred();
+    const gatedStopped = deferred();
+    const drainerStopped = deferred();
+
+    const gated = new StateGraph(LogState)
+      .addNode("g1", async () => {
+        runs.push("g1");
+        gatedStarted.resolve();
+        if (first === "drain") await drainerStopped.promise;
+        return { log: ["g1"] };
+      })
+      .addNode("g2", () => {
+        runs.push("g2");
+        return { log: ["g2"] };
+      })
+      .addEdge(START, "g1")
+      .addEdge("g1", "g2")
+      .compile({ interruptBefore: ["g2"] });
+    const drainer = new StateGraph(LogState)
+      .addNode("d1", async (_state, runtime: LangGraphRunnableConfig) => {
+        runs.push("d1");
+        // Only once `gated` has started, so `gated` reaches its breakpoint
+        // rather than draining before it.
+        await gatedStarted.promise;
+        runtime.control?.requestDrain("sigterm");
+        if (first === "breakpoint") await gatedStopped.promise;
+        return { log: ["d1"] };
+      })
+      .addNode("d2", () => {
+        runs.push("d2");
+        return { log: ["d2"] };
+      })
+      .addEdge(START, "d1")
+      .addEdge("d1", "d2")
+      .compile();
+
+    const builder = new StateGraph(LogState)
+      .addNode("gated", async (state, config: LangGraphRunnableConfig) => {
+        try {
+          return await gated.invoke(state, config);
+        } finally {
+          gatedStopped.resolve();
+        }
+      })
+      .addNode("drainer", async (state, config: LangGraphRunnableConfig) => {
+        try {
+          return await drainer.invoke(state, config);
+        } finally {
+          drainerStopped.resolve();
+        }
+      })
+      .addEdge(START, "gated")
+      .addEdge(START, "drainer");
+    const bothStopped = Promise.all([
+      gatedStopped.promise,
+      drainerStopped.promise,
+    ]);
+    return { builder, runs, bothStopped };
+  };
+
+  const config = { configurable: { thread_id: "breakpoint-beside-drain" } };
+
+  it.each(["breakpoint", "drain"] as const)(
+    "stops at the breakpoint when the %s comes first",
+    async (first) => {
+      const { builder, runs } = buildGraph(first);
+      const graph = builder.compile({ checkpointer: new MemorySaver() });
+
+      expect(
+        await graph.invoke({}, { ...config, control: new RunControl() })
+      ).toEqual({ __interrupt__: [] });
+      expect([...(await graph.getState(config)).next].sort()).toEqual([
+        "drainer",
+        "gated",
+      ]);
+      expect([...runs].sort()).toEqual(["d1", "g1"]);
+
+      const { log } = await graph.invoke(null, config);
+      expect([...log].sort()).toEqual(["d1", "d2", "g1", "g2"]);
+      expect([...runs].sort()).toEqual(["d1", "d2", "g1", "g2"]);
+    }
+  );
+
+  it.each(["breakpoint", "drain"] as const)(
+    "raises a real error from the same step when the %s comes first",
+    async (first) => {
+      const { builder, bothStopped } = buildGraph(first);
+      const graph = builder
+        .addNode("broken", async () => {
+          await bothStopped;
+          throw new Error("boom");
+        })
+        .addEdge(START, "broken")
+        .compile({ checkpointer: new MemorySaver() });
+
+      await expect(
+        graph.invoke({}, { ...config, control: new RunControl() })
+      ).rejects.toThrow("boom");
+    }
+  );
 });
 
 describe("Functional API draining", () => {

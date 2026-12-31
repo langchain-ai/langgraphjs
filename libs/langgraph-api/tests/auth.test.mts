@@ -177,13 +177,39 @@ it.skipIf(process.version.startsWith("v18."))(
       config,
     });
 
-    const chunks = await gatherIterator(
-      otherUser.runs.joinStream(thread.thread_id, run.run_id)
-    );
+    await expect(
+      gatherIterator(otherUser.runs.joinStream(thread.thread_id, run.run_id))
+    ).rejects.toThrow("HTTP 404");
+  }
+);
 
-    expect(chunks).toMatchObject([
-      { event: "error", data: { message: expect.stringContaining("404") } },
-    ]);
+it.skipIf(process.version.startsWith("v18."))(
+  "a thread stream is a 404 for a thread the user can't read or that doesn't exist",
+  async () => {
+    const owner = await createJwtClient("johndoe", ["me"]);
+    const otherUser = await createJwtClient("alice", ["me"]);
+    const thread = await owner.threads.create();
+    const input = { messages: [{ role: "human", content: "foo" }] };
+    await owner.runs.wait(thread.thread_id, "agent", { input, config });
+
+    const firstEvent = async (client: Client, threadId: string) => {
+      for await (const event of client.threads.joinStream(threadId, {
+        lastEventId: "-",
+        streamMode: "lifecycle",
+      })) {
+        return event;
+      }
+    };
+    expect(await firstEvent(owner, thread.thread_id)).toMatchObject({
+      event: "metadata",
+    });
+    await expect(firstEvent(otherUser, thread.thread_id)).rejects.toThrow(
+      "HTTP 404"
+    );
+    await expect(
+      firstEvent(owner, crypto.randomUUID()),
+      "a thread that doesn't exist"
+    ).rejects.toThrow("HTTP 404");
   }
 );
 
@@ -522,13 +548,52 @@ it.skipIf(process.version.startsWith("v18."))(
     });
 
     // Other user tries to join_stream
-    const chunks = await gatherIterator(
-      otherUser.runs.joinStream(thread.thread_id, run.run_id)
-    );
-    expect(chunks).toHaveLength(1);
-    expect(chunks).toMatchObject([
-      { event: "error", data: { message: expect.stringContaining("404") } },
-    ]);
+    await expect(
+      gatherIterator(otherUser.runs.joinStream(thread.thread_id, run.run_id))
+    ).rejects.toThrow("HTTP 404");
+  }
+);
+
+it.skipIf(process.version.startsWith("v18."))(
+  "join stream other user run",
+  async () => {
+    const owner = await createJwtClient("johndoe", ["me"]);
+    const otherUser = await createJwtClient("alice", ["me"]);
+
+    const thread = await owner.threads.create();
+    const run = await owner.runs.create(thread.thread_id, "agent", {
+      input: { messages: [{ role: "human", content: "Join me" }] },
+      config,
+      streamResumable: true,
+    });
+    const join = (client: Client, threadId: string | null) =>
+      gatherIterator(
+        client.runs.joinStream(threadId, run.run_id, { lastEventId: "-1" })
+      );
+
+    const events = await join(owner, thread.thread_id);
+    expect(events.map((i) => i.event)).toContain("values");
+
+    const otherThread = await otherUser.threads.create();
+    const ownerOtherThread = await owner.threads.create();
+    await expect(
+      join(otherUser, otherThread.thread_id),
+      "through own thread"
+    ).rejects.toThrow("HTTP 404");
+    await expect(
+      join(otherUser, thread.thread_id),
+      "through the run's thread"
+    ).rejects.toThrow("HTTP 404");
+    await expect(
+      join(otherUser, ownerOtherThread.thread_id),
+      "through another thread of the owner"
+    ).rejects.toThrow("HTTP 404");
+    await expect(
+      join(otherUser, crypto.randomUUID()),
+      "through a missing thread"
+    ).rejects.toThrow("HTTP 404");
+    expect(await join(otherUser, null), "by run id").toEqual([]);
+    expect(await join(owner, null), "owner by run id").toEqual(events);
   }
 );
 

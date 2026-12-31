@@ -4,7 +4,12 @@ import { Client } from "@langchain/langgraph-sdk";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { RemoteGraph } from "../pregel/remote.js";
 import { gatherIterator } from "../utils.js";
-import { Command, INTERRUPT, Send } from "../constants.js";
+import {
+  Command,
+  CONFIG_KEY_STREAM,
+  INTERRUPT,
+  Send,
+} from "../constants.js";
 import { GraphInterrupt } from "../errors.js";
 
 describe("RemoteGraph", () => {
@@ -520,6 +525,60 @@ describe("RemoteGraph", () => {
     ]);
   });
 
+  test("stream without subgraphs skips subgraph events requested for the parent stream", async () => {
+    const client = new Client({});
+    let streamArgs: unknown[] | undefined;
+    vi.spyOn((client as any).runs, "stream").mockImplementation(
+      async function* (...args) {
+        streamArgs = args;
+        yield { event: "updates|sub:abc", data: { inner: { chunk: "inner" } } };
+        yield { event: "messages|sub:abc", data: [{ content: "token" }, {}] };
+        yield { event: "updates", data: { sub: { chunk: "root" } } };
+      },
+    );
+
+    const remotePregel = new RemoteGraph({
+      client,
+      graphId: "test_graph_id",
+    });
+
+    for (const subgraphs of [undefined, false]) {
+      for (const [streamMode, expected] of [
+        ["updates", [{ sub: { chunk: "root" } }]],
+        // messages are not filtered: the server dedupes them across namespaces
+        ["messages", [[{ content: "token" }, {}]]],
+      ] as const) {
+        const parentParts: unknown[] = [];
+        const parts = await gatherIterator(
+          remotePregel.stream(
+            { input: "data" },
+            {
+              configurable: {
+                thread_id: "thread_1",
+                checkpoint_ns: "outer:123",
+                [CONFIG_KEY_STREAM]: {
+                  modes: new Set(["updates", "messages"]),
+                  push: (part: unknown) => parentParts.push(part),
+                },
+              },
+              streamMode,
+              subgraphs,
+            },
+          ),
+        );
+
+        expect(parts).toEqual(expected);
+        // subgraph events are still requested and forwarded to the parent
+        expect(streamArgs?.[2]).toMatchObject({ streamSubgraphs: true });
+        expect(parentParts).toEqual([
+          [["outer:123", "sub:abc"], "updates", { inner: { chunk: "inner" } }],
+          [["outer:123", "sub:abc"], "messages", [{ content: "token" }, {}]],
+          [["outer:123"], "updates", { sub: { chunk: "root" } }],
+        ]);
+      }
+    }
+  });
+
   test("invoke", async () => {
     const client = new Client({});
     vi.spyOn((client as any).runs, "stream").mockImplementation(
@@ -748,6 +807,31 @@ describe("RemoteGraph", () => {
     );
   });
 
+  test("streamEvents v3 does not print the SDK's threads.stream warning", async () => {
+    const client = new Client({});
+    const realStream = client.threads.stream.bind(client.threads) as (
+      ...args: unknown[]
+    ) => unknown;
+    vi.spyOn(client.threads, "stream").mockImplementation(((
+      ...args: unknown[]
+    ) => {
+      realStream(...args);
+      return makeRemoteV3Thread();
+    }) as any);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await new RemoteGraph({ client, graphId: "test_graph_id" }).streamEvents(
+      { input: "data" },
+      { version: "v3" },
+    );
+
+    const sdkWarnings = warn.mock.calls.filter(([message]) =>
+      String(message).startsWith("@langchain/langgraph-sdk:"),
+    );
+    warn.mockRestore();
+    expect(sdkWarnings).toEqual([]);
+  });
+
   test("streamEvents v3 starts a remote ThreadStream run", async () => {
     const client = new Client({});
     const thread = makeRemoteV3Thread();
@@ -775,6 +859,7 @@ describe("RemoteGraph", () => {
 
     expect(client.threads.stream).toHaveBeenCalledWith("thread_1", {
       assistantId: "test_graph_id",
+      [Symbol.for("langgraph.threads_stream.skip_deprecation_warning")]: true,
     });
     expect(thread.run.start).toHaveBeenCalledWith({
       input: { input: "data" },
@@ -801,6 +886,7 @@ describe("RemoteGraph", () => {
 
     expect(client.threads.stream).toHaveBeenCalledWith({
       assistantId: "test_graph_id",
+      [Symbol.for("langgraph.threads_stream.skip_deprecation_warning")]: true,
     });
   });
 

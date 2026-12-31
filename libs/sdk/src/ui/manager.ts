@@ -1,6 +1,10 @@
 import type { BaseMessage } from "@langchain/core/messages";
 
-import { DEFAULT_MESSAGES_KEY } from "../stream/constants.js";
+import { DEFAULT_MESSAGES_KEY } from "./constants.js";
+import {
+  DISCOVERY_HISTORY_SELECT,
+  mapSubagentNamespaces,
+} from "./namespace-from-history.js";
 import type {
   CheckpointsStreamEvent,
   CustomStreamEvent,
@@ -19,18 +23,63 @@ import { MessageTupleManager, toMessageDict } from "./messages.js";
 import { StreamError } from "./errors.js";
 import type { Message } from "../types.messages.js";
 import type { BagTemplate } from "../types.template.js";
+import type { ThreadStateSelectField } from "../schema.js";
 import {
   SubagentManager,
   extractToolCallIdFromNamespace,
   isSubagentNamespace,
 } from "./subagents.js";
 import type { SubagentStreamInterface } from "./types.js";
+import { pickKeys } from "./state-keys.js";
+import { batchCalls } from "./utils.js";
+import { messageNamespace } from "../client/runs/namespaces.js";
 
 /**
  * Special ID used by LangGraph's messagesStateReducer to signal
  * that all messages should be removed from the state.
  */
 export const REMOVE_ALL_MESSAGES = "__remove_all__";
+
+const TOOL_EVENT_KINDS = new Set<string>([
+  "on_tool_start",
+  "on_tool_event",
+  "on_tool_end",
+  "on_tool_error",
+]);
+
+function withoutInterrupts<V extends Record<string, unknown>>(
+  values: V | null
+): V | null {
+  if (values == null || !("__interrupt__" in values)) return values;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { __interrupt__, ...rest } = values;
+  return rest as V;
+}
+
+/**
+ * `incoming` interrupts added to `current`. Parallel branches that each raise
+ * one may send them in separate events, so none is lost or added twice, and
+ * an empty list clears them.
+ */
+function addInterrupts(current: unknown, incoming: unknown): unknown {
+  if (
+    !Array.isArray(incoming) ||
+    incoming.length === 0 ||
+    !Array.isArray(current)
+  ) {
+    return incoming;
+  }
+  const merged: Array<{ id?: string }> = [...current];
+  const ids = new Set(merged.map(({ id }) => id).filter((id) => id != null));
+  for (const interrupt of incoming as Array<{ id?: string }>) {
+    if (interrupt.id != null) {
+      if (ids.has(interrupt.id)) continue;
+      ids.add(interrupt.id);
+    }
+    merged.push(interrupt);
+  }
+  return merged;
+}
 
 type GetUpdateType<
   Bag extends BagTemplate,
@@ -154,6 +203,10 @@ export interface StreamManagerOptions {
    * This is useful for deep agent architectures where you want to display
    * the main conversation separately from subagent activity.
    *
+   * Subagent messages stream as they are generated only when the run streams
+   * subgraphs, so submit with `streamSubgraphs: true`. Without it, a subagent
+   * shows only its final result.
+   *
    * @default false
    *
    * @example
@@ -162,6 +215,8 @@ export interface StreamManagerOptions {
    *   assistantId: "my-agent",
    *   filterSubagentMessages: true,
    * });
+   *
+   * stream.submit(input, { streamSubgraphs: true });
    *
    * // Main thread messages only (no subagent messages)
    * stream.messages
@@ -179,6 +234,15 @@ export interface StreamManagerOptions {
    * Framework SDKs pass `toMessageClass` (identity) to keep class instances.
    */
   toMessage?: (chunk: BaseMessage) => Message | BaseMessage;
+
+  /**
+   * The only root values keys shown. Every write of the stream's values
+   * keeps only these, whether from a `values` event, a `messages` event, a
+   * callback's `mutate` or a stop. Unset shows every key.
+   *
+   * @internal The engines' `stateKeys`.
+   */
+  keepKeys?: ReadonlySet<string>;
 }
 
 export class StreamManager<
@@ -199,9 +263,13 @@ export class StreamManager<
 
   private toMessage: (chunk: BaseMessage) => Message | BaseMessage;
 
+  private keepKeys: ReadonlySet<string> | undefined;
+
   private queue: Promise<unknown> = Promise.resolve();
 
   private queueSize: number = 0;
+
+  #epoch = 0;
 
   private state: {
     isLoading: boolean;
@@ -222,6 +290,7 @@ export class StreamManager<
     this.throttle = options.throttle;
     this.filterSubagentMessages = options.filterSubagentMessages ?? false;
     this.toMessage = options.toMessage ?? toMessageDict;
+    this.keepKeys = options.keepKeys;
     this.subagentManager = new SubagentManager({
       subagentToolNames: options.subagentToolNames,
       onSubagentChange: () => this.bumpVersion(),
@@ -281,16 +350,16 @@ export class StreamManager<
    * - Page refresh (when stream has already completed)
    * - Loading thread history
    * - Navigating between threads
+   * - Reading a thread again, after runs this page didn't stream
+   *
+   * A subagent already tracked is only ended, when it has no result yet, with
+   * its tool message's result or error. See
+   * `SubagentManager.reconstructFromMessages`.
    *
    * @param messages - Array of messages from thread history
-   * @param options - Optional configuration
-   * @param options.skipIfPopulated - If true, skip reconstruction if subagents already exist
    */
-  reconstructSubagents(
-    messages: Message[],
-    options?: { skipIfPopulated?: boolean }
-  ): void {
-    this.subagentManager.reconstructFromMessages(messages, options);
+  reconstructSubagents(messages: Message[]): void {
+    this.subagentManager.reconstructFromMessages(messages);
   }
 
   /**
@@ -300,11 +369,12 @@ export class StreamManager<
    *
    * Subagent messages are persisted in the LangGraph checkpointer under a
    * subgraph-specific `checkpoint_ns` (e.g. `tools:<uuid>`). This method
-   * discovers the correct namespace by inspecting the main thread's intermediate
-   * history checkpoints, where each pending task's `checkpoint.checkpoint_ns`
-   * identifies the subgraph. Tasks are matched to tool calls by their Send index
-   * (`task.path[1]`), which corresponds to the order of tool calls in the AI
-   * message — no deepagent-specific metadata required.
+   * matches each subagent tool call to its namespace from one page of the
+   * main thread's history, requested with `select: ["checkpoint", "tasks"]`:
+   * by the ToolMessage a finished Send task wrote, else by the Send index
+   * (`task.path[1]`) into the tool calls that were still unanswered when the
+   * Sends went out. It shares this matching with `useStream` from
+   * `@langchain/react`, and needs no deepagents-specific metadata.
    *
    * @param threads - Client with a `getHistory` method (e.g. `client.threads`)
    * @param threadId - The parent thread ID
@@ -319,15 +389,18 @@ export class StreamManager<
         options?: {
           limit?: number;
           checkpoint?: { checkpoint_ns?: string };
+          select?: ThreadStateSelectField[];
           signal?: AbortSignal;
         }
       ): Promise<
         Array<{
-          values: V;
+          /** Absent from the discovery page, which selects no `values`. */
+          values?: V;
           tasks?: Array<{
             id: string;
             name: string;
             path?: unknown[];
+            result?: unknown;
             checkpoint?: { checkpoint_ns?: string } | null;
           }>;
         }>
@@ -365,203 +438,30 @@ export class StreamManager<
     }
 
     /**
-     * Step 1: Discover subgraph namespaces from intermediate history
-     *
-     * When LangGraph dispatches parallel tool calls (v2 mode), each is a
-     * separate Send task with a unique UUID-based checkpoint_ns. The intermediate
-     * history checkpoints record these as `tasks[i]` where:
-     *   - `tasks[i].checkpoint.checkpoint_ns` = "tools:<uuid>" for each subgraph
-     *   - `tasks[i].path = ["__pregel_push", sendIndex]` matches tool_calls order
-     *
-     * By matching task Send index → tool_call position in the AI message we can
-     * derive the subgraph namespace for every tool call without any external
-     * metadata on the ToolMessage itself.
+     * Step 1: Match each subagent tool call to its subagent namespace from
+     * one discovery page of root-thread history. Only `checkpoint` and
+     * `tasks` are requested: matching never reads `values`.
      */
-    const toolCallIdToNamespace = new Map<string, string>();
+    let toolCallIdToNamespace = new Map<string, string>();
 
     try {
-      /**
-       * Fetch enough history to include the intermediate checkpoint where
-       * tool-call tasks were pending (typically within the last 10 checkpoints).
-       */
       const mainHistory = await threads.getHistory<Record<string, unknown>>(
         threadId,
-        { limit: options?.historyLimit ?? 20, signal }
+        {
+          limit: options?.historyLimit ?? 20,
+          select: DISCOVERY_HISTORY_SELECT,
+          signal,
+        }
       );
-
-      /**
-       * Phase 1: Direct mapping across ALL checkpoints (preferred).
-       *
-       * When a completed checkpoint contains task results, each task.result
-       * has a ToolMessage whose tool_call_id directly and unambiguously maps
-       * the task to the LLM tool call that triggered it. This is more robust
-       * than positional alignment: it works even when a step mixes subagent
-       * tool calls with other tool calls, and requires no assumptions about
-       * the ordering of tasks vs tool_calls.
-       *
-       * We collect these direct mappings across the entire history before
-       * attempting any positional fallback. Otherwise a more recent checkpoint
-       * whose task is still pending (e.g. an interrupted run) could produce a
-       * positional guess and stop the scan before reaching the older checkpoint
-       * that actually holds the correct, completed mapping.
-       *
-       * LangGraph v2 dispatches each parallel tool call as a separate PUSH
-       * task ("__pregel_push"). The subgraph checkpoint_ns is constructed as
-       * `task.name + ":" + task.id`, mirroring algo.ts:
-       *   taskCheckpointNamespace = checkpointNamespace + ":" + taskId
-       *   where checkpointNamespace = task.name for root-level tasks.
-       *
-       * task.checkpoint is always null for completed tasks, so we derive the
-       * namespace from task.name + task.id rather than task.checkpoint.checkpoint_ns.
-       */
-      for (const checkpoint of mainHistory) {
-        const { tasks } = checkpoint;
-        if (!tasks || tasks.length === 0) {
-          continue;
+      toolCallIdToNamespace = mapSubagentNamespaces(
+        mainHistory,
+        toFetch.map(([id]) => id),
+        {
+          messagesKey,
+          isSubagentToolCall: (name) =>
+            this.subagentManager.isSubagentToolCall(name),
         }
-
-        for (const task of tasks) {
-          if (
-            !Array.isArray(task.path) ||
-            task.path[0] !== "__pregel_push" ||
-            typeof task.id !== "string" ||
-            typeof task.name !== "string"
-          ) {
-            continue;
-          }
-
-          /**
-           * Read tool_call_id directly from the task's result ToolMessage.
-           */
-          const resultMessages = (
-            task as unknown as { result?: { messages?: unknown[] } }
-          ).result?.messages;
-
-          if (!Array.isArray(resultMessages)) {
-            continue;
-          }
-
-          for (const msg of resultMessages) {
-            const m = msg as Record<string, unknown>;
-            if (
-              m.type === "tool" &&
-              typeof m.tool_call_id === "string" &&
-              toFetch.some(([id]) => id === m.tool_call_id) &&
-              !toolCallIdToNamespace.has(m.tool_call_id)
-            ) {
-              toolCallIdToNamespace.set(
-                m.tool_call_id,
-                `${task.name}:${task.id}`
-              );
-            }
-          }
-        }
-      }
-
-      /**
-       * Phase 2: Positional fallback, applied ONLY to tool calls that Phase 1
-       * could not resolve.
-       *
-       * This covers checkpoints whose task results are not yet populated (tasks
-       * still pending — the live or just-interrupted case). We align push tasks
-       * to the subagent tool calls of the triggering AI message by Send index
-       * (task.path[1]). Restricting this to still-unmapped tool calls guarantees
-       * a correct direct mapping from Phase 1 is never overwritten by a guess.
-       */
-      const hasUnmappedToolCalls = () =>
-        toFetch.some(([id]) => !toolCallIdToNamespace.has(id));
-
-      if (hasUnmappedToolCalls()) {
-        for (const checkpoint of mainHistory) {
-          if (!hasUnmappedToolCalls()) break;
-
-          const { tasks } = checkpoint;
-          if (!tasks || tasks.length === 0) {
-            continue;
-          }
-
-          const pushTasks = tasks.filter(
-            (t) =>
-              Array.isArray(t.path) &&
-              t.path[0] === "__pregel_push" &&
-              typeof t.path[1] === "number" &&
-              // Send tasks are `[PUSH, i]` (legacy JS servers) or
-              // `[PUSH, i, false]` (aligned with Python); longer paths are
-              // error handlers of failed Sends (`[PUSH, i, false,
-              // "node_error_handler", false]`) and must not be mistaken for
-              // a second Send at the same index.
-              t.path.length <= 3 &&
-              typeof t.id === "string" &&
-              typeof t.name === "string"
-          );
-          if (pushTasks.length === 0) continue;
-
-          /**
-           * Find the AI message with subagent tool calls to align by Send index.
-           */
-          const msgs = checkpoint.values[messagesKey];
-          if (!Array.isArray(msgs)) continue;
-
-          let aiMessage: Record<string, unknown> | undefined;
-          for (let i = msgs.length - 1; i >= 0; i -= 1) {
-            const m = msgs[i] as Record<string, unknown>;
-            if (
-              m.type === "ai" &&
-              Array.isArray(m.tool_calls) &&
-              m.tool_calls.length > 0 &&
-              (m.tool_calls as Array<{ name: string }>).some((tc) =>
-                this.subagentManager.isSubagentToolCall(tc.name)
-              )
-            ) {
-              aiMessage = m;
-              break;
-            }
-          }
-          if (!aiMessage) {
-            continue;
-          }
-
-          /**
-           * Only consider subagent tool calls from the AI message — not all tool
-           * calls. This ensures regular tool calls (searchWeb, queryDatabase, etc.)
-           * are never mistaken for subagents even when they appear in the same step.
-           */
-          const subagentToolCalls = (
-            aiMessage.tool_calls as Array<{ id?: string; name: string }>
-          ).filter((tc) => this.subagentManager.isSubagentToolCall(tc.name));
-
-          if (subagentToolCalls.length === 0) {
-            continue;
-          }
-
-          /**
-           * Sort push tasks by Send index (path[1]) to align with tool_calls order
-           */
-          const sorted = [...pushTasks].sort((a, b) => {
-            const ai = Array.isArray(a.path) ? (a.path[1] as number) : 0;
-            const bi = Array.isArray(b.path) ? (b.path[1] as number) : 0;
-            return ai - bi;
-          });
-
-          for (
-            let i = 0;
-            i < sorted.length && i < subagentToolCalls.length;
-            i += 1
-          ) {
-            const tc = subagentToolCalls[i];
-            const task = sorted[i];
-            if (
-              tc?.id &&
-              task.id &&
-              task.name &&
-              toFetch.some(([id]) => id === tc.id) &&
-              !toolCallIdToNamespace.has(tc.id)
-            ) {
-              toolCallIdToNamespace.set(tc.id, `${task.name}:${task.id}`);
-            }
-          }
-        }
-      }
+      );
     } catch {
       /**
        * Non-fatal: fall back to subagent.namespace below
@@ -650,6 +550,21 @@ export class StreamManager<
     return this.subagentManager.hasSubagents();
   }
 
+  /** See `SubagentManager.hasOpenSubagents`. */
+  hasOpenSubagents(): boolean {
+    return this.subagentManager.hasOpenSubagents();
+  }
+
+  /** See `SubagentManager.bindNamespace`. */
+  bindSubagentNamespace(toolCallId: string, namespace: string[]): void {
+    this.subagentManager.bindNamespace(toolCallId, namespace);
+  }
+
+  /** See `SubagentManager.closeOpenSubagents`. */
+  closeOpenSubagents(error: string): void {
+    this.subagentManager.closeOpenSubagents(error);
+  }
+
   private setState = (newState: Partial<typeof this.state>) => {
     this.state = { ...this.state, ...newState };
     this.notifyListeners();
@@ -665,21 +580,14 @@ export class StreamManager<
       return () => this.listeners.delete(listener);
     }
 
-    const timeoutMs = this.throttle === true ? 0 : this.throttle;
-    let timeoutId: NodeJS.Timeout | number | undefined;
-
-    const throttledListener = () => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        clearTimeout(timeoutId);
-        listener();
-      }, timeoutMs);
-    };
-
-    this.listeners.add(throttledListener);
+    const throttled = batchCalls(
+      listener,
+      this.throttle === true ? 0 : this.throttle
+    );
+    this.listeners.add(throttled.schedule);
     return () => {
-      clearTimeout(timeoutId);
-      this.listeners.delete(throttledListener);
+      throttled.cancel();
+      this.listeners.delete(throttled.schedule);
     };
   };
 
@@ -697,26 +605,37 @@ export class StreamManager<
     return this.state.error;
   }
 
+  /**
+   * Bumped when a stream begins (not when it is queued) and on `clear()`, so
+   * a read that resolves after either is stale.
+   */
+  get epoch() {
+    return this.#epoch;
+  }
+
   setStreamValues = (
     values:
       | (StateType | null)
       | ((prev: StateType | null, kind: "stream" | "stop") => StateType | null),
     kind: "stream" | "stop" = "stream"
   ) => {
-    if (typeof values === "function") {
-      const [prevValues, prevKind] = this.state.values ?? [null, "stream"];
-      const nextValues = values(prevValues, prevKind);
-      this.setState({ values: nextValues != null ? [nextValues, kind] : null });
-    } else {
-      const nextValues = values != null ? [values, kind] : null;
-      this.setState({ values: nextValues as [StateType, "stream" | "stop"] });
-    }
+    const [prevValues, prevKind] = this.state.values ?? [null, "stream"];
+    const nextValues =
+      typeof values === "function" ? values(prevValues, prevKind) : values;
+    this.setState({
+      values:
+        nextValues != null ? [pickKeys(nextValues, this.keepKeys), kind] : null,
+    });
   };
 
   private getMutateFn = (kind: "stream" | "stop", historyValues: StateType) => {
     return (
       update: Partial<StateType> | ((prev: StateType) => Partial<StateType>)
     ) => {
+      // Publish any pending re-parse first, so it can't later overwrite this
+      // update
+      this.messages.flush();
+
       const stateValues = (this.state.values ?? [null, "stream"])[0];
       const prev = {
         ...historyValues,
@@ -774,6 +693,12 @@ export class StreamManager<
 
       callbacks: StreamManagerEventCallbacks<StateType, Bag>;
 
+      /**
+       * Called when the stream ends without an error or an abort. Return the
+       * values to show, `null` to clear the stream values so the history
+       * values show instead, or `undefined` to keep the stream's values. The
+       * result is ignored while another stream is queued.
+       */
       onSuccess: () =>
         | StateType
         | null
@@ -784,22 +709,185 @@ export class StreamManager<
       onError: (error: unknown) => void | Promise<void>;
 
       onFinish?: () => void;
-    }
+
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
+      isReplaying?: boolean;
+
+      /** Called with each event, before it is applied. */
+      onEvent?: (event: string, data: unknown) => void;
+
+      /**
+       * Whether an error the stream ends with shows as its `error`. `onError`
+       * gets it either way.
+       *
+       * @internal The engines' late answers.
+       */
+      showsError?: (error: unknown) => boolean;
+    },
+    abort = new AbortController()
   ) => {
     try {
       this.queueSize = Math.max(0, this.queueSize - 1);
+      this.#epoch += 1;
       this.setState({ isLoading: true, error: undefined });
-      this.abortRef = new AbortController();
+      // clear() and stop() replace abortRef, so the run keeps its own.
+      this.abortRef = abort;
+      if (options.isReplaying) {
+        this.messages.startReplay();
+        this.subagentManager.startReplay();
+      }
+      // A replay can resend the chunks of a message the page shows as it read
+      // it, not as it streamed it. That copy is complete, so while it is
+      // shown, those chunks would only restart it, from an empty first chunk.
+      const shownMessages = () =>
+        options.getMessages({ ...options.initialValues, ...this.values });
+      const readCopies = new Map<string, Message>();
+      if (options.isReplaying) {
+        const read = new Set(options.getMessages(options.initialValues));
+        for (const message of shownMessages()) {
+          if (message.id != null && read.has(message)) {
+            readCopies.set(message.id, message);
+          }
+        }
+      }
 
-      const run = await action(this.abortRef.signal);
+      const run = await action(abort.signal);
+      // A run sends `metadata` once per attempt, so one after other events
+      // starts a new attempt: what the cut one streamed since its last root
+      // `values` goes, and messages it sends again start over.
+      let attemptValues = this.values;
+      let sawEvent = false;
+      let sawRootValues = false;
+      // The first main output of the stream (root values, updates or
+      // messages) drops the interrupts an earlier run left, so a resumed one
+      // isn't carried forward, while a stream that fails before any keeps them.
       let clearedPreviousInterrupts = false;
+      const dropInterrupts = () => {
+        clearedPreviousInterrupts = true;
+        this.setStreamValues(withoutInterrupts);
+        attemptValues = withoutInterrupts(attemptValues);
+      };
+
+      // Subagent messages kept in the main stream (`filterSubagentMessages` off)
+      const subagentMessageIds = new Set<string>();
+
+      const applyMessage = (messageId: string, { updateOnly = false } = {}) => {
+        const readCopy = readCopies.get(messageId);
+        if (readCopy != null) {
+          // Once it is gone, as after a replayed removal of all messages, its
+          // chunks build it again.
+          if (shownMessages().includes(readCopy)) return;
+          readCopies.delete(messageId);
+        }
+        const isFromSubagent = subagentMessageIds.has(messageId);
+
+        this.setStreamValues((streamValues) => {
+          const values = {
+            ...options.initialValues,
+            ...streamValues,
+          };
+
+          // Assumption: we're concatenating the message
+          let messages = options.getMessages(values).slice();
+          const chunk = this.messages.get(messageId)?.chunk;
+          if (!chunk) return values;
+
+          // Placed by id, since later events can move or remove a message and
+          // a join from a checkpoint resends ones the loaded state holds. The
+          // search starts at the end, where a streamed message usually is.
+          let index = messages.length - 1;
+          while (index >= 0 && messages[index].id !== messageId) index -= 1;
+
+          if (chunk.getType() === "remove") {
+            // Check for special REMOVE_ALL_MESSAGES sentinel
+            if (chunk.id === REMOVE_ALL_MESSAGES) {
+              // Clear all messages when __remove_all__ is received
+              messages = [];
+            } else if (index !== -1) {
+              messages.splice(index, 1);
+            }
+          } else {
+            // A refresh never brings back a message removed since.
+            if (index === -1 && updateOnly) return values;
+            const msgDict = this.toMessage(chunk) as Message;
+            messages[index === -1 ? messages.length : index] = msgDict;
+
+            // Track subagents from AI messages with tool calls (main agent only)
+            if (
+              !isFromSubagent &&
+              msgDict.type === "ai" &&
+              "tool_calls" in msgDict &&
+              Array.isArray(msgDict.tool_calls)
+            ) {
+              this.subagentManager.registerFromToolCalls(
+                msgDict.tool_calls,
+                msgDict.id as string | undefined
+              );
+            }
+
+            // Complete subagents when tool messages arrive (main agent only)
+            if (
+              !isFromSubagent &&
+              msgDict.type === "tool" &&
+              "tool_call_id" in msgDict
+            ) {
+              const tcId = msgDict.tool_call_id as string;
+              const content =
+                typeof msgDict.content === "string"
+                  ? msgDict.content
+                  : JSON.stringify(msgDict.content);
+              const status =
+                "status" in msgDict && msgDict.status === "error"
+                  ? "error"
+                  : "success";
+              this.subagentManager.processToolMessage(tcId, content, status);
+            }
+          }
+
+          return options.setMessages(values, messages);
+        });
+      };
+
+      // Re-publish messages whose tool calls were re-parsed on the timer
+      this.messages.onRefresh = (ids) =>
+        ids.forEach((id) => applyMessage(id, { updateOnly: true }));
 
       let streamError: StreamError | undefined;
-      for await (const { event, data } of run) {
+      // A stop ends the wait for the first event at once, also when the
+      // request stays open to learn the run's id.
+      const events = run[Symbol.asyncIterator]();
+      const stopped = new Promise<undefined>((resolve) => {
+        if (abort.signal.aborted) resolve(undefined);
+        else abort.signal.addEventListener("abort", () => resolve(undefined));
+      });
+      for (
+        let result = await Promise.race([events.next(), stopped]);
+        result !== undefined && !result.done;
+        result = await events.next()
+      ) {
+        const { event, data } = result.value;
+        options.onEvent?.(event, data);
         if (event === "error") {
           streamError = new StreamError(data);
           break;
         }
+
+        if (event === "metadata" && sawEvent) {
+          this.messages.startReplay();
+          this.subagentManager.startReplay();
+          this.setStreamValues(attemptValues);
+          this.subagentManager.dropPendingOutside(
+            new Set(
+              options
+                .getMessages(attemptValues ?? options.initialValues)
+                .flatMap((message) => message.id ?? [])
+            )
+          );
+        }
+        sawEvent = true;
 
         const namespace = event.includes("|")
           ? event.split("|").slice(1)
@@ -809,9 +897,32 @@ export class StreamManager<
 
         if (event === "metadata") options.callbacks.onMetadataEvent?.(data);
         if (event === "events") options.callbacks.onLangChainEvent?.(data);
+        if (event.startsWith("lifecycle|")) {
+          this.subagentManager.applyLifecycle(data);
+        }
 
         if (this.matchEventType("updates", event, data)) {
           options.callbacks.onUpdateEvent?.(data, { namespace, mutate });
+
+          if (namespace == null) {
+            if (!clearedPreviousInterrupts) dropInterrupts();
+            // A run that sends no root `values` sends its interrupts only here.
+            const interrupts = (data as { __interrupt__?: unknown } | null)
+              ?.__interrupt__;
+            if (!sawRootValues && Array.isArray(interrupts)) {
+              this.setStreamValues(
+                (prev) =>
+                  ({
+                    ...options.initialValues,
+                    ...prev,
+                    __interrupt__: addInterrupts(
+                      prev?.__interrupt__,
+                      interrupts
+                    ),
+                  }) as StateType
+              );
+            }
+          }
 
           // Track subagent streaming updates from subgraph namespaces
           // Mark the subagent as running when we receive updates
@@ -903,7 +1014,11 @@ export class StreamManager<
           options.callbacks.onDebugEvent?.(data, { namespace });
         }
 
-        if (this.matchEventType("tools", event, data)) {
+        // Older queue workers forward langgraph's own `tool-*` payloads.
+        if (
+          this.matchEventType("tools", event, data) &&
+          TOOL_EVENT_KINDS.has(data?.event)
+        ) {
           options.callbacks.onToolEvent?.(data, { namespace, mutate });
         }
 
@@ -936,64 +1051,27 @@ export class StreamManager<
                 valuesData
               );
             }
-          } else {
-            if (!clearedPreviousInterrupts) {
-              // Clear stale __interrupt__ from the previous run once the new
-              // stream starts delivering main values. This avoids carrying
-              // resumed interrupts forward while still preserving the previous
-              // interrupt state if the new stream fails before any values
-              // arrive.
-              this.setStreamValues((prev) => {
-                if (prev && "__interrupt__" in prev) {
-                  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                  const { __interrupt__, ...rest } = prev;
-                  return rest as StateType;
-                }
-                return prev;
-              });
-              clearedPreviousInterrupts = true;
-            }
+          } else if (namespace == null) {
+            // Publish any pending re-parse first, so it can't later overwrite
+            // the messages in these values
+            this.messages.flush();
+
+            // A run's `values` carry its interrupts too, so the ones its
+            // `updates` sent before them go with an earlier run's.
+            if (!sawRootValues) dropInterrupts();
+            sawRootValues = true;
 
             if (data && typeof data === "object" && "__interrupt__" in data) {
-              // When parallel branches each raise an interrupt, the backend
-              // may stream separate values events per branch. We accumulate
-              // the __interrupt__ arrays so none are lost, but still honor an
-              // explicit empty array as "clear interrupts".
-              const interruptData = data as Partial<StateType> & {
-                __interrupt__?: Array<{ id?: string }>;
-              };
-              this.setStreamValues((prev) => {
-                const prevInterrupts = (
-                  prev as
-                    | (StateType & { __interrupt__?: Array<{ id?: string }> })
-                    | null
-                )?.__interrupt__;
-
-                let interrupts = interruptData.__interrupt__;
-                if (Array.isArray(interrupts)) {
-                  if (interrupts.length === 0) {
-                    interrupts = [];
-                  } else if (Array.isArray(prevInterrupts)) {
-                    const mergedInterrupts = [...prevInterrupts];
-                    const existingIds = new Set(
-                      prevInterrupts.map((i) => i.id).filter((id) => id != null)
-                    );
-                    for (const interrupt of interrupts) {
-                      if (interrupt.id != null) {
-                        if (existingIds.has(interrupt.id)) continue;
-                        existingIds.add(interrupt.id);
-                      }
-                      mergedInterrupts.push(interrupt);
-                    }
-                    interrupts = mergedInterrupts;
-                  }
-                }
-
-                return {
-                  ...prev,
-                  __interrupt__: interrupts,
-                } as unknown as StateType;
-              });
+              this.setStreamValues(
+                (prev) =>
+                  ({
+                    ...prev,
+                    __interrupt__: addInterrupts(
+                      prev?.__interrupt__,
+                      data.__interrupt__
+                    ),
+                  }) as unknown as StateType
+              );
             } else {
               // Non-interrupt values events must not wipe accumulated
               // __interrupt__ state. Preserve it when the incoming data
@@ -1013,23 +1091,15 @@ export class StreamManager<
                 return data as StateType;
               });
             }
+            attemptValues = this.values;
           }
         }
 
         if (this.matchEventType("messages", event, data)) {
           const [serialized, metadata] = data;
+          if (namespace == null && !clearedPreviousInterrupts) dropInterrupts();
 
-          // Check if this message is from a subagent namespace
-          const eventCheckpointNs =
-            namespace && isSubagentNamespace(namespace) ? namespace : undefined;
-          const rawCheckpointNs =
-            (metadata?.langgraph_checkpoint_ns as string | undefined) ||
-            (metadata?.checkpoint_ns as string | undefined);
-          const checkpointNs: string[] | undefined =
-            eventCheckpointNs ??
-            (typeof rawCheckpointNs === "string"
-              ? rawCheckpointNs.split("|")
-              : undefined);
+          const checkpointNs = messageNamespace(namespace, metadata);
           const isFromSubagent = isSubagentNamespace(checkpointNs);
           const toolCallId = isFromSubagent
             ? extractToolCallIdFromNamespace(checkpointNs)
@@ -1038,6 +1108,22 @@ export class StreamManager<
           // If filtering is enabled and this is a subagent message,
           // add it to the subagent's messages instead of the main stream
           if (this.filterSubagentMessages && isFromSubagent && toolCallId) {
+            // deepagents names the subagent's `task` call on its tokens, and
+            // on those of every graph that runs inside it, so it names a
+            // top-level subagent, whose namespace ends at the first `tools:`.
+            const taskCallId = metadata?.lc_subagent_tool_call_id;
+            if (
+              typeof taskCallId === "string" &&
+              this.subagentManager.hasSubagent(taskCallId)
+            ) {
+              this.subagentManager.bindNamespace(
+                taskCallId,
+                checkpointNs.slice(
+                  0,
+                  checkpointNs.findIndex((s) => s.startsWith("tools:")) + 1
+                )
+              );
+            }
             // Add to subagent's message list
             this.subagentManager.addMessageToSubagent(
               toolCallId,
@@ -1047,6 +1133,8 @@ export class StreamManager<
             continue;
           }
 
+          // Before `add`, which renames a chunk's type.
+          const isChunk = serialized.type.endsWith("MessageChunk");
           const messageId = this.messages.add(serialized, metadata);
           if (!messageId) {
             console.warn(
@@ -1055,73 +1143,21 @@ export class StreamManager<
             continue;
           }
 
-          this.setStreamValues((streamValues) => {
-            const values = {
-              ...options.initialValues,
-              ...streamValues,
-            };
-
-            // Assumption: we're concatenating the message
-            let messages = options.getMessages(values).slice();
-            const { chunk, index } =
-              this.messages.get(messageId, messages.length) ?? {};
-
-            if (!chunk || index == null) return values;
-            if (chunk.getType() === "remove") {
-              // Check for special REMOVE_ALL_MESSAGES sentinel
-              if (chunk.id === REMOVE_ALL_MESSAGES) {
-                // Clear all messages when __remove_all__ is received
-                messages = [];
-              } else {
-                messages.splice(index, 1);
-              }
-            } else {
-              const msgDict = this.toMessage(chunk) as Message;
-              messages[index] = msgDict;
-
-              // Track subagents from AI messages with tool calls (main agent only)
-              if (
-                !isFromSubagent &&
-                msgDict.type === "ai" &&
-                "tool_calls" in msgDict &&
-                Array.isArray(msgDict.tool_calls)
-              ) {
-                this.subagentManager.registerFromToolCalls(
-                  msgDict.tool_calls,
-                  msgDict.id as string | undefined
-                );
-              }
-
-              // Complete subagents when tool messages arrive (main agent only)
-              if (
-                !isFromSubagent &&
-                msgDict.type === "tool" &&
-                "tool_call_id" in msgDict
-              ) {
-                const tcId = msgDict.tool_call_id as string;
-                const content =
-                  typeof msgDict.content === "string"
-                    ? msgDict.content
-                    : JSON.stringify(msgDict.content);
-                const status =
-                  "status" in msgDict && msgDict.status === "error"
-                    ? "error"
-                    : "success";
-                this.subagentManager.processToolMessage(tcId, content, status);
-              }
-            }
-
-            return options.setMessages(values, messages);
-          });
+          // A whole message, unlike a chunk, can change a read one.
+          if (!isChunk) readCopies.delete(messageId);
+          if (isFromSubagent) subagentMessageIds.add(messageId);
+          applyMessage(messageId);
         }
       }
+      void events.return?.(undefined)?.catch(() => undefined);
 
+      this.messages.flush();
       if (streamError != null) throw streamError;
 
       // Skip onSuccess when the stream was aborted (e.g., by multitask interrupt).
       // This avoids unnecessary HTTP calls (like history fetching) that would
       // delay the next queued stream from starting.
-      if (!this.abortRef.signal.aborted) {
+      if (!abort.signal.aborted) {
         const values = await options.onSuccess?.();
         if (typeof values !== "undefined" && this.queueSize === 0) {
           this.setStreamValues(values);
@@ -1134,11 +1170,16 @@ export class StreamManager<
           (error.name === "AbortError" || error.name === "TimeoutError")
         )
       ) {
-        console.error(error);
-        this.setState({ error });
+        if (options.showsError?.(error) !== false) {
+          this.setState({ error });
+        }
         await options.onError?.(error);
       }
     } finally {
+      // Publish any pending refresh for this run (e.g. after an abort), then
+      // detach so it can't publish into a later run's state
+      this.messages.flush();
+      this.messages.onRefresh = undefined;
       this.setState({ isLoading: false });
       this.abortRef = new AbortController();
       options.onFinish?.();
@@ -1166,6 +1207,12 @@ export class StreamManager<
 
       callbacks: StreamManagerEventCallbacks<StateType, Bag>;
 
+      /**
+       * Called when the stream ends without an error or an abort. Return the
+       * values to show, `null` to clear the stream values so the history
+       * values show instead, or `undefined` to keep the stream's values. The
+       * result is ignored while another stream is queued.
+       */
       onSuccess: () =>
         | StateType
         | null
@@ -1176,6 +1223,23 @@ export class StreamManager<
       onError: (error: unknown) => void | Promise<void>;
 
       onFinish?: () => void;
+
+      /**
+       * The stream sends the run from its first event, as a new run or a join
+       * from its start, so a message it sends again starts over.
+       */
+      isReplaying?: boolean;
+
+      /** Called with each event, before it is applied. */
+      onEvent?: (event: string, data: unknown) => void;
+
+      /**
+       * Whether an error the stream ends with shows as its `error`. `onError`
+       * gets it either way.
+       *
+       * @internal The engines' late answers.
+       */
+      showsError?: (error: unknown) => boolean;
     },
     startOptions?: {
       /**
@@ -1184,14 +1248,33 @@ export class StreamManager<
        * the queue so the new run request can proceed immediately.
        */
       abortPrevious?: boolean;
+      /**
+       * Asked when a stream queued behind another gets its turn. `false`
+       * skips it before it changes any state, as for a run of a thread the
+       * view has left since.
+       */
+      stillWanted?: () => boolean;
     }
   ): Promise<void> => {
     if (startOptions?.abortPrevious) {
       this.abortRef.abort();
     }
+    // With no stream before it, it is the current one at once: a stop() or
+    // clear() before it begins stops it.
+    const abort =
+      this.isLoading || this.queueSize > 0 ? undefined : new AbortController();
+    if (abort != null) this.abortRef = abort;
     this.queueSize += 1;
-    const queued = this.queue.then(() => this.enqueue(action, options));
-    this.queue = queued;
+    const queued = this.queue.then(() => {
+      if (startOptions?.stillWanted?.() === false) {
+        this.queueSize = Math.max(0, this.queueSize - 1);
+        return undefined;
+      }
+      return this.enqueue(action, options, abort);
+    });
+    // What a stream's callbacks throw rejects its own start, not the ones
+    // queued behind it.
+    this.queue = queued.catch(() => undefined);
     await queued;
   };
 
@@ -1203,15 +1286,59 @@ export class StreamManager<
           update: Partial<StateType> | ((prev: StateType) => Partial<StateType>)
         ) => void;
       }) => void;
+      /**
+       * Reads what the server kept after the stop cut a stream off. Resolve
+       * to its head's values to show them, `null` to clear the stream values
+       * so the history values show, or `undefined` to keep the stopped
+       * stream's values, as a rejection does. `onStop`'s updates are applied
+       * again on top, and the result is dropped if a stream began or
+       * `clear()` ran in the meantime.
+       */
+      read?: () => Promise<StateType | null | undefined>;
     }
   ): Promise<void> => {
+    const wasLoading = this.isLoading;
+    const epoch = this.#epoch;
     this.abortRef.abort();
     this.abortRef = new AbortController();
 
-    options.onStop?.({ mutate: this.getMutateFn("stop", historyValues) });
+    const updates: Array<
+      Partial<StateType> | ((prev: StateType) => Partial<StateType>)
+    > = [];
+    const mutate = this.getMutateFn("stop", historyValues);
+    options.onStop?.({
+      mutate: (update) => {
+        updates.push(update);
+        mutate(update);
+      },
+    });
+
+    if (!wasLoading || options.read == null) return;
+    let head: StateType | null | undefined;
+    try {
+      head = await options.read();
+    } catch {
+      return;
+    }
+    if (head === undefined || this.#epoch !== epoch) return;
+    // Without a head the history takes over. Null keeps it live; only
+    // onStop's updates need a copy of it to sit on.
+    this.setStreamValues(
+      head == null && updates.length === 0
+        ? null
+        : updates.reduce<StateType>(
+            (prev, update) => ({
+              ...prev,
+              ...(typeof update === "function" ? update(prev) : update),
+            }),
+            head ?? historyValues
+          )
+    );
   };
 
   clear = () => {
+    this.#epoch += 1;
+
     // Cancel any running streams
     this.abortRef.abort();
     this.abortRef = new AbortController();

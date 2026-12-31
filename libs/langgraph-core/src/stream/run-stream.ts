@@ -97,6 +97,10 @@ const EMPTY_ASYNC_ITERABLE: AsyncIterable<never> = {
  * @typeParam TValues - Shape of the graph's state values.
  * @typeParam TExtensions - Shape of additional transformer projections merged
  *   into {@link GraphRunStream.extensions}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export class GraphRunStream<
   TValues = Record<string, unknown>,
@@ -441,6 +445,10 @@ export class GraphRunStream<
  *
  * @typeParam TValues - Shape of the subgraph's state values.
  * @typeParam TExtensions - Shape of additional transformer projections.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export class SubgraphRunStream<
   TValues = Record<string, unknown>,
@@ -490,6 +498,10 @@ export class SubgraphRunStream<
 
 /**
  * Options accepted by {@link createGraphRunStream}.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface CreateGraphRunStreamOptions {
   /**
@@ -523,6 +535,10 @@ export interface CreateGraphRunStreamOptions {
  *   {@link CreateGraphRunStreamOptions} object or (for backward
  *   compatibility) a bare `AbortController`.
  * @returns A {@link GraphRunStream} for the root namespace.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function createGraphRunStream<
   TValues = Record<string, unknown>,

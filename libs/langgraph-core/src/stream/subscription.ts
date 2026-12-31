@@ -24,6 +24,10 @@ import type { Namespace } from "./types.js";
  * predicates can drive in-process fan-out, buffered replay, and server-side
  * (SSE / WebSocket) event-sink filtering without coupling to a single event
  * type.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export interface MatchableEvent {
   /** Logical stream channel; see {@link inferChannel}. */
@@ -51,6 +55,10 @@ export interface MatchableEvent {
  *
  * @param segment - Raw namespace segment.
  * @returns The stable graph-oriented portion of the segment.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function normalizeNamespaceSegment(segment: string): string {
   const idx = segment.indexOf(":");
@@ -68,6 +76,10 @@ export function normalizeNamespaceSegment(segment: string): string {
  *
  * @param namespace - Event namespace to test.
  * @param prefix - Subscription namespace prefix.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function isPrefixMatch(
   namespace: Namespace,
@@ -106,6 +118,10 @@ function namespaceMatches(
  * `custom:<name>` form. This is the runtime counterpart to the `Channel`
  * union from `@langchain/protocol` and mirrors the channel set a server
  * recognizes when filtering its event sinks.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export const SUPPORTED_CHANNELS = new Set<Channel>([
   "values",
@@ -126,6 +142,10 @@ export const SUPPORTED_CHANNELS = new Set<Channel>([
  * mirroring {@link inferChannel}.
  *
  * @param value - Candidate channel name.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function isSupportedChannel(value: string): value is Channel {
   return (
@@ -140,10 +160,14 @@ export function isSupportedChannel(value: string): value is Channel {
  * channels (e.g. from extension transformers) don't break existing
  * subscribers. The `custom` method resolves to the named `custom:<name>`
  * channel when the payload carries a `name`, otherwise the bare `custom`
- * channel. Both `"input"` and the wire-level `"input.requested"` map to the
- * `input` channel.
+ * channel. `"input"` and the wire-level `"input.requested"` and
+ * `"input.answered"` map to the `input` channel.
  *
  * @param event - Event whose method should be mapped to a channel.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function inferChannel(event: MatchableEvent): Channel | undefined {
   switch (event.method) {
@@ -165,6 +189,7 @@ export function inferChannel(event: MatchableEvent): Channel | undefined {
       return "lifecycle";
     case "input":
     case "input.requested":
+    case "input.answered":
       return "input";
     case "tasks":
       return "tasks";
@@ -184,6 +209,10 @@ export function inferChannel(event: MatchableEvent): Channel | undefined {
  * @param definition - Subscription filter definition to evaluate against.
  *   The optional `since` field (a `seq` cursor) is read leniently because it
  *   is not a declared field on the base {@link SubscribeParams} shape.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function matchesSubscription(
   event: MatchableEvent,

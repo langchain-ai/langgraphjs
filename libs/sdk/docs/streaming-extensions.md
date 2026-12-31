@@ -1,5 +1,10 @@
 # Custom transformers (extensions)
 
+> **Deprecated:** this page covers `client.threads.stream(...)` and the
+> [`ThreadStream`](./thread-stream.md) it returns, which are removed in the next major. Use
+> [`client.runs.stream(...)`](./streaming.md) instead. See the
+> [migration guide](https://docs.langchain.com/oss/javascript/migrate/event-streaming).
+
 Graphs compiled with
 [`StreamTransformer`s](https://github.com/langchain-ai/langgraphjs/blob/main/libs/langgraph-core/src/stream/types.ts)
 attach projections that run server-side. Streaming projections backed by

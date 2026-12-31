@@ -58,6 +58,10 @@ export interface StreamChannelEventStreamOptions<T> {
  * auto-forwarded to remote clients.
  *
  * @typeParam T - The type of items pushed into the channel.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export class StreamChannel<T> implements AsyncIterable<T> {
   /** @internal Brand used by {@link StreamChannel.isInstance}. */
@@ -263,6 +267,10 @@ export class StreamChannel<T> implements AsyncIterable<T> {
  * Uses a symbol brand rather than `instanceof` so channels built
  * against a different copy of this package (e.g. one bundled by the
  * `langchain` umbrella package) are still recognised.
+ *
+ * @deprecated Event streaming will be removed in `@langchain/langgraph` 2.0.
+ * Use `graph.stream()` with `streamMode` instead, and write custom data with
+ * `config.writer`.
  */
 export function isStreamChannel(
   value: unknown

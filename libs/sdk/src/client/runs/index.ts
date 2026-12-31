@@ -13,13 +13,17 @@ import type {
   StreamEvent,
 } from "../../types.js";
 import type { StreamMode, TypedAsyncGenerator } from "../../types.stream.js";
-import type { IdleReconnectMode } from "../../utils/stream.js";
+import type {
+  IdleReconnectMode,
+  StreamReconnectOptions,
+} from "../../utils/stream.js";
 
 import {
   BaseClient,
   getRunMetadataFromResponse,
   encodePathSegment,
 } from "../base.js";
+import { inNamespaces } from "./namespaces.js";
 
 export class RunsClient<
   TStateType = DefaultValues,
@@ -96,6 +100,7 @@ export class RunsClient<
       checkpoint: payload?.checkpoint,
       checkpoint_id: payload?.checkpointId,
       webhook: payload?.webhook,
+      strict_resume: payload?.strictResume,
       multitask_strategy: payload?.multitaskStrategy,
       on_completion: payload?.onCompletion,
       on_disconnect: payload?.onDisconnect,
@@ -103,6 +108,13 @@ export class RunsClient<
       if_not_exists: payload?.ifNotExists,
       checkpoint_during: payload?.checkpointDuring,
       durability: payload?.durability,
+    };
+
+    let runId: string | undefined;
+    let runPath: string | undefined;
+    const runCreated = (run: { run_id: string; thread_id?: string }) => {
+      runId = run.run_id;
+      payload?.onRunCreated?.(run);
     };
 
     yield* this.streamWithRetry({
@@ -114,9 +126,36 @@ export class RunsClient<
       json,
       signal: payload?.signal,
       idleReconnect: payload?.streamIdleReconnect,
+      maxRetries: payload?.maxReconnectAttempts,
+      reconnectDelayMs: payload?.reconnectDelayMs,
+      onReconnect: payload?.onReconnect,
+      onConnected: payload?.onConnected,
+      params: { namespace: payload?.streamNamespaces },
+      keep: inNamespaces(payload?.streamNamespaces),
+      // A run's join route is its `Content-Location` plus `/stream` on every
+      // server, threadless runs included. The in-memory server keeps a run's
+      // events for a rejoin only when it is resumable, so another run fails
+      // on a drop rather than risk skipping what it missed.
+      fallbackReconnectPath: () => {
+        if (!payload?.streamResumable) return undefined;
+        if (runPath != null) return `${runPath}/stream`;
+        if (threadId == null || runId == null) return undefined;
+        return `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}/stream`;
+      },
       onInitialResponse: (response) => {
         const runMetadata = getRunMetadataFromResponse(response);
-        if (runMetadata) payload?.onRunCreated?.(runMetadata);
+        if (runMetadata == null) return;
+        runPath = response.headers.get("Content-Location") ?? undefined;
+        runCreated(runMetadata);
+      },
+      // A CORS config that doesn't expose `Content-Location` hides the run id
+      // until the run's first event.
+      onEvent: ({ event, data }) => {
+        if (runId != null || event !== "metadata") return;
+        const id = (data as { run_id?: unknown } | null)?.run_id;
+        if (typeof id === "string") {
+          runCreated({ run_id: id, thread_id: threadId ?? undefined });
+        }
       },
     }) as TypedAsyncGenerator<
       TStreamMode,
@@ -156,6 +195,7 @@ export class RunsClient<
       webhook: payload?.webhook,
       checkpoint: payload?.checkpoint,
       checkpoint_id: payload?.checkpointId,
+      strict_resume: payload?.strictResume,
       multitask_strategy: payload?.multitaskStrategy,
       after_seconds: payload?.afterSeconds,
       if_not_exists: payload?.ifNotExists,
@@ -174,7 +214,7 @@ export class RunsClient<
       threadId === null
         ? "/runs"
         : `/threads/${encodePathSegment(threadId)}/runs`;
-    const [run, response] = await this.fetch<Run>(endpoint, {
+    const [run, response] = await this.request<Run>(endpoint, {
       method: "POST",
       json,
       signal: payload?.signal,
@@ -205,7 +245,7 @@ export class RunsClient<
         );
       });
 
-    return this.fetch<Run[]>("/runs/batch", {
+    return this.request<Run[]>("/runs/batch", {
       method: "POST",
       json: filteredPayloads,
       signal: options?.signal,
@@ -249,6 +289,7 @@ export class RunsClient<
       checkpoint: payload?.checkpoint,
       checkpoint_id: payload?.checkpointId,
       webhook: payload?.webhook,
+      strict_resume: payload?.strictResume,
       multitask_strategy: payload?.multitaskStrategy,
       on_completion: payload?.onCompletion,
       on_disconnect: payload?.onDisconnect,
@@ -267,13 +308,16 @@ export class RunsClient<
       threadId == null
         ? `/runs/wait`
         : `/threads/${encodePathSegment(threadId)}/runs/wait`;
-    const [run, response] = await this.fetch<ThreadState["values"]>(endpoint, {
-      method: "POST",
-      json,
-      timeoutMs: null,
-      signal: payload?.signal,
-      withResponse: true,
-    });
+    const [run, response] = await this.request<ThreadState["values"]>(
+      endpoint,
+      {
+        method: "POST",
+        json,
+        timeoutMs: null,
+        signal: payload?.signal,
+        withResponse: true,
+      }
+    );
 
     const runMetadata = getRunMetadataFromResponse(response);
     if (runMetadata) payload?.onRunCreated?.(runMetadata);
@@ -310,7 +354,7 @@ export class RunsClient<
       signal?: AbortSignal;
     }
   ): Promise<Run[]> {
-    return this.fetch<Run[]>(`/threads/${encodePathSegment(threadId)}/runs`, {
+    return this.request<Run[]>(`/threads/${encodePathSegment(threadId)}/runs`, {
       params: {
         limit: options?.limit ?? 10,
         offset: options?.offset ?? 0,
@@ -333,7 +377,7 @@ export class RunsClient<
     runId: string,
     options?: { signal?: AbortSignal }
   ): Promise<Run> {
-    return this.fetch<Run>(
+    return this.request<Run>(
       `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}`,
       {
         signal: options?.signal,
@@ -348,6 +392,7 @@ export class RunsClient<
    * @param runId The ID of the run.
    * @param wait Whether to block when canceling
    * @param action Action to take when cancelling the run. Possible values are `interrupt` or `rollback`. Default is `interrupt`.
+   * @param options.reason `taken` marks run input absorbed for steering. The server records a `cancel_reason` starting with `taken:`. Only valid with `action: "interrupt"`.
    * @returns
    */
   async cancel(
@@ -355,13 +400,13 @@ export class RunsClient<
     runId: string,
     wait: boolean = false,
     action: CancelAction = "interrupt",
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; reason?: "taken" } = {}
   ): Promise<void> {
-    return this.fetch<void>(
+    return this.request<void>(
       `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}/cancel`,
       {
         method: "POST",
-        params: { wait: wait ? "1" : "0", action },
+        params: { wait: wait ? "1" : "0", action, reason: options?.reason },
         signal: options?.signal,
       }
     );
@@ -380,7 +425,7 @@ export class RunsClient<
     action?: CancelAction;
     signal?: AbortSignal;
   }): Promise<void> {
-    return this.fetch<void>(`/runs/cancel`, {
+    return this.request<void>(`/runs/cancel`, {
       method: "POST",
       json: {
         thread_id: options.threadId,
@@ -404,7 +449,7 @@ export class RunsClient<
     runId: string,
     options?: { cancelOnDisconnect?: boolean; signal?: AbortSignal }
   ): Promise<TStateType> {
-    return this.fetch<TStateType>(
+    return this.request<TStateType>(
       `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}/join`,
       {
         timeoutMs: null,
@@ -428,11 +473,26 @@ export class RunsClient<
     threadId: string | undefined | null,
     runId: string,
     options?:
-      | {
+      | ({
           signal?: AbortSignal;
           cancelOnDisconnect?: boolean;
           lastEventId?: string;
+          /**
+           * The checkpoint whose state the caller already shows, such as the
+           * thread's head. Servers that support it send only the run's events
+           * after this checkpoint, or the whole run when it is not one of the
+           * run's; other servers ignore it. Send it with `lastEventId: "-1"`, so
+           * those servers replay the whole run instead of only new events. A
+           * `lastEventId` other than `"-1"` takes precedence.
+           */
+          checkpointId?: string;
           streamMode?: StreamMode | StreamMode[];
+          /**
+           * Stream only these namespaces of the run (`""` is the root graph), each
+           * without the subagents it starts. Servers without the `stream_namespaces`
+           * flag in `/info` send every event, and the client drops the others.
+           */
+          streamNamespaces?: string[];
           /**
            * Idle-reconnect policy.
            *
@@ -447,7 +507,7 @@ export class RunsClient<
            * - `0`: disables it.
            */
           streamIdleReconnect?: IdleReconnectMode;
-        }
+        } & StreamReconnectOptions)
       | AbortSignal
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): AsyncGenerator<{ id?: string; event: StreamEvent; data: any }> {
@@ -459,21 +519,30 @@ export class RunsClient<
         ? { signal: options }
         : options;
 
+    const endpoint =
+      threadId != null
+        ? `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}/stream`
+        : `/runs/${encodePathSegment(runId)}/stream`;
     yield* this.streamWithRetry({
-      endpoint:
-        threadId != null
-          ? `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}/stream`
-          : `/runs/${encodePathSegment(runId)}/stream`,
+      endpoint,
+      fallbackReconnectPath: () => endpoint,
       method: "GET",
       signal: opts?.signal,
       idleReconnect: opts?.streamIdleReconnect,
+      maxRetries: opts?.maxReconnectAttempts,
+      reconnectDelayMs: opts?.reconnectDelayMs,
+      onReconnect: opts?.onReconnect,
+      onConnected: opts?.onConnected,
       headers: opts?.lastEventId
         ? { "Last-Event-ID": opts.lastEventId }
         : undefined,
       params: {
         cancel_on_disconnect: opts?.cancelOnDisconnect ? "1" : "0",
         stream_mode: opts?.streamMode,
+        namespace: opts?.streamNamespaces,
+        checkpoint_id: opts?.checkpointId,
       },
+      keep: inNamespaces(opts?.streamNamespaces),
     });
   }
 
@@ -489,7 +558,7 @@ export class RunsClient<
     runId: string,
     options?: { signal?: AbortSignal }
   ): Promise<void> {
-    return this.fetch<void>(
+    return this.request<void>(
       `/threads/${encodePathSegment(threadId)}/runs/${encodePathSegment(runId)}`,
       {
         method: "DELETE",

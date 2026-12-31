@@ -17,7 +17,7 @@ export const cors = (
   if (cors == null) {
     return honoCors({
       origin: "*",
-      exposeHeaders: ["content-location", "x-pagination-total"],
+      exposeHeaders: ["content-location", "location", "x-pagination-total"],
     });
   }
 
@@ -41,6 +41,12 @@ export const cors = (
         "Adding missing `Content-Location` header in `cors.expose_headers`."
       );
       cors.expose_headers.push("content-location");
+    }
+    if (!headersSet.has("location")) {
+      console.warn(
+        "Adding missing `Location` header in `cors.expose_headers`."
+      );
+      cors.expose_headers.push("location");
     }
     if (!headersSet.has("x-pagination-total")) {
       console.warn(

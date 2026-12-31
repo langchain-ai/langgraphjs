@@ -10,11 +10,12 @@ import {
 
 import type { Message } from "../types.messages.js";
 import type { ThreadState } from "../schema.js";
-import { DEFAULT_MESSAGES_KEY } from "../stream/constants.js";
+import { DEFAULT_MESSAGES_KEY } from "./constants.js";
 import {
   normalizeAIMessageToolCalls,
   tryCoerceMessageLikeToMessage,
-} from "../stream/message-coercion.js";
+} from "./message-coercion.js";
+import { batchCalls } from "./utils.js";
 
 export { tryCoerceMessageLikeToMessage };
 
@@ -71,18 +72,49 @@ function tryCoerceMessageLikeToChunk(
   return tryCoerceMessageLikeToMessage(message);
 }
 
+/**
+ * How often streamed tool call args are re-parsed while `onRefresh` is set.
+ */
+const TOOL_CALL_REFRESH_MS = 50;
+
 export class MessageTupleManager {
   chunks: Record<
     string,
     {
       chunk?: BaseMessageChunk | BaseMessage;
       metadata?: Record<string, unknown>;
+      /**
+       * @deprecated `StreamManager` places messages by id and no longer reads
+       * this. It will be removed in 2.0.
+       */
       index?: number;
     }
   > = {};
 
+  /**
+   * When set, streamed tool call args are re-parsed at most every
+   * {@link TOOL_CALL_REFRESH_MS} rather than on every chunk, and this is called
+   * with the IDs of the messages whose tool calls were re-parsed.
+   */
+  onRefresh?: (ids: string[]) => void;
+
+  private staleIds = new Set<string>();
+
+  private refresh = batchCalls(() => this.flush(), TOOL_CALL_REFRESH_MS);
+
+  private replaying = new Set<string>();
+
   constructor() {
     this.chunks = {};
+  }
+
+  /**
+   * Call when a stream replays a run from its first event: a message it sends
+   * again starts over, instead of its chunks being appended to the copy kept
+   * from an earlier stream.
+   */
+  startReplay() {
+    this.replaying = new Set(Object.keys(this.chunks));
   }
 
   add(
@@ -111,12 +143,30 @@ export class MessageTupleManager {
     }
 
     this.chunks[id] ??= {};
+    if (this.replaying.delete(id)) delete this.chunks[id].chunk;
     this.chunks[id].metadata = metadata ?? this.chunks[id].metadata;
     if (chunk) {
       const prev = this.chunks[id].chunk;
-      this.chunks[id].chunk =
+      const next =
         (BaseMessageChunk.isInstance(prev) ? prev : null)?.concat(chunk) ??
         chunk;
+
+      // Parsing the accumulated tool call args on every chunk is quadratic in
+      // their length, so carry the previous parse forward and re-parse on a
+      // timer instead.
+      if (
+        this.onRefresh != null &&
+        AIMessageChunk.isInstance(prev) &&
+        AIMessageChunk.isInstance(next) &&
+        next.tool_call_chunks?.length
+      ) {
+        next.tool_calls = prev.tool_calls;
+        next.invalid_tool_calls = prev.invalid_tool_calls;
+        this.staleIds.add(id);
+        this.refresh.schedule();
+      }
+
+      this.chunks[id].chunk = next;
     } else {
       this.chunks[id].chunk = message;
     }
@@ -124,10 +174,39 @@ export class MessageTupleManager {
     return id;
   }
 
-  clear() {
-    this.chunks = {};
+  /**
+   * Re-parse any tool calls left stale by `add` and notify `onRefresh`.
+   */
+  flush() {
+    this.refresh.cancel();
+    if (this.staleIds.size === 0) return;
+
+    const ids = [...this.staleIds];
+    this.staleIds.clear();
+    for (const id of ids) {
+      const chunk = this.chunks[id]?.chunk;
+      if (AIMessageChunk.isInstance(chunk)) {
+        // `concat` returns a new chunk whose tool calls are re-derived from
+        // `tool_call_chunks`.
+        this.chunks[id].chunk = chunk.concat(
+          new AIMessageChunk({ content: "" })
+        );
+      }
+    }
+    this.onRefresh?.(ids);
   }
 
+  clear() {
+    this.refresh.cancel();
+    this.staleIds.clear();
+    this.chunks = {};
+    this.replaying.clear();
+  }
+
+  /**
+   * @param defaultIndex Deprecated: stored as the entry's `index`, which
+   * `StreamManager` no longer reads. It will be removed in 2.0.
+   */
   get(id: string | null | undefined, defaultIndex?: number) {
     if (id == null) return null;
     if (this.chunks[id] == null) return null;

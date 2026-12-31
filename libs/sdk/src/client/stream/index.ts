@@ -58,7 +58,8 @@ import type {
 } from "./types.js";
 import type { EventStreamHandle, TransportAdapter } from "./transport.js";
 import { ProtocolError } from "./error.js";
-import { NAMESPACE_SEPARATOR } from "../../stream/constants.js";
+import { NAMESPACE_SEPARATOR } from "../../ui/constants.js";
+import { queueTask } from "../../ui/utils.js";
 import { isHeadlessToolInterrupt } from "../../headless-tools.js";
 
 type PendingCommand = {
@@ -363,6 +364,19 @@ function foldForkFromIntoConfig<
 }
 
 /**
+ * `multitask_strategy` is the protocol's spelling, but older Agent Servers
+ * and dev servers read only `multitaskStrategy`, so the strategy goes out
+ * under both names.
+ */
+function withMultitaskStrategy<T extends { multitaskStrategy?: string }>(
+  params: T
+): T & { multitask_strategy?: string } {
+  return params.multitaskStrategy == null
+    ? params
+    : { ...params, multitask_strategy: params.multitaskStrategy };
+}
+
+/**
  * Async iterable handle for raw event subscriptions.
  *
  * An optional `transform` maps each incoming event before it is queued
@@ -511,6 +525,12 @@ export class SubscriptionHandle<TEvent extends Event = Event, TYield = TEvent>
  *   describing the transformer projections the bound assistant exposes
  *   on `custom:<name>` channels. Narrows `thread.extensions.<name>` to
  *   `ThreadExtension<payload>`. Defaults to `Record<string, unknown>`.
+ *
+ * @deprecated Returned by `client.threads.stream()`, and removed with it in
+ * the next major. Use `client.runs.stream()` to start a run and stream it,
+ * `client.runs.joinStream()` to join a run's stream, and
+ * `client.threads.joinStream()` to follow a thread. See
+ * https://docs.langchain.com/oss/javascript/migrate/event-streaming
  */
 export class ThreadStream<
   TExtensions extends Record<string, unknown> = Record<string, unknown>,
@@ -582,7 +602,7 @@ export class ThreadStream<
   #rotationState: "idle" | "scheduled" | "rotating" = "idle";
   /** Pending `subscribe()` promises waiting for a covering rotation. */
   readonly #pendingSubResolves: PendingSubResolve[] = [];
-  #terminalPauseTimer: ReturnType<typeof setTimeout> | undefined;
+  #terminalPauseQueued = false;
   #terminalPauseSeq: number | null | undefined;
 
   #lifecycleSubId: string | null = null;
@@ -714,7 +734,7 @@ export class ThreadStream<
           // subscription landed. This keeps the zero-extensions hot path
           // free of an unused `custom` subscription per run.
           return this.#send("run.start", {
-            ...foldForkFromIntoConfig(params),
+            ...withMultitaskStrategy(foldForkFromIntoConfig(params)),
             assistant_id: this.assistantId,
           });
         });
@@ -883,10 +903,6 @@ export class ThreadStream<
       }
     } else {
       this.interrupts.length = 0;
-    }
-    if (this.#terminalPauseTimer != null) {
-      clearTimeout(this.#terminalPauseTimer);
-      this.#terminalPauseTimer = undefined;
     }
     this.#terminalPauseSeq = undefined;
     for (const [id, subscription] of this.#subscriptions) {
@@ -1299,7 +1315,8 @@ export class ThreadStream<
     onDone: () => void,
     options: { endOnRootTerminal?: boolean } = {}
   ): Promise<void> {
-    let endTimer: ReturnType<typeof setTimeout> | undefined;
+    let endQueued = false;
+    let done = false;
     let rawHandle: SubscriptionHandle<Event> | undefined;
     try {
       rawHandle = await this.#subscribeRaw({ channels });
@@ -1308,13 +1325,13 @@ export class ThreadStream<
         onEvent(event);
         if (
           options.endOnRootTerminal &&
-          endTimer == null &&
+          !endQueued &&
           isRootTerminalLifecycle(event)
         ) {
-          endTimer = setTimeout(() => {
-            endTimer = undefined;
-            void handle.unsubscribe().catch(() => undefined);
-          }, 0);
+          endQueued = true;
+          queueTask(() => {
+            if (!done) void handle.unsubscribe().catch(() => undefined);
+          });
         }
       }
     } catch {
@@ -1322,7 +1339,7 @@ export class ThreadStream<
       // stream. Surface-level errors are reflected through the controller
       // state; this background task only needs to settle cleanly.
     } finally {
-      if (endTimer != null) clearTimeout(endTimer);
+      done = true;
       onDone();
     }
   }
@@ -1374,7 +1391,10 @@ export class ThreadStream<
     return await this.#withRunStartGate(() => {
       this.#startLifecycleWatcher();
       return this.#send("run.start", {
-        ...(foldForkFromIntoConfig(params) as Record<string, unknown>),
+        ...(withMultitaskStrategy(foldForkFromIntoConfig(params)) as Record<
+          string,
+          unknown
+        >),
         assistant_id: this.assistantId,
       });
     });
@@ -1385,7 +1405,10 @@ export class ThreadStream<
    * See {@link submitRun} for why this exists alongside
    * {@link input.respond}.
    */
-  async respondInput(params: InputRespondParams): Promise<void> {
+  async respondInput(
+    params: InputRespondParams,
+    options?: { strictResume?: boolean }
+  ): Promise<void> {
     // `InputRespondParams` is `InputRespondOne | InputRespondMany`. The
     // batch variant (`responses`) resolves several interrupts pending at
     // the same checkpoint in one command; the single variant carries a
@@ -1396,7 +1419,10 @@ export class ThreadStream<
         : params.interrupt_id;
     this.#prepareForNextRun(respondedIds);
     this.#startLifecycleWatcher();
-    await this.#send("input.respond", params);
+    await this.#send("input.respond", {
+      ...params,
+      ...(options?.strictResume ? { strict_resume: true } : {}),
+    });
   }
 
   /**
@@ -1460,12 +1486,20 @@ export class ThreadStream<
   #startLifecycleWatcher(): void {
     if (this.#lifecycleWatcherStartPromise != null) return;
 
-    if (this.#transportAdapter.openEventStream != null) {
-      this.#lifecycleWatcherStartPromise = this.#startLifecycleWatcherSse();
-      return;
-    }
-
-    this.#lifecycleWatcherStartPromise = this.#startLifecycleWatcherWebSocket();
+    const watcher = (
+      this.#transportAdapter.openEventStream != null
+        ? this.#startLifecycleWatcherSse()
+        : this.#startLifecycleWatcherWebSocket()
+    ).finally(() => {
+      // A watcher that ended without the thread closing (the transport gave
+      // up, or it never opened) would otherwise block every later start.
+      if (!this.#closed && this.#lifecycleWatcherStartPromise === watcher) {
+        this.#lifecycleWatcherHandle?.close();
+        this.#lifecycleWatcherStartPromise = undefined;
+        this.#lifecycleWatcherHandle = null;
+      }
+    });
+    this.#lifecycleWatcherStartPromise = watcher;
   }
 
   /**
@@ -1565,8 +1599,14 @@ export class ThreadStream<
       return;
     }
     try {
-      for await (const _event of handle) {
-        if (this.#closed) break;
+      // A root terminal pauses the handle, which ends the loop below. Keep
+      // draining across runs, and stop only once the handle is closed.
+      while (!this.#closed) {
+        for await (const _event of handle) {
+          if (this.#closed) break;
+        }
+        if (!handle.isPaused) break;
+        await handle.waitForResume();
       }
     } catch {
       // Best-effort; surface-level errors are reported by the
@@ -1655,10 +1695,6 @@ export class ThreadStream<
       return;
     }
     this.#closed = true;
-    if (this.#terminalPauseTimer != null) {
-      clearTimeout(this.#terminalPauseTimer);
-      this.#terminalPauseTimer = undefined;
-    }
     this.#terminalPauseSeq = undefined;
     // Reject any `subscribe()` promises still waiting for a covering
     // rotation, and tear down the shared SSE stream. A rotation in
@@ -2287,25 +2323,24 @@ export class ThreadStream<
    * consuming the replayed history they joined for.
    */
   #scheduleTerminalPause(terminalSeq: number | undefined): void {
-    if (this.#terminalPauseTimer != null) {
-      clearTimeout(this.#terminalPauseTimer);
-    }
     this.#terminalPauseSeq = terminalSeq ?? null;
-    this.#terminalPauseTimer = setTimeout(() => {
-      this.#terminalPauseTimer = undefined;
-      if (this.#closed) return;
+    this.#terminalPauseQueued = true;
+    queueTask(() => {
+      this.#terminalPauseQueued = false;
+      const pauseSeq = this.#terminalPauseSeq;
+      if (pauseSeq === undefined || this.#closed) return;
       for (const [id, subscription] of this.#subscriptions) {
         if (id === this.#lifecycleSubId) continue;
         if (
-          terminalSeq != null &&
+          pauseSeq != null &&
           subscription.registeredAfterSeq != null &&
-          subscription.registeredAfterSeq >= terminalSeq
+          subscription.registeredAfterSeq >= pauseSeq
         ) {
           continue;
         }
         subscription.pause();
       }
-    }, 0);
+    });
   }
 
   #handleIncoming(message: Message): void {
@@ -2383,18 +2418,16 @@ export class ThreadStream<
           eventSeq == null ||
           eventSeq > terminalSeq
         ) {
-          if (this.#terminalPauseTimer != null) {
-            clearTimeout(this.#terminalPauseTimer);
-            this.#terminalPauseTimer = undefined;
-          }
           for (const [id, subscription] of this.#subscriptions) {
             if (id !== this.#lifecycleSubId) {
               subscription.resume();
             }
           }
-          this.#scheduleTerminalPause(
-            terminalSeq === null ? undefined : terminalSeq
-          );
+          if (!this.#terminalPauseQueued) {
+            this.#scheduleTerminalPause(
+              terminalSeq === null ? undefined : terminalSeq
+            );
+          }
         }
       }
 
