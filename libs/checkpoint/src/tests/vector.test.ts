@@ -50,6 +50,22 @@ describe("InMemoryStore Vector Search", () => {
     expect(store.indexConfig?.embeddings).toBe(embeddings);
   });
 
+  it("indexes a frozen embedding batch in document order", async () => {
+    const vectors = await embeddings.embedDocuments(["aaa", "bbb"]);
+    Object.freeze(vectors);
+    embeddings.embedDocuments = async () => vectors;
+
+    await store.batch([
+      { namespace: ["docs"], key: "a", value: { text: "aaa" } },
+      { namespace: ["docs"], key: "b", value: { text: "bbb" } },
+    ]);
+
+    const results = await store.search(["docs"], { query: "bbb" });
+    expect(results.map((item) => item.key)).toEqual(["b", "a"]);
+    expect(results[0].score).toBeCloseTo(1);
+    expect(results[1].score).toBeCloseTo(0);
+  });
+
   it("should auto-embed and search documents", async () => {
     const docs = [
       ["doc1", { text: "short text" }],

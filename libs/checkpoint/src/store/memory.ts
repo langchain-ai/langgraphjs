@@ -413,8 +413,10 @@ export class InMemoryStore extends BaseStore {
     texts: { [text: string]: [string[], string, string][] },
     embeddings: number[][]
   ): void {
+    let index = 0;
     for (const [text, metadata] of Object.entries(texts)) {
-      const embedding = embeddings.shift();
+      const embedding = embeddings[index];
+      index += 1;
       if (!embedding) {
         throw new Error(`No embedding found for text: ${text}`);
       }
