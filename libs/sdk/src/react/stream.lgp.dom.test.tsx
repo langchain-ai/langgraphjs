@@ -884,6 +884,71 @@ describe("useStream (old engine) headless tools", () => {
     );
   });
 
+  it("queues a pending tool's resume behind a run still open instead of interrupting it", async () => {
+    const client = createClient();
+    serve(client, threadState({ messages: [message("h0")] }));
+    const tool = weatherTool();
+    let endFirst!: () => void;
+    const firstEnded = new Promise<void>((resolve) => {
+      endFirst = resolve;
+    });
+    client.runs.stream.mockImplementationOnce(
+      (
+        threadId: string,
+        _assistantId: string,
+        payload: {
+          signal: AbortSignal;
+          onRunCreated?: (params: {
+            run_id: string;
+            thread_id: string;
+          }) => void;
+        }
+      ) => {
+        payload.onRunCreated?.({ run_id: "run-1", thread_id: threadId });
+        return (async function* () {
+          yield {
+            event: "values",
+            data: { messages: [message("h0")], __interrupt__: [weatherCall] },
+          };
+          await new Promise<void>((resolve, reject) => {
+            const abort = () =>
+              reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            if (payload.signal.aborted) abort();
+            else payload.signal.addEventListener("abort", abort);
+            void firstEnded.then(resolve);
+          });
+        })();
+      }
+    );
+    mockRun(client, []);
+    const view = await renderStream(client, { threadId: "t1", tools: [tool] });
+
+    let running!: Promise<unknown>;
+    await act(async () => {
+      running = view.current.submit({ messages: [message("h1")] });
+    });
+    await settle();
+
+    expect(tool.execute).toHaveBeenCalledTimes(1);
+    expect(client.runs.stream).toHaveBeenCalledTimes(1);
+    const firstPayload = client.runs.stream.mock.calls[0][2];
+    expect(firstPayload.signal.aborted).toBe(false);
+
+    await act(async () => {
+      endFirst();
+      await running;
+    });
+    await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(2));
+
+    expect(firstPayload.signal.aborted).toBe(false);
+    expect(client.runs.stream.mock.calls[1][2]).toMatchObject({
+      command: expect.objectContaining({
+        resume: { "int-1": { "call-1": "sunny" } },
+      }),
+      multitaskStrategy: "enqueue",
+    });
+  });
+
   it("runs a pending tool left in the values of a finished run once", async () => {
     const client = createClient();
     serve(client, threadState({ messages: [message("h0")] }));

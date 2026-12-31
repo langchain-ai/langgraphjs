@@ -638,6 +638,18 @@ export class StreamOrchestrator<
     command?: unknown;
   }>();
 
+  /** Forgets the headless tool calls a run with `command` resumes. */
+  #forgetHeadlessRun(command: unknown): boolean {
+    let forgotten = false;
+    for (const batch of this.#headlessRuns) {
+      if (command != null && batch.command === command) {
+        this.#headlessRuns.delete(batch);
+        forgotten = true;
+      }
+    }
+    return forgotten;
+  }
+
   readonly #channels = new ChannelListeners();
 
   /** Subgraph scopes, such as subagent panels, that stream while held. */
@@ -1640,11 +1652,18 @@ export class StreamOrchestrator<
 
   /**
    * Whether the stream is currently active and receiving events, or a load
-   * found a running run that the first {@link activate} joins.
+   * found a running run that the first {@link activate} joins, or a run
+   * resuming a headless tool call is being queued.
    */
   get isLoading(): boolean {
     return (
-      this.stream.isLoading || this.#startingJoins > 0 || this.#heldJoin != null
+      this.stream.isLoading ||
+      this.#startingJoins > 0 ||
+      this.#heldJoin != null ||
+      [...this.#headlessRuns].some(
+        ({ threadId, command }) =>
+          command != null && threadId === this.#threadId
+      )
     );
   }
 
@@ -2045,7 +2064,12 @@ export class StreamOrchestrator<
       SubmitOptions<StateType, GetConfigurableType<Bag>>
     >[]
   ): Promise<unknown> {
-    for (const entry of entries) this.#unhide(entry.options?.command);
+    let forgotten = false;
+    for (const entry of entries) {
+      forgotten = this.#forgetHeadlessRun(entry.options?.command) || forgotten;
+      this.#unhide(entry.options?.command);
+    }
+    if (forgotten) this.#notify();
     if (threadId == null || this.#options.queue === "local") {
       return Promise.resolve();
     }
@@ -2694,9 +2718,7 @@ export class StreamOrchestrator<
         usableThreadId = this.#threadId;
         this.#runStarted(usableThreadId);
         const command = submitOptions?.command;
-        for (const batch of command == null ? [] : this.#headlessRuns) {
-          if (batch.command === command) this.#headlessRuns.delete(batch);
-        }
+        if (command != null) this.#forgetHeadlessRun(command);
         const turnInput = submitOptions?.command == null ? values : null;
         // Only the thread's load tells whether it exists yet.
         if (usableThreadId && this.#history.isLoading) {
@@ -3030,7 +3052,9 @@ export class StreamOrchestrator<
   #drainQueue(): void {
     if (
       !this.#disposed &&
-      !this.isLoading &&
+      !this.stream.isLoading &&
+      this.#startingJoins === 0 &&
+      this.#heldJoin == null &&
       !this.#submitting &&
       this.pendingRuns.size > 0 &&
       // A join queued behind the stream that just ended streams first, and
@@ -3039,6 +3063,7 @@ export class StreamOrchestrator<
     ) {
       const next = this.pendingRuns.shift();
       if (next) {
+        this.#forgetHeadlessRun(next.options?.command);
         this.#submitting = true;
         const listed = this.#listedRuns.get(next.id);
         const sent =
@@ -3133,6 +3158,12 @@ export class StreamOrchestrator<
           if (this.#ownRun) await this.#ownRun;
           const streamMode = await this.#getRunStreamModes(submitOptions);
           if (drops !== this.#queueDrops) {
+            if (
+              submitOptions?.command != null &&
+              this.#forgetHeadlessRun(submitOptions.command)
+            ) {
+              this.#notify();
+            }
             this.#unhide(submitOptions?.command);
             return;
           }
@@ -3188,6 +3219,12 @@ export class StreamOrchestrator<
           // The run before it may have ended while it waited.
           this.#drainQueue();
         } catch (error) {
+          if (
+            submitOptions?.command != null &&
+            this.#forgetHeadlessRun(submitOptions.command)
+          ) {
+            this.#notify();
+          }
           this.#unhide(submitOptions?.command);
           this.#options.onError?.(error, undefined);
           submitOptions?.onError?.(error, undefined);
@@ -3762,8 +3799,12 @@ export class StreamOrchestrator<
             return;
           }
           batch.command = command;
+          // The run that raised the interrupt may still run server tools from
+          // the same response. Queue the resume behind it so those settle
+          // once, as respondAll() does, and the batch stays counted until
+          // that run starts.
           void this.submit(null as unknown as StateType, {
-            multitaskStrategy: "interrupt",
+            multitaskStrategy: "enqueue",
             command,
           });
         },

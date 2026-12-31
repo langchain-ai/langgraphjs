@@ -584,7 +584,8 @@ export function useStreamLGP<
   const submitToThread = async (
     targetThreadId: string | null,
     values: UpdateType | null | undefined,
-    submitOptions?: SubmitOptions<StateType, ConfigurableType>
+    submitOptions?: SubmitOptions<StateType, ConfigurableType>,
+    stillWanted?: () => boolean
   ) => {
     setToolProgressMap(new Map());
 
@@ -784,7 +785,7 @@ export function useStreamLGP<
           responded = true;
         },
       },
-      { abortPrevious: shouldAbortPrevious }
+      { abortPrevious: shouldAbortPrevious, stillWanted }
     );
   };
 
@@ -981,10 +982,17 @@ export function useStreamLGP<
           // shown now. The call stays pending and runs again when its thread
           // is shown.
           if (threadIdRef.current !== callThreadId) return;
-          return submitToThread(callThreadId, null, {
-            multitaskStrategy: "interrupt",
-            command,
-          });
+          return submitToThread(
+            callThreadId,
+            null,
+            {
+              // Queue behind a run still working on the same response instead
+              // of interrupting it, so its server tools finish once.
+              multitaskStrategy: "enqueue",
+              command,
+            },
+            () => threadIdRef.current === callThreadId
+          );
         },
       }
     );
