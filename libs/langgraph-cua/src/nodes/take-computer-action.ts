@@ -6,7 +6,6 @@ import {
 } from "scrapybara";
 import { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { ToolMessage } from "@langchain/core/messages";
-import { RunnableLambda } from "@langchain/core/runnables";
 import { CUAState, getConfigurationWithDefaults } from "../types.js";
 import { getInstance, getToolOutputs } from "../utils.js";
 
@@ -48,10 +47,7 @@ const isBrowserInstance = (
 
 export async function takeComputerAction(
   state: CUAState,
-  config: LangGraphRunnableConfig,
-  {
-    uploadScreenshot,
-  }: { uploadScreenshot?: (screenshot: string) => Promise<string> }
+  config: LangGraphRunnableConfig
 ) {
   if (!state.instanceId) {
     throw new Error("Can not take computer action without an instance ID.");
@@ -170,17 +166,8 @@ export async function takeComputerAction(
         );
     }
 
-    let screenshotContent = `data:image/png;base64,${computerResponse.base64Image}`;
-    if (uploadScreenshot) {
-      const uploadScreenshotRunnable = RunnableLambda.from(
-        uploadScreenshot
-      ).withConfig({ runName: "upload-screenshot" });
-      screenshotContent =
-        await uploadScreenshotRunnable.invoke(screenshotContent);
-    }
-
     computerCallToolMsg = new ToolMessage({
-      content: screenshotContent,
+      content: `data:image/png;base64,${computerResponse.base64Image}`,
       tool_call_id: output.call_id,
       additional_kwargs: { type: "computer_call_output" },
     });
