@@ -101,7 +101,9 @@ itOnJsServer("a headless tool runs once in the browser under StrictMode, its res
       because: ["answerRunsUntracked"],
     });
     expect(v2[outcome].summary.loading).toEqual([false, true, false]);
-    expect(reasons(v2[outcome].summary)).toEqual(["stopped", "success"]);
+    // The resume queues behind the first run, which ends at its interrupt
+    // instead of being stopped by an interrupting resume.
+    expect(reasons(v2[outcome].summary)).toEqual(["interrupt", "success"]);
   }
   for (const side of [v1, v2]) {
     expect(side.succeeds.calls).toBe(1);
