@@ -8,7 +8,7 @@ import {
   ToolMessageChunk,
 } from "@langchain/core/messages";
 
-import type { Message } from "../types.messages.js";
+import type { Message, ToolCallWithResult } from "../types.messages.js";
 import type { ThreadState } from "../schema.js";
 import { DEFAULT_MESSAGES_KEY } from "./constants.js";
 import {
@@ -226,6 +226,22 @@ export const toMessageDict = (chunk: BaseMessage): Message => {
  */
 export const toMessageClass = (chunk: BaseMessage): BaseMessage => chunk;
 
+// Tool calls refer to the original message even when a stream displays a class instance.
+const messageSources = new WeakMap<object, Message | BaseMessage>();
+
+export function filterToolCallsForMessage<ToolCall>(
+  calls: ToolCallWithResult<ToolCall>[],
+  message: Message<ToolCall>
+): ToolCallWithResult<ToolCall>[] {
+  if (message.id != null) {
+    return calls.filter(({ aiMessage }) => aiMessage.id === message.id);
+  }
+  const source = messageSources.get(message);
+  return calls.filter(
+    ({ aiMessage }) => aiMessage === message || aiMessage === source
+  );
+}
+
 /**
  * Ensures all messages in an array are BaseMessage class instances.
  * Messages that are already class instances pass through unchanged.
@@ -239,9 +255,11 @@ export function ensureMessageInstances(
     if (typeof (msg as BaseMessage).getType === "function") {
       return msg as BaseMessage;
     }
-    return tryCoerceMessageLikeToMessage(
+    const instance = tryCoerceMessageLikeToMessage(
       msg as Omit<Message, "type"> & { type: string }
     );
+    if (msg.type === "ai" && msg.id == null) messageSources.set(instance, msg);
+    return instance;
   });
 }
 

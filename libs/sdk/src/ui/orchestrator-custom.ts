@@ -12,6 +12,7 @@ import {
   MessageTupleManager,
   toMessageClass,
   ensureMessageInstances,
+  filterToolCallsForMessage,
 } from "./messages.js";
 import {
   resumeCommand,
@@ -440,10 +441,7 @@ export class CustomStreamOrchestrator<
    * @returns Tool calls associated with the given message.
    */
   getToolCalls(message: Message) {
-    const allToolCalls = getToolCallsWithResults(
-      this.#getMessages(this.values)
-    );
-    return allToolCalls.filter((tc) => tc.aiMessage.id === message.id);
+    return filterToolCallsForMessage(this.toolCalls, message);
   }
 
   /**

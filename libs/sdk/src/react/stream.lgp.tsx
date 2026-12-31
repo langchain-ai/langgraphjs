@@ -49,7 +49,10 @@ import type {
   ToolProgress,
   ToolsStreamEvent,
 } from "../types.stream.js";
-import { MessageTupleManager } from "../ui/messages.js";
+import {
+  filterToolCallsForMessage,
+  MessageTupleManager,
+} from "../ui/messages.js";
 import {
   userFacingInterruptsFromThreadTasks,
   userFacingInterruptsFromValuesArray,
@@ -1098,7 +1101,7 @@ export function useStreamLGP<
       trackStreamMode("messages-tuple", "values");
       const msgs = getMessages(values) as Message<ToolCallType>[];
       const allToolCalls = getToolCallsWithResults<ToolCallType>(msgs);
-      return allToolCalls.filter((tc) => tc.aiMessage.id === message.id);
+      return filterToolCallsForMessage(allToolCalls, message);
     },
 
     getMessagesMetadata(

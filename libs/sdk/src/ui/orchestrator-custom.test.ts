@@ -2,6 +2,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { CustomStreamOrchestrator } from "./orchestrator-custom.js";
 import { queueTask } from "./utils.js";
 import type { AnyStreamCustomOptions } from "./types.js";
+import type { Message } from "../types.messages.js";
 
 type TestState = {
   messages: Array<{ id?: string; content: string; type: string }>;
@@ -277,6 +278,33 @@ describe("CustomStreamOrchestrator", () => {
   });
 
   describe("submit", () => {
+    it("scopes tool results to the message instance shown by a custom stream", async () => {
+      const messages: Message[] = [
+        {
+          type: "ai",
+          content: "",
+          tool_calls: [{ id: "one", name: "search", args: {} }],
+        },
+        { type: "tool", tool_call_id: "one", content: "found" },
+        { type: "ai", content: "Done" },
+      ];
+      const transport = createMockTransport([
+        { event: "values", data: { messages } },
+      ]);
+      const orch = new CustomStreamOrchestrator<TestState>(
+        createOptions({ transport })
+      );
+      onTestFinished(() => orch.dispose());
+
+      await orch.submit(null);
+
+      const [first, , final] = orch.messages;
+      expect(orch.getToolCalls(first as Message).map((tc) => tc.id)).toEqual([
+        "one",
+      ]);
+      expect(orch.getToolCalls(final as Message)).toEqual([]);
+    });
+
     it("calls transport.stream with correct params", async () => {
       const transport = createMockTransport([
         {

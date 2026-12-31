@@ -10,7 +10,11 @@ import type {
   SubagentToolCall,
   SubagentStatus,
 } from "./types.js";
-import { MessageTupleManager, toMessageDict } from "./messages.js";
+import {
+  filterToolCallsForMessage,
+  MessageTupleManager,
+  toMessageDict,
+} from "./messages.js";
 import { getToolCallsWithResults } from "../utils/tools.js";
 
 /**
@@ -288,7 +292,7 @@ export class SubagentManager<ToolCall = DefaultToolCall> {
       getToolCalls: (
         message: AIMessage<ToolCall>
       ): ToolCallWithResult<ToolCall>[] => {
-        return allToolCalls.filter((tc) => tc.aiMessage.id === message.id);
+        return filterToolCallsForMessage(allToolCalls, message);
       },
 
       // Subagents don't have interrupts yet (future enhancement)

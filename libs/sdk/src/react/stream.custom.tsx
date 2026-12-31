@@ -18,7 +18,10 @@ import type {
 import type { UseStreamCustom } from "./types.js";
 import { type Message } from "../types.messages.js";
 import { getToolCallsWithResults } from "../utils/tools.js";
-import { MessageTupleManager } from "../ui/messages.js";
+import {
+  filterToolCallsForMessage,
+  MessageTupleManager,
+} from "../ui/messages.js";
 import { userFacingInterruptsFromValuesArray } from "../ui/interrupts.js";
 import { Interrupt, type ThreadState } from "../schema.js";
 import { BytesLineDecoder, SSEDecoder } from "../utils/sse.js";
@@ -344,7 +347,7 @@ export function useStreamCustom<
       if (!stream.values) return [];
       const msgs = getMessages(stream.values);
       const allToolCalls = getToolCallsWithResults<ToolCallType>(msgs);
-      return allToolCalls.filter((tc) => tc.aiMessage.id === message.id);
+      return filterToolCallsForMessage(allToolCalls, message);
     },
 
     get subagents() {
