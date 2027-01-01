@@ -459,6 +459,23 @@ describe("InMemoryStore", () => {
     ]);
   });
 
+  it("keeps batch results aligned when a namespace listing omits matchConditions", async () => {
+    await store.put(["a"], "1", { value: 1 });
+    await store.put(["b"], "2", { value: 2 });
+
+    const results = await store.batch([
+      { limit: 1, offset: 1 },
+      { namespace: ["a"], key: "1" },
+      { namespacePrefix: ["b"], limit: 1, offset: 0 },
+    ] as const);
+
+    expect(results).toMatchObject([
+      [["b"]],
+      { key: "1", value: { value: 1 } },
+      [{ key: "2", value: { value: 2 } }],
+    ]);
+  });
+
   it("should filter namespaces by prefix", async () => {
     await store.put(["a", "b", "c"], "1", { value: 1 });
     await store.put(["a", "b", "d"], "2", { value: 2 });

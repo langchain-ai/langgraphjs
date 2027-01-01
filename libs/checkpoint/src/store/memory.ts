@@ -108,8 +108,8 @@ export class InMemoryStore extends BaseStore {
         const key = `${op.namespace.join(":")}:${op.key}`;
         putOps.set(key, op);
         results.push(null);
-      } else if ("matchConditions" in op) {
-        // ListNamespacesOperation
+      } else if ("matchConditions" in op || ("limit" in op && "offset" in op)) {
+        // ListNamespacesOperation only requires limit and offset.
         results.push(this.listNamespacesOperation(op));
       }
     }
