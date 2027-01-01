@@ -36,7 +36,7 @@
     "langchain": "^1.6.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^5.9.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "vitest-browser-react": "^2.3.0",
     "webdriverio": "^9.25.0",
