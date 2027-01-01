@@ -44,6 +44,10 @@ describe("Text Path Extraction", () => {
       new Set(["2024-01-01", "2024-01-02"])
     );
 
+    expect(getTextAtPath(nestedData, "{name,items[-1].value,items[*].id}")).toEqual([
+      "test", "third", "1", "2", "3",
+    ]);
+
     const nameAndAge = getTextAtPath(nestedData, "{name,info.age}");
     expect(new Set(nameAndAge)).toEqual(new Set(["test", "25"]));
 
