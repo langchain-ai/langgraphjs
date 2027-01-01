@@ -133,6 +133,50 @@ describe("Base", () => {
 });
 
 describe("MemorySaver", () => {
+  it.each([
+    { scope: "threads", config: {}, thread_id: "B", checkpoint_ns: "" },
+    {
+      scope: "namespaces",
+      config: { configurable: { thread_id: "A" } },
+      thread_id: "A",
+      checkpoint_ns: "child:task",
+    },
+  ])("paginates across $scope in descending checkpoint ID order", async ({
+    config,
+    thread_id,
+    checkpoint_ns,
+  }) => {
+    const saver = new MemorySaver();
+    const first = { configurable: { thread_id: "A", checkpoint_ns: "" } };
+    const second = { configurable: { thread_id, checkpoint_ns } };
+    for (const [id, target] of [
+      ["001", first],
+      ["002", second],
+      ["003", first],
+      ["004", second],
+    ] as const) {
+      await saver.put(target, { ...emptyCheckpoint(), id }, {
+        source: id === "004" ? "input" : "loop",
+        step: 1,
+        parents: {},
+      });
+    }
+
+    let before: RunnableConfig | undefined;
+    for (const expected of [["003"], ["002"], ["001"], []]) {
+      const ids: string[] = [];
+      for await (const tuple of saver.list(config, {
+        before,
+        limit: 1,
+        filter: { source: "loop" },
+      })) {
+        ids.push(tuple.checkpoint.id);
+        before = tuple.config;
+      }
+      expect(ids).toEqual(expected);
+    }
+  });
+
   describe.each([
     { name: "custom IDs", ids: ["A", "Z", "a"] },
     { name: "UUID6 IDs", ids: [uuid6(0), uuid6(0), uuid6(0)] },
