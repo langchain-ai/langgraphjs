@@ -106,6 +106,18 @@ function reviveConstructorRecord(
     }
   }
 
+  if (hasConstructorId(record, "Date") && hasNoMethod(record)) {
+    if (
+      !Array.isArray(record.args) ||
+      record.args.length !== 1 ||
+      typeof record.args[0] !== "string"
+    ) {
+      return undefined;
+    }
+    const date = new Date(record.args[0]);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  }
+
   if (hasConstructorId(record, "Error") && hasNoMethod(record)) {
     if (
       !Array.isArray(record.args) ||
@@ -207,6 +219,14 @@ function _default(obj: any): any {
     ]);
   } else if (obj instanceof RegExp) {
     return _encodeConstructorArgs(RegExp, undefined, [obj.source, obj.flags]);
+  } else if (obj instanceof Date) {
+    // Same as `JSON.stringify`: an invalid `Date` becomes `null`.
+    if (Number.isNaN(obj.getTime())) return null;
+    return {
+      ..._encodeConstructorArgs(Date, undefined, [obj.toISOString()]),
+      // `Date.name` differs while fake timers replace the global `Date`.
+      id: ["Date"],
+    };
   } else if (obj instanceof Error) {
     return _encodeConstructorArgs(Error, undefined, [obj.message]);
     // TODO: Remove special case
@@ -228,8 +248,11 @@ export class JsonPlusSerializer implements SerializerProtocol {
   protected _dumps(obj: any): Uint8Array {
     const encoder = new TextEncoder();
     return encoder.encode(
-      stringify(obj, (_: string, value: any) => {
-        return _default(value);
+      stringify(obj, function (this: any, key: string, value: any) {
+        // `JSON.stringify` has already called `toJSON()`, so a `Date` arrives
+        // here as a string. `this` still holds the original.
+        const original = this[key];
+        return _default(original instanceof Date ? original : value);
       })
     );
   }
