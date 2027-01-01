@@ -1483,51 +1483,9 @@ export class PregelLoop {
       return false;
     }
 
-    const nextTasks = _prepareNextTasks(
-      this.checkpoint,
-      this.checkpointPendingWrites,
-      this.nodes,
-      this.channels,
-      this.config,
-      true,
-      {
-        step: this.step,
-        checkpointer: this.checkpointer,
-        isResuming: this.isResuming,
-        manager: this.manager,
-        store: this.store,
-        stream: this.stream,
-        triggerToNodes: this.triggerToNodes,
-        updatedChannels: this.updatedChannels,
-      }
-    );
-    this.tasks = nextTasks;
+    this.tasks = this.#prepareNextTasks();
     let taskList = Object.values(this.tasks);
-
-    // Full-state checkpoint snapshots are expensive; skip unless a consumer
-    // subscribed to "checkpoints" or the legacy "debug" wrapper mode.
-    if (
-      this.checkpointer &&
-      (this.stream.modes.has("checkpoints") || this.stream.modes.has("debug"))
-    ) {
-      this._emit(
-        await gatherIterator(
-          prefixGenerator(
-            mapDebugCheckpoint(
-              this.checkpointConfig,
-              this.channels,
-              this.streamKeys,
-              this.checkpointMetadata,
-              taskList,
-              this.checkpointPendingWrites,
-              this.prevCheckpointConfig,
-              this.outputKeys
-            ),
-            "checkpoints"
-          )
-        )
-      );
-    }
+    this.#emitCheckpoint(taskList);
 
     if (taskList.length === 0) {
       this.status = "done";
@@ -1592,6 +1550,54 @@ export class PregelLoop {
     return true;
   }
 
+  #prepareNextTasks() {
+    return _prepareNextTasks(
+      this.checkpoint,
+      this.checkpointPendingWrites,
+      this.nodes,
+      this.channels,
+      this.config,
+      true,
+      {
+        step: this.step,
+        checkpointer: this.checkpointer,
+        isResuming: this.isResuming,
+        manager: this.manager,
+        store: this.store,
+        stream: this.stream,
+        triggerToNodes: this.triggerToNodes,
+        updatedChannels: this.updatedChannels,
+      }
+    );
+  }
+
+  #emitCheckpoint(tasks?: PregelExecutableTask<string, string>[]) {
+    // Full-state checkpoint snapshots are expensive; skip unless a consumer
+    // subscribed to "checkpoints" or the legacy "debug" wrapper mode.
+    if (
+      this.checkpointer &&
+      (this.stream.modes.has("checkpoints") || this.stream.modes.has("debug"))
+    ) {
+      this._emit(
+        gatherIteratorSync(
+          prefixGenerator(
+            mapDebugCheckpoint(
+              this.checkpointConfig,
+              this.channels,
+              this.streamKeys,
+              this.checkpointMetadata,
+              tasks ?? Object.values(this.#prepareNextTasks()),
+              this.checkpointPendingWrites,
+              this.prevCheckpointConfig,
+              this.outputKeys
+            ),
+            "checkpoints"
+          )
+        )
+      );
+    }
+  }
+
   async finishAndHandleError(error?: Error) {
     // persist current checkpoint and writes
     if (
@@ -1608,6 +1614,12 @@ export class PregelLoop {
       await this._putExitDeltaWrites();
       this._putCheckpoint(this.checkpointMetadata);
       this._flushPendingWrites();
+    }
+
+    // Both exits skip the next tick that would stream the saved checkpoint.
+    // With exit durability its config only carries the new ID after the save above.
+    if (this.status === "interrupt_after" || this.status === "out_of_steps") {
+      this.#emitCheckpoint();
     }
 
     const suppress = this._suppressInterrupt(error);
