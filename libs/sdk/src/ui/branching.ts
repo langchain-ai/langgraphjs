@@ -1,6 +1,5 @@
 import type { ThreadState } from "../schema.js";
 import { Message } from "../types.messages.js";
-import { findLast } from "./utils.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface Node<StateType = any> {
@@ -248,20 +247,31 @@ export function getMessagesMetadataMap<
     options.initialValues ??
     ({} as StateType);
 
+  // Index each checkpoint's message ids once, so finding where a message was
+  // first seen is a set lookup instead of rescanning that checkpoint.
+  const history = options.history ?? [];
+  const messageIdsByState = history.map((state) =>
+    state.values == null
+      ? undefined
+      : new Set(
+          options
+            .getMessages(state.values)
+            .map((m, idx): string | number => m.id ?? idx)
+        )
+  );
+  const findLastSeenState = (messageId: string | number) => {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (messageIdsByState[i]?.has(messageId)) return history[i];
+    }
+    return undefined;
+  };
+
   const alreadyShown = new Set<string>();
   return options.getMessages(currentValues).map((message, idx) => {
     const messageId = message.id ?? idx;
 
     // Find the first checkpoint where the message was seen
-    const firstSeenState = findLast(
-      options.history ?? [],
-      (state) =>
-        state.values != null &&
-        options
-          .getMessages(state.values)
-          .map((m, idx) => m.id ?? idx)
-          .includes(messageId)
-    );
+    const firstSeenState = findLastSeenState(messageId);
 
     const checkpointId = firstSeenState?.checkpoint?.checkpoint_id;
     let branch =
