@@ -1,10 +1,4 @@
 /**
- * Reject LIKE metacharacters consistently across reads, writes and list filters.
- * Pattern construction also escapes them as a defense in depth.
- */
-const LIKE_RESERVED_PATTERN = /[%_\\]/;
-
-/**
  * Validates the provided namespace.
  * @param namespace The namespace to validate.
  * @param options Whether the path starts at the namespace root (false for suffixes).
@@ -43,12 +37,6 @@ export function validateNamespace(
         `Namespace labels cannot be empty strings. Got ${label} in ${namespace}`
       );
     }
-    if (LIKE_RESERVED_PATTERN.test(label)) {
-      throw new Error(
-        `Invalid namespace label '${label}' found in ${namespace}. Namespace ` +
-          `labels cannot contain SQL LIKE wildcards ('%', '_') or backslashes.`
-      );
-    }
   }
 
   if (isRoot && namespace[0] === "langgraph") {
@@ -58,7 +46,11 @@ export function validateNamespace(
   }
 }
 
-/** Escape LIKE wildcards and PostgreSQL's default backslash escape character. */
+/**
+ * Escape LIKE wildcards and PostgreSQL's default backslash escape character.
+ * Labels may contain them (`user_1`), so every LIKE pattern built from a
+ * namespace has to go through this.
+ */
 export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (character) => `\\${character}`);
 }

@@ -51,6 +51,15 @@ const namespaces = [
   ["tenant", "a'"],
   ["tenant", "a'", "notes"],
   ["tenant", "a'b"],
+  ["tenant", "a_"],
+  ["tenant", "a_", "notes"],
+  ["tenant", "a_b"],
+  ["tenant", "a%"],
+  ["tenant", "a%", "notes"],
+  ["tenant", "a%b"],
+  ["tenant", "a\\"],
+  ["tenant", "a\\", "notes"],
+  ["tenant", "a\\b"],
 ];
 
 beforeAll(async () => {
@@ -82,7 +91,7 @@ describe("namespace isolation", () => {
     async (method) => {
       const options = { filter: { enabled: true }, limit: 100, offset: 0 };
 
-      for (const label of ["a", "a!", "a'"]) {
+      for (const label of ["a", "a!", "a'", "a_", "a%", "a\\"]) {
         const prefix = ["tenant", label];
 
         const runSearch = async (searchOptions = options) => {
@@ -159,8 +168,8 @@ describe("namespace isolation", () => {
       store.listNamespaces({ prefix: ["langgraph"] })
     ).rejects.toThrow(/Root label/);
   });
-  it("rejects wildcard and separator labels on public read and write paths", async () => {
-    for (const label of ["%", "_", "\\", "tenant:a", "", "a.b"]) {
+  it("rejects separator and empty labels on public read and write paths", async () => {
+    for (const label of ["tenant:a", "", "a.b"]) {
       await expect(store.listNamespaces({ prefix: [label] })).rejects.toThrow();
       await expect(store.listNamespaces({ suffix: [label] })).rejects.toThrow();
       await expect(store.search([label])).rejects.toThrow();
@@ -233,14 +242,33 @@ it.each([
   }
 );
 
-it("lists literal exclamation marks through the public API", async () => {
-  expect(await store.listNamespaces({ prefix: ["tenant", "a!"] })).toEqual([
-    ["tenant", "a!"],
-    ["tenant", "a!", "notes"],
-  ]);
-  expect(await store.listNamespaces({ suffix: ["a!"] })).toEqual([
-    ["tenant", "a!"],
-  ]);
+it.each(["a!", "a_", "a%", "a\\"])(
+  "lists label %j literally through the public API",
+  async (label) => {
+    expect(await store.listNamespaces({ prefix: ["tenant", label] })).toEqual([
+      ["tenant", label],
+      ["tenant", label, "notes"],
+    ]);
+    expect(await store.listNamespaces({ suffix: [label] })).toEqual([
+      ["tenant", label],
+    ]);
+  }
+);
+
+it("reads, overwrites and deletes only the item of a label with LIKE characters", async () => {
+  for (const label of ["user_1", "user%1", "user\\1"]) {
+    const other = ["crud", "userX1"];
+    const namespace = ["crud", label];
+    await store.put(other, "key", { text: "other" });
+    await store.put(namespace, "key", { text: "first" });
+    await store.put(namespace, "key", { text: "second" });
+    expect((await store.get(namespace, "key"))?.value.text).toBe("second");
+    expect(await store.search(other, { query: "other" })).toHaveLength(1);
+    await store.delete(namespace, "key");
+    expect(await store.get(namespace, "key")).toBeNull();
+    expect((await store.get(other, "key"))?.value.text).toBe("other");
+    await store.delete(other, "key");
+  }
 });
 
 describe("listing wildcards agree with InMemoryStore", () => {
@@ -257,6 +285,12 @@ describe("listing wildcards agree with InMemoryStore", () => {
     { suffix: ["a[b](c)+?$^|", "*"] },
     { prefix: ["wildcards", "*", "v1\n"] },
     { suffix: ["*", "v1\n"] },
+    { prefix: ["tenant", "a_", "*"] },
+    { prefix: ["tenant", "a%", "*"] },
+    { prefix: ["tenant", "a\\", "*"] },
+    { suffix: ["a_", "*"] },
+    { suffix: ["a%", "*"] },
+    { suffix: ["a\\", "*"] },
   ])("matches whole segments for %j", async (filter) => {
     const options = { ...filter, limit: 100 };
     const expected = await memory.listNamespaces(options);

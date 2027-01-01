@@ -398,7 +398,8 @@ rules apply to `listNamespaces` prefix and suffix filters. In listing filters,
 A star inside a label, such as `"docs*"`, remains literal. Search prefixes also
 remain literal, including a segment named `"*"`.
 
-Namespace labels cannot be empty or contain `.`, `:`, `%`, `_`, or `\`.
+Namespace labels cannot be empty or contain `.` or `:`. `%`, `_` and `\` are
+allowed and always match literally.
 The root segment cannot be `langgraph`; suffix filters may contain this label
 because they need not start at the root. Nonempty listing filters are validated
 with these same rules; omitted or empty listing filters remain unrestricted.
