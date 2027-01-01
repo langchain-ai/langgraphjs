@@ -45,6 +45,7 @@ import {
   isMessagesDeltaReducer,
   isMessagesStateReducer,
   isUuid,
+  messageFromChunk,
 } from "../graph/messages_reducer.js";
 import { advanceDeltaCounters, checkpointSuperseded } from "./checkpoint.js";
 import type {
@@ -366,7 +367,8 @@ function writtenMessageWithId(item: unknown, newId: () => string): unknown {
 function messageWithId(item: unknown, newId: () => string): unknown {
   if (BaseMessage.isInstance(item)) {
     if (!item.id) setMessageId(item, newId);
-    return item;
+    // Delta checkpoints store the write before the reducer sees it.
+    return messageFromChunk(item);
   }
   let message: BaseMessage;
   try {

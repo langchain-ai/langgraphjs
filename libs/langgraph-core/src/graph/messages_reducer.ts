@@ -44,13 +44,17 @@ const MESSAGE_CLASS_BY_TYPE: Record<
   generic: ChatMessage,
 };
 
+function toMessage(messageLike: BaseMessageLike): BaseMessage {
+  return messageFromChunk(coerceMessageLikeToMessage(messageLike));
+}
+
 // A chat model called under a streaming callback (`streamMode: "messages"`,
 // `streamEvents`) returns the aggregated chunk. Stored as-is, the checkpoint
 // would depend on how the graph was run, and on reload an `AIMessageChunk`
 // rebuilds `tool_calls` from `tool_call_chunks`, undoing in-place edits.
 // Same conversion as Python's `add_messages`.
-function toMessage(messageLike: BaseMessageLike): BaseMessage {
-  const message = coerceMessageLikeToMessage(messageLike);
+/** @internal */
+export function messageFromChunk(message: BaseMessage): BaseMessage {
   // The native prototype check rules out non-chunks first: `isInstance` walks
   // the prototype chain in JS, and every update coerces the whole history.
   if (

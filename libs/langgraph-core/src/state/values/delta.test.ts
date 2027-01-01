@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { MemorySaver } from "@langchain/langgraph-checkpoint";
 import {
   AIMessage,
+  AIMessageChunk,
   HumanMessage,
   RemoveMessage,
 } from "@langchain/core/messages";
@@ -216,6 +217,39 @@ describe("DeltaValue", () => {
       expect(result.emails).toEqual(["test@example.com"]);
 
       await expect(graph.invoke({ emails: "not-an-email" })).rejects.toThrow();
+    });
+
+    it("keeps edits to streamed tool calls when replaying message deltas", async () => {
+      const state = new StateSchema({ messages: MessagesDeltaValue });
+      const checkpointer = new MemorySaver();
+      const compile = () =>
+        new StateGraph(state)
+          .addNode("select", () => {
+            const chunk = new AIMessageChunk({
+              content: "",
+              tool_call_chunks: [
+                {
+                  index: 0,
+                  id: "read",
+                  name: "readFile",
+                  args: JSON.stringify({ path: "package.json" }),
+                  type: "tool_call_chunk",
+                },
+              ],
+            });
+            chunk.tool_calls![0].args.path = "tsconfig.json";
+            return { messages: [chunk] };
+          })
+          .addEdge(START, "select")
+          .addEdge("select", END)
+          .compile({ checkpointer });
+
+      const config = { configurable: { thread_id: "edited-call" } };
+      const live = await compile().invoke({ messages: [] }, config);
+      const saved = await compile().getState(config);
+      const [message] = live.messages as AIMessage[];
+      expect(message.tool_calls?.[0].args.path).toBe("tsconfig.json");
+      expect(saved.values.messages[0].tool_calls).toEqual(message.tool_calls);
     });
 
     it("clears history on REMOVE_ALL_MESSAGES via MessagesDeltaValue", async () => {
