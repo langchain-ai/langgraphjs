@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { HumanMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
@@ -13,7 +13,7 @@ import {
 } from "../base.js";
 import { MemorySaver } from "../memory.js";
 import { uuid6 } from "../id.js";
-import { TASKS } from "../index.js";
+import { RESUME, TASKS } from "../index.js";
 import type { CheckpointMetadata } from "../types.js";
 
 const checkpoint1: Checkpoint = {
@@ -254,6 +254,49 @@ describe("MemorySaver", () => {
     const checkpointTuple2 = checkpointTuples[1];
     expect(checkpointTuple1.checkpoint.ts).toBe("2024-04-20T17:19:07.952Z");
     expect(checkpointTuple2.checkpoint.ts).toBe("2024-04-19T17:19:07.952Z");
+  });
+
+  it("discards the entire write batch if serialization fails", async () => {
+    const saver = new MemorySaver();
+    const config = await saver.put(
+      { configurable: { thread_id: "retry", checkpoint_ns: "" } },
+      emptyCheckpoint(),
+      { source: "loop", step: 0, parents: {} }
+    );
+    await saver.putWrites(config, [[RESUME, "original"]], "task");
+
+    vi.spyOn(saver.serde, "dumpsTyped").mockRejectedValueOnce(
+      new Error("serialization failed")
+    );
+    await expect(
+      saver.putWrites(
+        config,
+        [
+          ["log", "invalid"],
+          ["result", "stale"],
+          [RESUME, "stale"],
+        ],
+        "task"
+      )
+    ).rejects.toThrow("serialization failed");
+    expect.soft((await saver.getTuple(config))?.pendingWrites).toEqual([
+      ["task", RESUME, "original"],
+    ]);
+
+    await saver.putWrites(
+      config,
+      [
+        ["log", "valid"],
+        ["result", "fresh"],
+        [RESUME, "updated"],
+      ],
+      "task"
+    );
+    expect((await saver.getTuple(config))?.pendingWrites).toEqual([
+      ["task", RESUME, "updated"],
+      ["task", "log", "valid"],
+      ["task", "result", "fresh"],
+    ]);
   });
 
   it("should migrate pending sends", async () => {
