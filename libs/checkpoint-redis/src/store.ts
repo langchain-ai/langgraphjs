@@ -920,7 +920,7 @@ export class RedisStore {
       // Execute operation based on type guards
       if (isPutOperation(op)) {
         // TypeScript now knows op is PutOperation
-        await this.put(op.namespace, op.key, op.value);
+        await this.put(op.namespace, op.key, op.value, { index: op.index });
         results[idx] = null;
       } else if (isSearchOperation(op)) {
         // TypeScript now knows op is SearchOperation
