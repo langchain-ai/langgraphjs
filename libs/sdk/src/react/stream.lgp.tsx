@@ -13,7 +13,6 @@ import {
 } from "react";
 import {
   filterStream,
-  findLast,
   onFinishRequiresThreadState,
   unique,
 } from "../ui/utils.js";
@@ -24,7 +23,7 @@ import {
   runEndRead,
 } from "../ui/thread-reads.js";
 import { StreamError } from "../ui/errors.js";
-import { getBranchContext } from "../ui/branching.js";
+import { getBranchContext, getMessagesMetadataMap } from "../ui/branching.js";
 import { EventStreamEvent, StreamManager } from "../ui/manager.js";
 import type {
   AnyStreamOptions,
@@ -466,46 +465,21 @@ export function useStreamLGP<
     return error;
   })();
 
-  const messageMetadata = (() => {
-    const alreadyShown = new Set<string>();
-    return getMessages(historyValues).map(
-      (message, idx): Omit<MessageMetadata<StateType>, "streamMetadata"> => {
-        const messageId = message.id ?? idx;
-
-        // Find the first checkpoint where the message was seen
-        const firstSeenState = findLast(
-          history.data ?? [],
-          (state) =>
-            state.values != null &&
-            getMessages(state.values)
-              .map((m, idx) => m.id ?? idx)
-              .includes(messageId)
-        );
-
-        const checkpointId = firstSeenState?.checkpoint?.checkpoint_id;
-        let branch =
-          checkpointId != null
-            ? branchContext.branchByCheckpoint[checkpointId]
-            : undefined;
-        if (!branch?.branch?.length) branch = undefined;
-
-        // serialize branches
-        const optionsShown = branch?.branchOptions?.flat(2).join(",");
-        if (optionsShown) {
-          if (alreadyShown.has(optionsShown)) branch = undefined;
-          alreadyShown.add(optionsShown);
-        }
-
-        return {
-          messageId: messageId.toString(),
-          firstSeenState,
-
-          branch: branch?.branch,
-          branchOptions: branch?.branchOptions,
-        };
-      }
-    );
-  })();
+  const messageMetadata = new Map<
+    string,
+    Omit<MessageMetadata<StateType>, "streamMetadata">
+  >();
+  for (const metadata of getMessagesMetadataMap({
+    initialValues: options.initialValues,
+    history: history.data,
+    getMessages,
+    branchContext,
+  })) {
+    // `find` returned the first entry when ids repeat.
+    if (!messageMetadata.has(metadata.messageId)) {
+      messageMetadata.set(metadata.messageId, metadata);
+    }
+  }
 
   const stop = async () => {
     stopRunRef.current?.abort();
@@ -1108,9 +1082,11 @@ export function useStreamLGP<
       trackStreamMode("values");
 
       const streamMetadata = messageManager.get(message.id)?.metadata;
-      const historyMetadata = messageMetadata?.find(
-        (m) => m.messageId === (message.id ?? index)
-      );
+      const lookupId = message.id ?? index;
+      const historyMetadata =
+        typeof lookupId === "string"
+          ? messageMetadata.get(lookupId)
+          : undefined;
 
       if (streamMetadata != null || historyMetadata != null) {
         return {
