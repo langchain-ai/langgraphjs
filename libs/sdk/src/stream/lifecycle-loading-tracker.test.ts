@@ -275,6 +275,41 @@ describe("LifecycleLoadingTracker", () => {
     expect(store.getSnapshot().isLoading).toBe(true);
   });
 
+  it.each(["completed", "failed", "interrupted"])(
+    "ignores a deferred %s from the previous thread after reset",
+    (terminal) => {
+      const store = makeStore();
+      const deferred: (() => void)[] = [];
+      const onSettled = vi.fn();
+      const tracker = new LifecycleLoadingTracker({
+        store,
+        isDisposed: () => false,
+        onSettled,
+        defer: (callback) => deferred.push(callback),
+      });
+
+      tracker.handle(lifecycleEvent({ event: "running" }, { seq: 1 }));
+      tracker.handle(lifecycleEvent({ event: terminal }, { seq: 2 }));
+
+      // Rebinding clears the snapshot. A local submission can mark the
+      // new thread loading before a lifecycle event arrives.
+      tracker.reset();
+      store.setValue({ isLoading: false, other: 0 });
+      store.setValue({ isLoading: true, other: 1 });
+      deferred.shift()!();
+
+      expect(store.getSnapshot()).toEqual({ isLoading: true, other: 1 });
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(tracker.handled).toBe(2);
+
+      // The newly bound thread still settles normally.
+      tracker.handle(lifecycleEvent({ event: "completed" }, { seq: 1 }));
+      deferred.shift()!();
+      expect(store.getSnapshot()).toEqual({ isLoading: false, other: 1 });
+      expect(onSettled).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("settles a new thread's terminal after reset()", async () => {
     const store = makeStore();
     const tracker = new LifecycleLoadingTracker({
