@@ -4,7 +4,9 @@ import {
   EMPTY_QUEUE,
   SubmitCoordinator,
   type SubmissionQueueSnapshot,
+  type TerminalResult,
 } from "./submit-coordinator.js";
+import { isUnknownInterruptError } from "./refusal.js";
 import { StreamStore } from "../ui/store.js";
 import { queueTask } from "../ui/utils.js";
 import type { ThreadStream } from "../client/stream/index.js";
@@ -20,9 +22,7 @@ interface State {
 }
 
 interface TerminalControl {
-  resolve: (
-    result?: { event?: string; error?: string }
-  ) => void;
+  resolve: (result?: Partial<TerminalResult> & { event?: string }) => void;
   reject: (error: unknown) => void;
   signal: AbortSignal;
 }
@@ -37,7 +37,7 @@ interface Harness {
   resolveSubmit: (result?: { run_id?: string }) => void;
   rejectSubmit: (error: unknown) => void;
   resolveTerminal: (
-    result?: { event?: string; error?: string }
+    result?: Partial<TerminalResult> & { event?: string }
   ) => void;
   rejectTerminal: (error: unknown) => void;
   /**
@@ -133,18 +133,16 @@ function makeHarness(
   let terminalControl: TerminalControl | undefined;
   let terminalRegisteredDeferred = deferred<TerminalControl>();
   const awaitNextTerminal = vi.fn((signal: AbortSignal) => {
-    const d = deferred<{
-      event: "completed" | "failed" | "interrupted" | "aborted";
-      error?: string;
-    }>();
+    const d = deferred<TerminalResult>();
     const control: TerminalControl = {
       resolve: (result) =>
         d.resolve({
-          event: (result?.event as TerminalControl extends never
-            ? never
-            : "completed") ?? "completed",
+          event: (result?.event as TerminalResult["event"] | undefined) ??
+            "completed",
           ...(result?.error != null ? { error: result.error } : {}),
-        } as never),
+          ...(result?.code != null ? { code: result.code } : {}),
+          ...(result?.refusal != null ? { refusal: result.refusal } : {}),
+        }),
       reject: (error) => d.reject(error),
       signal,
     };
@@ -551,7 +549,60 @@ describe("SubmitCoordinator", () => {
       const captured = h.rootStore.getSnapshot().error as Error;
       expect(captured).toBeInstanceOf(Error);
       expect(captured.message).toBe("graph blew up");
+      expect("code" in captured).toBe(false);
       expect(onError).toHaveBeenCalledWith(captured);
+    });
+
+    it("preserves a non-empty lifecycle code on submit failure", async () => {
+      const h = makeHarness();
+      const onError = vi.fn();
+      const submitPromise = h.coordinator.submit({ count: 1 }, { onError });
+      await h.terminalRegistered();
+      h.resolveSubmit();
+      h.resolveTerminal({
+        event: "failed",
+        error: "opaque failure",
+        code: "AUTH_EXPIRED",
+      });
+      await vi.runAllTimersAsync();
+      await submitPromise;
+
+      const captured = h.rootStore.getSnapshot().error as Error & {
+        code?: string;
+      };
+      expect(captured).toBeInstanceOf(Error);
+      expect(captured.message).toBe("opaque failure");
+      expect(captured.code).toBe("AUTH_EXPIRED");
+      expect(onError).toHaveBeenCalledWith(captured);
+      expect((onError.mock.calls[0][0] as { code?: string }).code).toBe(
+        "AUTH_EXPIRED"
+      );
+    });
+
+    it.each([
+      { label: "empty", code: "" },
+      { label: "non-string", code: 401 as unknown as string },
+    ])("does not attach a $label lifecycle code on submit failure", async ({
+      code,
+    }) => {
+      const h = makeHarness();
+      const onError = vi.fn();
+      const submitPromise = h.coordinator.submit({ count: 1 }, { onError });
+      await h.terminalRegistered();
+      h.resolveSubmit();
+      h.resolveTerminal({
+        event: "failed",
+        error: "opaque failure",
+        code,
+      });
+      await vi.runAllTimersAsync();
+      await submitPromise;
+
+      const captured = h.rootStore.getSnapshot().error as Error;
+      expect(captured.message).toBe("opaque failure");
+      expect("code" in captured).toBe(false);
+      expect(onError).toHaveBeenCalledWith(captured);
+      expect("code" in (onError.mock.calls[0][0] as object)).toBe(false);
     });
 
     it("returns early without dispatching when disposed", async () => {
@@ -1275,5 +1326,88 @@ describe("SubmitCoordinator", () => {
       await vi.runAllTimersAsync();
       await first;
     });
+  });
+
+  describe("dispatchResume (terminal failures)", () => {
+    it("preserves a non-empty lifecycle code on a resumed-run failure", async () => {
+      const h = makeHarness();
+      const resumePromise = h.coordinator.dispatchResume(async () => undefined);
+      await h.terminalRegistered();
+      await resumePromise;
+
+      h.resolveTerminal({
+        event: "failed",
+        error: "opaque failure",
+        code: "AUTH_EXPIRED",
+      });
+      await vi.runAllTimersAsync();
+      await flush();
+
+      const captured = h.rootStore.getSnapshot().error as Error & {
+        code?: string;
+      };
+      expect(captured).toBeInstanceOf(Error);
+      expect(captured.message).toBe("opaque failure");
+      expect(captured.code).toBe("AUTH_EXPIRED");
+    });
+
+    it("preserves code on UnknownInterruptError when a refused resume also carries a code", async () => {
+      const h = makeHarness();
+      const resumePromise = h.coordinator.dispatchResume(async () => undefined);
+      await h.terminalRegistered();
+      await resumePromise;
+
+      h.resolveTerminal({
+        event: "failed",
+        error: "Unknown or already-consumed interrupt: int-1",
+        code: "AUTH_EXPIRED",
+        refusal: {
+          reason: "not_pending",
+          interruptIds: ["int-1"],
+          pendingIds: ["int-2"],
+        },
+      });
+      await vi.runAllTimersAsync();
+      await flush();
+
+      const captured = h.rootStore.getSnapshot().error;
+      expect(isUnknownInterruptError(captured)).toBe(true);
+      expect(captured).toMatchObject({
+        name: "UnknownInterruptError",
+        message: "Unknown or already-consumed interrupt: int-1",
+        reason: "not_pending",
+        interruptIds: ["int-1"],
+        pendingIds: ["int-2"],
+        code: "AUTH_EXPIRED",
+      });
+    });
+
+    it.each([
+      { label: "missing", code: undefined },
+      { label: "empty", code: "" },
+      { label: "non-string", code: 401 as unknown as string },
+    ])(
+      "does not attach a $label lifecycle code on a resumed-run failure",
+      async ({ code }) => {
+        const h = makeHarness();
+        const resumePromise = h.coordinator.dispatchResume(
+          async () => undefined
+        );
+        await h.terminalRegistered();
+        await resumePromise;
+
+        h.resolveTerminal({
+          event: "failed",
+          error: "opaque failure",
+          ...(code !== undefined ? { code } : {}),
+        });
+        await vi.runAllTimersAsync();
+        await flush();
+
+        const captured = h.rootStore.getSnapshot().error as Error;
+        expect(captured.message).toBe("opaque failure");
+        expect("code" in captured).toBe(false);
+      }
+    );
   });
 });

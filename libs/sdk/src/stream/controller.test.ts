@@ -5166,6 +5166,343 @@ describe("StreamController", () => {
     await controller.dispose();
   });
 
+  it("submit() preserves lifecycle.code on rootStore.error and onError", async () => {
+    let onEvent: ((event: Event) => void) | undefined;
+    const submitRun = vi.fn(async () => ({ run_id: "run-1" }));
+    const thread = {
+      subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn((listener: (event: Event) => void) => {
+        onEvent = listener;
+        return vi.fn();
+      }),
+      close: vi.fn(async () => undefined),
+      interrupts: [],
+      submitRun,
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, tasks: [] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+
+    const controller = new StreamController<State, unknown>({
+      assistantId: "agent",
+      client: client as never,
+      threadId: "thread-1",
+    });
+    await controller.hydrationPromise;
+
+    const onError = vi.fn();
+    const submitPromise = controller.submit(null, { onError });
+    await waitForExpectation(() => expect(submitRun).toHaveBeenCalled());
+
+    onEvent?.({
+      type: "event",
+      event_id: "lifecycle-failed-code",
+      seq: 1,
+      method: "lifecycle",
+      params: {
+        namespace: [],
+        timestamp: 0,
+        data: {
+          event: "failed",
+          error: "opaque failure",
+          code: "AUTH_EXPIRED",
+        },
+      },
+    } as Event);
+
+    await submitPromise;
+    const snapshotError = controller.rootStore.getSnapshot().error as Error & {
+      code?: string;
+    };
+    expect(snapshotError).toBeInstanceOf(Error);
+    expect(snapshotError.message).toBe("opaque failure");
+    expect(snapshotError.code).toBe("AUTH_EXPIRED");
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0][0] as { code?: string }).code).toBe(
+      "AUTH_EXPIRED"
+    );
+
+    await controller.dispose();
+  });
+
+  it.each([
+    { label: "missing", data: { event: "failed", error: "opaque failure" } },
+    {
+      label: "empty",
+      data: { event: "failed", error: "opaque failure", code: "" },
+    },
+    {
+      label: "non-string",
+      data: { event: "failed", error: "opaque failure", code: 401 },
+    },
+  ])(
+    "submit() does not attach a $label lifecycle code",
+    async ({ data }) => {
+      let onEvent: ((event: Event) => void) | undefined;
+      const submitRun = vi.fn(async () => ({ run_id: "run-1" }));
+      const thread = {
+        subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+        onError: vi.fn(() => vi.fn()),
+        onEvent: vi.fn((listener: (event: Event) => void) => {
+          onEvent = listener;
+          return vi.fn();
+        }),
+        close: vi.fn(async () => undefined),
+        interrupts: [],
+        submitRun,
+        startLifecycleWatcher: vi.fn(() => undefined),
+      } as unknown as ThreadStream;
+      const client = {
+        threads: {
+          getState: vi.fn(async () => ({ values: {}, tasks: [] })),
+          stream: vi.fn(() => thread),
+        },
+      };
+
+      const controller = new StreamController<State, unknown>({
+        assistantId: "agent",
+        client: client as never,
+        threadId: "thread-1",
+      });
+      await controller.hydrationPromise;
+
+      const onError = vi.fn();
+      const submitPromise = controller.submit(null, { onError });
+      await waitForExpectation(() => expect(submitRun).toHaveBeenCalled());
+
+      onEvent?.({
+        type: "event",
+        event_id: "lifecycle-failed-no-code",
+        seq: 1,
+        method: "lifecycle",
+        params: {
+          namespace: [],
+          timestamp: 0,
+          data,
+        },
+      } as Event);
+
+      await submitPromise;
+      const snapshotError = controller.rootStore.getSnapshot().error as Error;
+      expect(snapshotError.message).toBe("opaque failure");
+      expect("code" in snapshotError).toBe(false);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect("code" in (onError.mock.calls[0][0] as object)).toBe(false);
+
+      await controller.dispose();
+    }
+  );
+
+  it("respond() preserves lifecycle.code on a failed resumed run", async () => {
+    let onEvent: ((event: Event) => void) | undefined;
+    const respondInput = vi.fn(async () => undefined);
+    const thread = {
+      subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn((listener: (event: Event) => void) => {
+        onEvent = listener;
+        return vi.fn();
+      }),
+      close: vi.fn(async () => undefined),
+      interrupts: [
+        { interruptId: "int-1", payload: { prompt: "Approve?" }, namespace: [] },
+      ],
+      respondInput,
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, next: ["agent"] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+
+    const controller = new StreamController<State, { prompt: string }>({
+      assistantId: "interrupt_graph",
+      client: client as never,
+      threadId: "thread-1",
+    });
+    await controller.hydrationPromise;
+    onEvent?.(inputRequestedEvent("int-1", { prompt: "Approve?" }));
+
+    await controller.respond({ approved: true });
+
+    onEvent?.({
+      type: "event",
+      event_id: "lifecycle-failed-code",
+      seq: 2,
+      method: "lifecycle",
+      params: {
+        namespace: [],
+        timestamp: 0,
+        data: {
+          event: "failed",
+          error: "opaque failure",
+          code: "AUTH_EXPIRED",
+        },
+      },
+    } as Event);
+
+    await waitForExpectation(() => {
+      const error = controller.rootStore.getSnapshot().error as Error & {
+        code?: string;
+      };
+      expect(error?.message).toBe("opaque failure");
+      expect(error?.code).toBe("AUTH_EXPIRED");
+    });
+
+    await controller.dispose();
+  });
+
+  it("respondAll() preserves lifecycle.code and refusal on a failed batched resume", async () => {
+    let onEvent: ((event: Event) => void) | undefined;
+    const respondInput = vi.fn(async () => undefined);
+    const thread = {
+      subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+      onError: vi.fn(() => vi.fn()),
+      onEvent: vi.fn((listener: (event: Event) => void) => {
+        onEvent = listener;
+        return vi.fn();
+      }),
+      close: vi.fn(async () => undefined),
+      interrupts: [
+        { interruptId: "int-1", payload: {}, namespace: [] },
+        { interruptId: "int-2", payload: {}, namespace: [] },
+      ],
+      respondInput,
+      startLifecycleWatcher: vi.fn(() => undefined),
+    } as unknown as ThreadStream;
+    const client = {
+      threads: {
+        getState: vi.fn(async () => ({ values: {}, next: ["agent"] })),
+        stream: vi.fn(() => thread),
+      },
+    };
+
+    const controller = new StreamController<State, unknown>({
+      assistantId: "human-in-the-loop",
+      client: client as never,
+      threadId: "thread-1",
+    });
+    await controller.hydrationPromise;
+
+    await controller.respondAll({
+      "int-1": { approved: true },
+      "int-2": { approved: false },
+    });
+
+    onEvent?.({
+      type: "event",
+      event_id: "lifecycle-failed-code-refusal",
+      seq: 2,
+      method: "lifecycle",
+      params: {
+        namespace: [],
+        timestamp: 0,
+        data: {
+          event: "failed",
+          error: "Unknown or already-consumed interrupt: int-1",
+          code: "AUTH_EXPIRED",
+          reason: "not_pending",
+          interrupt_ids: ["int-1"],
+          pending_ids: ["int-2"],
+        },
+      },
+    } as Event);
+
+    await waitForExpectation(() => {
+      const error = controller.rootStore.getSnapshot().error;
+      expect(isUnknownInterruptError(error)).toBe(true);
+      expect(error).toMatchObject({
+        name: "UnknownInterruptError",
+        message: "Unknown or already-consumed interrupt: int-1",
+        reason: "not_pending",
+        interruptIds: ["int-1"],
+        pendingIds: ["int-2"],
+        code: "AUTH_EXPIRED",
+      });
+    });
+
+    await controller.dispose();
+  });
+
+  it.each([
+    { label: "missing", data: { event: "failed", error: "opaque failure" } },
+    {
+      label: "empty",
+      data: { event: "failed", error: "opaque failure", code: "" },
+    },
+    {
+      label: "non-string",
+      data: { event: "failed", error: "opaque failure", code: 401 },
+    },
+  ])(
+    "respond() does not attach a $label lifecycle code",
+    async ({ data }) => {
+      let onEvent: ((event: Event) => void) | undefined;
+      const respondInput = vi.fn(async () => undefined);
+      const thread = {
+        subscribe: vi.fn(async () => makeNeverEndingSubscription()),
+        onError: vi.fn(() => vi.fn()),
+        onEvent: vi.fn((listener: (event: Event) => void) => {
+          onEvent = listener;
+          return vi.fn();
+        }),
+        close: vi.fn(async () => undefined),
+        interrupts: [
+          {
+            interruptId: "int-1",
+            payload: { prompt: "Approve?" },
+            namespace: [],
+          },
+        ],
+        respondInput,
+        startLifecycleWatcher: vi.fn(() => undefined),
+      } as unknown as ThreadStream;
+      const client = {
+        threads: {
+          getState: vi.fn(async () => ({ values: {}, next: ["agent"] })),
+          stream: vi.fn(() => thread),
+        },
+      };
+
+      const controller = new StreamController<State, { prompt: string }>({
+        assistantId: "interrupt_graph",
+        client: client as never,
+        threadId: "thread-1",
+      });
+      await controller.hydrationPromise;
+      onEvent?.(inputRequestedEvent("int-1", { prompt: "Approve?" }));
+
+      await controller.respond({ approved: true });
+
+      onEvent?.({
+        type: "event",
+        event_id: "lifecycle-failed-no-code",
+        seq: 2,
+        method: "lifecycle",
+        params: {
+          namespace: [],
+          timestamp: 0,
+          data,
+        },
+      } as Event);
+
+      await waitForExpectation(() => {
+        const error = controller.rootStore.getSnapshot().error as Error;
+        expect(error?.message).toBe("opaque failure");
+        expect("code" in error).toBe(false);
+      });
+
+      await controller.dispose();
+    }
+  );
+
   // ---------- discovery reconciliation on reconnect ----------
 
   function discoveryThread() {

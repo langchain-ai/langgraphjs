@@ -3096,10 +3096,7 @@ export class StreamController<
    *
    * @param signal - Abort signal for the local submit lifecycle.
    */
-  #awaitNextTerminal(signal: AbortSignal): Promise<{
-    event: "completed" | "failed" | "interrupted" | "aborted";
-    error?: string;
-  }> {
+  #awaitNextTerminal(signal: AbortSignal): Promise<TerminalResult> {
     return this.#awaitRootTerminal(signal, {
       skipInterruptedUntilRunning: false,
     });
@@ -3180,6 +3177,7 @@ export class StreamController<
         const lifecycle = (event as LifecycleEvent).params.data as {
           event?: string;
           error?: string;
+          code?: unknown;
         };
         if (lifecycle?.event === "running") {
           sawRunning = true;
@@ -3189,10 +3187,15 @@ export class StreamController<
           finishAfterFlush({ event: "completed" });
         } else if (lifecycle?.event === "failed") {
           const refusal = toRefusal(lifecycle);
+          const code =
+            typeof lifecycle.code === "string" && lifecycle.code.length > 0
+              ? lifecycle.code
+              : undefined;
           finishAfterFlush({
             event: "failed",
             error: lifecycle.error,
             ...(refusal != null ? { refusal } : {}),
+            ...(code != null ? { code } : {}),
           });
         } else if (lifecycle?.event === "interrupted") {
           if (options.skipInterruptedUntilRunning && !sawRunning) {
