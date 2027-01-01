@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { emptyCheckpoint } from "../base.js";
 import {
   BaseStore,
   Operation,
@@ -437,6 +438,28 @@ describe("InMemoryStore", () => {
       key: "123",
       namespace: ["test"],
     });
+  });
+
+  it("keeps earlier reads stable when a batch updates the same item", async () => {
+    const namespace = ["checkpoints"];
+    const key = "latest";
+    const first = { id: emptyCheckpoint().id };
+    const next = { id: emptyCheckpoint().id };
+    await store.put(namespace, key, first);
+    const previous = await store.get(namespace, key);
+
+    const [read, matches] = await store.batch([
+      { namespace, key },
+      { namespacePrefix: namespace, filter: first },
+      { namespace, key, value: next },
+    ] as const);
+
+    expect(previous?.value).toEqual(first);
+    expect(read?.value).toEqual(first);
+    expect(matches.map((item) => item.value)).toEqual([first]);
+    const current = await store.get(namespace, key);
+    expect(current?.value).toEqual(next);
+    expect(current?.createdAt).toEqual(previous?.createdAt);
   });
 
   it("should implement delete method", async () => {

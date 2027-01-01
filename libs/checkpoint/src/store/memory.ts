@@ -202,19 +202,15 @@ export class InMemoryStore extends BaseStore {
       namespaceMap.delete(op.key);
     } else {
       const now = new Date();
-      if (namespaceMap.has(op.key)) {
-        const item = namespaceMap.get(op.key)!;
-        item.value = op.value;
-        item.updatedAt = now;
-      } else {
-        namespaceMap.set(op.key, {
-          value: op.value,
-          key: op.key,
-          namespace: op.namespace,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+      // Earlier reads, including gets in this batch, still reference the old item.
+      const previous = namespaceMap.get(op.key);
+      namespaceMap.set(op.key, {
+        value: op.value,
+        key: op.key,
+        namespace: op.namespace,
+        createdAt: previous?.createdAt ?? now,
+        updatedAt: now,
+      });
     }
   }
 
