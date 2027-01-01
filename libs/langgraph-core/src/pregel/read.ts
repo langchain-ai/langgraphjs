@@ -11,6 +11,7 @@ import {
 import { CONFIG_KEY_READ } from "../constants.js";
 import { ChannelWrite } from "./write.js";
 import { RunnableCallable } from "../utils.js";
+import { withoutSiblingFailureSignals } from "./utils/index.js";
 import type { CachePolicy, RetryPolicy, TimeoutPolicy } from "./utils/index.js";
 import type { TracePolicy } from "@langchain/core/tracers/tracer_langchain";
 
@@ -102,6 +103,53 @@ export type PregelNodeInputType = any;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type PregelNodeOutputType = any;
+
+/**
+ * Runs a node's writers as one step after the node body, in order, each
+ * getting the previous writer's output.
+ *
+ * `RunnableSequence` checks the abort signal before each step. With one step
+ * per writer, an abort raised by a failing parallel sibling could land after
+ * the node's state update was written but before a later writer (a `Command`
+ * goto, a conditional edge) ran. The task was then saved with its update but
+ * without its goto, and resuming treated it as finished, so the goto target
+ * never ran. Keeping the writers in one step means an abort either lands before
+ * any write (the task runs again on resume) or after all of them.
+ *
+ * The writers' signal also leaves out sibling failures: an async conditional
+ * edge path is raced against it, so a sibling failing while the path awaits
+ * would still split the update from the route. Buffering the writes instead
+ * would hide the node's update from the path, which reads it back as fresh
+ * state. Run cancellation and step and node timeouts still abort the writers,
+ * so work inside the path (e.g. an LLM router) stops with the run.
+ */
+function combineWriters(writers: Runnable[]): Runnable {
+  if (writers.length === 1) return writers[0];
+  return new RunnableCallable({
+    name: "writers",
+    func: async (input: unknown, config: RunnableConfig) => {
+      const { signal, dispose } = withoutSiblingFailureSignals(config.signal);
+      // Always set a signal, so the task's signal isn't picked up again from
+      // the implicit (AsyncLocalStorage) config.
+      const writerConfig: RunnableConfig = {
+        ...config,
+        signal: signal ?? new AbortController().signal,
+      };
+      try {
+        let output = input;
+        for (const writer of writers) {
+          output = await writer.invoke(output, writerConfig);
+        }
+        return output;
+      } finally {
+        dispose?.();
+      }
+    },
+    trace: false,
+    recurse: false,
+    bindContext: false,
+  });
+}
 
 export class PregelNode<
   RunInput = PregelNodeInputType,
@@ -235,8 +283,7 @@ export class PregelNode<
     } else if (writers.length > 0) {
       return new RunnableSequence({
         first: this.bound,
-        middle: writers.slice(0, writers.length - 1),
-        last: writers[writers.length - 1],
+        last: combineWriters(writers),
         omitSequenceTags: true,
         tracePolicy: this.tracePolicy,
       });
