@@ -651,6 +651,10 @@ describe("Client streaming with retry", () => {
 
     test.each([
       [
+        "contains a question mark before namespace",
+        "/threads/thread-1/runs/run-1/stream?redirect=/help?lang=en&namespace=tools%3Aa&cancel_on_disconnect=0",
+      ],
+      [
         "keeps the whole query",
         "/threads/thread-1/runs/run-1/stream?namespace=tools%3Aa&cancel_on_disconnect=0",
       ],
