@@ -404,7 +404,8 @@ CREATE TABLE IF NOT EXISTS writes (
       checkpoint_ns,
       before?.configurable?.checkpoint_id,
       ...Object.entries(sanitizedFilter).flatMap(([key, value]) => [
-        `$.${key}`,
+        // Quote the label so dots and brackets stay part of the metadata key.
+        `$.${JSON.stringify(key)}`,
         JSON.stringify(value),
       ]),
     ].filter((value) => value !== undefined && value !== null);
