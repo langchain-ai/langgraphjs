@@ -118,8 +118,8 @@ export class InMemoryStore extends BaseStore {
     if (searchOps.size > 0) {
       if (this._indexConfig?.embeddings) {
         const queries = new Set<string>();
-        for (const [op] of searchOps.values()) {
-          if (op.query) queries.add(op.query);
+        for (const [op, candidates] of searchOps.values()) {
+          if (op.query && candidates.length > 0) queries.add(op.query);
         }
 
         // Get embeddings for all queries
