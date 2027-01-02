@@ -103,6 +103,36 @@ function _parseKey(key: string) {
   return { threadId, checkpointNamespace, checkpointId };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+// Metadata is deserialized on every read, so arrays and records cannot match
+// by reference. Compare each requested field in full, including array order.
+function metadataValueEquals(actual: unknown, expected: unknown): boolean {
+  if (actual === expected) return true;
+  if (Array.isArray(actual)) {
+    return (
+      Array.isArray(expected) &&
+      actual.length === expected.length &&
+      actual.every((value, i) => metadataValueEquals(value, expected[i]))
+    );
+  }
+  if (!isPlainRecord(actual) || !isPlainRecord(expected)) return false;
+
+  const keys = Object.keys(actual);
+  return (
+    keys.length === Object.keys(expected).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(expected, key) &&
+        metadataValueEquals(actual[key], expected[key])
+    )
+  );
+}
+
 export class MemorySaver extends BaseCheckpointSaver {
   // thread ID ->  checkpoint namespace -> checkpoint ID -> checkpoint mapping
   //
@@ -397,9 +427,11 @@ export class MemorySaver extends BaseCheckpointSaver {
 
           if (
             filter &&
-            !Object.entries(filter).every(
-              ([key, value]) =>
-                (metadata as unknown as Record<string, unknown>)[key] === value
+            !Object.entries(filter).every(([key, value]) =>
+              metadataValueEquals(
+                (metadata as Record<string, unknown>)[key],
+                value
+              )
             )
           ) {
             continue;

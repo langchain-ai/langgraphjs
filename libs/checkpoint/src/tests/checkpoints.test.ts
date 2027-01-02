@@ -133,6 +133,53 @@ describe("Base", () => {
 });
 
 describe("MemorySaver", () => {
+  it("matches checkpoint metadata by value before applying the limit", async () => {
+    const saver = new MemorySaver();
+    const config = { configurable: { thread_id: "metadata-filter" } };
+    await saver.put(config, checkpoint1, {
+      source: "loop",
+      step: 1,
+      parents: { root: "a", child: "b" },
+      counters_since_delta_snapshot: { messages: [2, 3] },
+    });
+    await saver.put(config, checkpoint2, {
+      source: "loop",
+      step: 2,
+      parents: { root: "a", child: "b" },
+      counters_since_delta_snapshot: { messages: [3, 2] },
+    });
+
+    const ids = [];
+    for await (const tuple of saver.list(config, {
+      filter: {
+        source: "loop",
+        parents: { child: "b", root: "a" },
+        counters_since_delta_snapshot: { messages: [2, 3] },
+      },
+      limit: 1,
+    })) {
+      ids.push(tuple.checkpoint.id);
+    }
+    expect(ids).toEqual([checkpoint1.id]);
+  });
+
+  it("requires an exact match within each filtered metadata field", async () => {
+    const saver = new MemorySaver();
+    const config = { configurable: { thread_id: "metadata-filter" } };
+    await saver.put(config, checkpoint1, {
+      source: "loop",
+      step: 1,
+      parents: {},
+    });
+
+    for (const parents of [[], { root: "a" }, new Set()]) {
+      const result = await saver.list(config, { filter: { parents } }).next();
+      expect(result.done).toBe(true);
+    }
+    const result = await saver.list(config, { filter: { parents: {} } }).next();
+    expect(result.value?.checkpoint.id).toBe(checkpoint1.id);
+  });
+
   describe.each([
     { name: "custom IDs", ids: ["A", "Z", "a"] },
     { name: "UUID6 IDs", ids: [uuid6(0), uuid6(0), uuid6(0)] },
