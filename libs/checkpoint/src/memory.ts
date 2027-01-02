@@ -537,10 +537,9 @@ export class MemorySaver extends BaseCheckpointSaver {
     assertSafeStorageKey("checkpoint_id", checkpointId);
     assertSafeStorageKey("task_id", taskId);
     const outerKey = _generateKey(threadId, checkpointNamespace, checkpointId);
-    const outerWrites_ = this.writes[outerKey];
-    if (this.writes[outerKey] === undefined) {
-      this.writes[outerKey] = Object.create(null);
-    }
+    // Share the same bucket across concurrent writes, even on the first call.
+    this.writes[outerKey] ??= Object.create(null);
+    const outerWrites = this.writes[outerKey];
 
     await Promise.all(
       writes.map(async ([channel, value], idx) => {
@@ -550,10 +549,10 @@ export class MemorySaver extends BaseCheckpointSaver {
           WRITES_IDX_MAP[channel] || idx,
         ];
         const innerKeyStr = `${innerKey[0]},${innerKey[1]}`;
-        if (innerKey[1] >= 0 && outerWrites_ && innerKeyStr in outerWrites_) {
+        if (innerKey[1] >= 0 && innerKeyStr in outerWrites) {
           return;
         }
-        this.writes[outerKey][innerKeyStr] = [
+        outerWrites[innerKeyStr] = [
           taskId,
           channel,
           serializedValue,

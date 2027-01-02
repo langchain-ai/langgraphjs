@@ -133,6 +133,33 @@ describe("Base", () => {
 });
 
 describe("MemorySaver", () => {
+  it("keeps the first completed write across retries", async () => {
+    const saver = new MemorySaver();
+    const config = await saver.put(
+      { configurable: { thread_id: "retry", checkpoint_ns: "" } },
+      emptyCheckpoint(),
+      { source: "update", step: 1, parents: {} }
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const dump = saver.serde.dumpsTyped.bind(saver.serde);
+    saver.serde.dumpsTyped = async (value) => {
+      if (value === "slow") await gate;
+      return dump(value);
+    };
+
+    const pending = saver.putWrites(config, [["result", "slow"]], "task");
+    await saver.putWrites(config, [["result", "fast"]], "task");
+    release();
+    await pending;
+
+    expect((await saver.getTuple(config))?.pendingWrites).toEqual([
+      ["task", "result", "fast"],
+    ]);
+  });
+
   describe.each([
     { name: "custom IDs", ids: ["A", "Z", "a"] },
     { name: "UUID6 IDs", ids: [uuid6(0), uuid6(0), uuid6(0)] },
