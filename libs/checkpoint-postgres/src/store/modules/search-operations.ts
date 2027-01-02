@@ -34,12 +34,11 @@ export class SearchOperations {
 
     // If query is provided but no vector search, use text search for better results
     if (query && !this.core.indexConfig) {
-      const results = await this.textSearch(operation.namespacePrefix, {
-        query,
-        filter,
-        limit,
-        offset,
-      });
+      const results = await this.textSearch(
+        operation.namespacePrefix,
+        { query, filter, limit, offset },
+        client
+      );
 
       // Convert SearchItem[] to Item[] for consistent return type
       return results.map((item) => ({
@@ -169,9 +168,14 @@ export class SearchOperations {
     }));
   }
 
+  /**
+   * @param heldClient - Pass the client the caller already holds. Taking a
+   * second one from the pool deadlocks once every client's holder does the same.
+   */
   async textSearch(
     namespacePrefix: string[],
-    options: SearchOptions = {}
+    options: SearchOptions = {},
+    heldClient?: pg.PoolClient
   ): Promise<SearchItem[]> {
     return this.core.withClient(async (client) => {
       validateNamespace(namespacePrefix);
@@ -258,7 +262,7 @@ export class SearchOperations {
       }
 
       return items;
-    });
+    }, heldClient);
   }
 
   async vectorSearch(
