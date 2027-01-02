@@ -169,12 +169,17 @@ export class InMemoryStore extends BaseStore {
     // Handle put operations with embeddings
     if (putOps.size > 0 && this._indexConfig?.embeddings) {
       const toEmbed = this.extractTexts(Array.from(putOps.values()));
-      if (Object.keys(toEmbed).length > 0) {
-        const embeddings = await this._indexConfig.embeddings.embedDocuments(
-          Object.keys(toEmbed)
-        );
-        this.insertVectors(toEmbed, embeddings);
+      const embeddings =
+        Object.keys(toEmbed).length > 0
+          ? await this._indexConfig.embeddings.embedDocuments(
+              Object.keys(toEmbed)
+            )
+          : [];
+      // A put or delete replaces the item, so none of its old vectors may stay.
+      for (const op of putOps.values()) {
+        this.vectors.get(op.namespace.join(":"))?.delete(op.key);
       }
+      this.insertVectors(toEmbed, embeddings);
     }
 
     // Apply all put operations

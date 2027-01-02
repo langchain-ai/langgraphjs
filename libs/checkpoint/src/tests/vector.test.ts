@@ -99,6 +99,35 @@ describe("InMemoryStore Vector Search", () => {
     expect(newScore).toBeGreaterThan(afterScore);
   });
 
+  it("should drop old embeddings when an item is replaced or deleted", async () => {
+    const store = new InMemoryStore({
+      index: { dims: embeddings.dims, embeddings, fields: ["notes[*]"] },
+    });
+    const score = async (key: string) =>
+      (await store.search(["test"], { query: "zzz" })).find(
+        (r) => r.key === key
+      )?.score;
+    await store.put(["test"], "kept", { notes: ["zzz"] });
+
+    // The new value has fewer array entries than the old one
+    await store.put(["test"], "doc", { notes: ["zzz", "zzz too"] });
+    await store.put(["test"], "doc", { notes: ["abc"] });
+    expect(await score("doc")).toBe(0);
+
+    // The new value has nothing to embed
+    await store.put(["test"], "doc", { notes: [] });
+    expect(await score("doc")).toBeUndefined();
+
+    // Deleted, then stored again without indexing
+    await store.put(["test"], "doc", { notes: ["zzz"] });
+    await store.delete(["test"], "doc");
+    await store.put(["test"], "doc", { notes: ["zzz"] }, false);
+    expect(await score("doc")).toBeUndefined();
+
+    // Other items keep their embeddings
+    expect(await score("kept")).toBeCloseTo(1);
+  });
+
   it("should handle non-indexed documents", async () => {
     await store.put(["test"], "doc1", { text: "new text about dogs" });
     await store.put(["test"], "doc2", { text: "new text about dogs" }, false);
