@@ -191,6 +191,75 @@ describe("AgentServerQueueAdapter", () => {
     expect(snapshot.find((e) => e.id === "local-1")).toBeDefined();
   });
 
+  it("reconciles a run hydrated before create resolves without replacing the optimistic entry", async () => {
+    const { runs, getThread } = makeFakeBackend();
+    const created = deferred<{ run_id: string }>();
+    (runs.create as ReturnType<typeof vi.fn>).mockReturnValue(created.promise);
+    (runs.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { run_id: "run-1", created_at: new Date().toISOString(), kwargs: { input: { count: 99 } } },
+      { run_id: "other", created_at: new Date().toISOString() },
+    ]);
+    const store = makeStore();
+    const adapter = new AgentServerQueueAdapter<State>(runs, "assistant-1", store, vi.fn(), getThread);
+    const values = { count: 1 };
+    const options = { metadata: { source: "test" } };
+    const enqueue = adapter.enqueue("thread-1", values, options);
+    const optimistic = store.getSnapshot()[0];
+
+    await adapter.hydrate("thread-1");
+    created.resolve({ run_id: "run-1" });
+    await enqueue;
+
+    const snapshot = store.getSnapshot();
+    expect(snapshot).toHaveLength(2);
+    expect(snapshot.filter((entry) => entry.runId === "run-1")).toEqual([
+      { ...optimistic, runId: "run-1" },
+    ]);
+    expect(snapshot.find((entry) => entry.runId === "other")).toBeDefined();
+    expect(snapshot.find((entry) => entry.runId === "run-1")?.values).toBe(values);
+    expect(snapshot.find((entry) => entry.runId === "run-1")?.options).toBe(options);
+  });
+
+  it("removes a hydrated copy when its optimistic entry is cancelled before create resolves", async () => {
+    const { runs, getThread } = makeFakeBackend();
+    const created = deferred<{ run_id: string }>();
+    (runs.create as ReturnType<typeof vi.fn>).mockReturnValue(created.promise);
+    (runs.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { run_id: "run-1", created_at: new Date().toISOString() },
+    ]);
+    const store = makeStore();
+    const adapter = new AgentServerQueueAdapter<State>(runs, "assistant-1", store, vi.fn(), getThread);
+    const enqueue = adapter.enqueue("thread-1", { count: 1 }, undefined);
+    const id = store.getSnapshot()[0].id;
+    await adapter.hydrate("thread-1");
+    await adapter.cancel(id);
+    created.resolve({ run_id: "run-1" });
+    await enqueue;
+
+    expect(runs.cancel).toHaveBeenCalledWith("thread-1", "run-1");
+    expect(store.getSnapshot()).toHaveLength(0);
+  });
+
+  it("does not reconcile a canceled create against a different thread", async () => {
+    const { runs, getThread } = makeFakeBackend();
+    const created = deferred<{ run_id: string }>();
+    (runs.create as ReturnType<typeof vi.fn>).mockReturnValue(created.promise);
+    (runs.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { run_id: "run-1", created_at: new Date().toISOString() },
+    ]);
+    const store = makeStore();
+    const adapter = new AgentServerQueueAdapter<State>(runs, "assistant-1", store, vi.fn(), getThread);
+    const enqueue = adapter.enqueue("thread-a", { count: 1 }, undefined);
+    await adapter.cancel(store.getSnapshot()[0].id);
+    adapter.detach();
+    await adapter.hydrate("thread-b");
+    created.resolve({ run_id: "run-1" });
+    await enqueue;
+
+    expect(runs.cancel).toHaveBeenCalledWith("thread-a", "run-1");
+    expect(store.getSnapshot().map((entry) => entry.runId)).toEqual(["run-1"]);
+  });
+
   it("hydrate does not replace an already-confirmed local entry's identity when it's also reported pending remotely", async () => {
     const { runs, getThread } = makeFakeBackend();
     (runs.create as ReturnType<typeof vi.fn>).mockResolvedValue({ run_id: "run-1" });

@@ -131,15 +131,27 @@ export class AgentServerQueueAdapter<
         checkpointId: options?.forkFrom,
         multitaskStrategy: "enqueue",
       });
-      if (this.#pendingCancel.delete(id)) {
+      const canceled = this.#pendingCancel.delete(id);
+      this.#store.setState((current) => {
+        // A hydrate may have reconstructed this run before create returned its id.
+        const reconcile =
+          this.#threadId === threadId &&
+          (canceled || current.some((entry) => entry.id === id));
+        return current
+          .filter(
+            (entry) =>
+              !reconcile ||
+              entry.id !== run.run_id ||
+              entry.runId !== run.run_id
+          )
+          .map((entry) =>
+            entry.id === id ? { ...entry, runId: run.run_id } : entry
+          );
+      });
+      if (canceled) {
         await this.#runs.cancel(threadId, run.run_id); // canceled while creating; don't resurrect it
         return;
       }
-      this.#store.setState((current) =>
-        current.map((entry) =>
-          entry.id === id ? { ...entry, runId: run.run_id } : entry
-        )
-      );
       // A run may have started before we learned its id; re-check now.
       // Skip if detach()/hydrate() rebound the adapter to another thread
       // in the meantime — `threadId` here is this call's own thread, not
