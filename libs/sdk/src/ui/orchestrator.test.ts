@@ -1146,7 +1146,22 @@ describe("StreamOrchestrator", () => {
       expect(orch.interrupts).toEqual([]);
       expect(orch.interrupt).toBeUndefined();
       expect(toolImpl.execute).toHaveBeenCalledWith({ city: "SF" });
-      expect(client.runs.stream).toHaveBeenCalledTimes(2);
+      expect(client.runs.stream).toHaveBeenCalledTimes(1);
+      expect(client.runs.create).toHaveBeenCalledWith(
+        expect.any(String),
+        "test-assistant",
+        expect.objectContaining({
+          command: expect.objectContaining({
+            resume: { "tool-int": { "call-1": "sunny" } },
+          }),
+          multitaskStrategy: "enqueue",
+        })
+      );
+      expect(client.runs.joinStream).toHaveBeenCalledWith(
+        expect.any(String),
+        "run-1",
+        expect.anything()
+      );
 
       orch.dispose();
     });
@@ -4599,41 +4614,85 @@ describe("StreamOrchestrator runs", () => {
       orch.dispose();
     });
 
-    it("runsHeadlessTools and isLoading are never both false while a headless resume interrupts a run still open", async () => {
-      let streams = 0;
+    it("queues a headless resume behind a run still open instead of interrupting it", async () => {
+      let endFirst!: () => void;
+      let endResume!: () => void;
+      const firstEnded = new Promise<void>((resolve) => {
+        endFirst = resolve;
+      });
+      const resumeEnded = new Promise<void>((resolve) => {
+        endResume = resolve;
+      });
+      let firstSignal!: AbortSignal;
       (client.runs.stream as Mock).mockImplementation(
         (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => {
-          streams += 1;
-          const first = streams === 1;
+          firstSignal = payload.signal;
           return {
             async *[Symbol.asyncIterator]() {
-              payload.onRunCreated?.({ run_id: first ? "run-1" : "run-2" });
-              if (first) {
-                yield {
-                  event: "values",
-                  data: { __interrupt__: toolHead.tasks[0].interrupts },
-                };
-              }
-              await openUntil(payload.signal);
+              payload.onRunCreated?.({ run_id: "run-1" });
+              yield {
+                event: "values",
+                data: { __interrupt__: toolHead.tasks[0].interrupts },
+              };
+              await openUntil(payload.signal, firstEnded);
             },
           };
         }
       );
+      (client.runs.create as Mock).mockResolvedValue({
+        run_id: "run-2",
+        created_at: "2026-01-01T00:00:00Z",
+      });
+      mockJoinStream(
+        [{ event: "values", data: { messages: [] } }],
+        resumeEnded
+      );
       const orch = orchestrator({ tools: [weatherTool()] });
       orch.initThreadId("t1");
       await orch.hydrationPromise;
+      const loading: boolean[] = [];
       const answerable: boolean[] = [];
-      orch.subscribe(() =>
-        answerable.push(orch.isLoading || orch.runsHeadlessTools)
-      );
+      orch.subscribe(() => {
+        loading.push(orch.isLoading);
+        answerable.push(orch.isLoading || orch.runsHeadlessTools);
+      });
 
       void orch.submit({ messages: [message("m1")] });
-      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() =>
+        expect(client.runs.create).toHaveBeenCalledWith(
+          "t1",
+          "test-assistant",
+          expect.objectContaining({
+            command: expect.objectContaining({
+              resume: { "int-1": { "call-1": "sunny" } },
+            }),
+            multitaskStrategy: "enqueue",
+          })
+        )
+      );
+
+      expect(client.runs.stream).toHaveBeenCalledOnce();
+      expect(firstSignal.aborted).toBe(false);
+      expect(orch.isLoading).toBe(true);
+      expect(orch.runsHeadlessTools).toBe(true);
+
+      endFirst();
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledWith(
+          "t1",
+          "run-2",
+          expect.anything()
+        )
+      );
       await vi.waitFor(() => expect(orch.isLoading).toBe(true));
 
       expect(orch.runsHeadlessTools).toBe(false);
+      expect(loading).not.toContain(false);
       expect(answerable).not.toContain(false);
-      await orch.stop({ cancel: false });
+      expect(firstSignal.aborted).toBe(false);
+
+      endResume();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
       orch.dispose();
     });
 
@@ -4648,46 +4707,145 @@ describe("StreamOrchestrator runs", () => {
             })
         ),
       };
-      let streams = 0;
+      const firstEnded = deferred();
+      const secondEnded = deferred();
+      const thirdEnded = deferred();
       (client.runs.stream as Mock).mockImplementation(
-        (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => {
-          streams += 1;
-          const n = streams;
-          return {
-            async *[Symbol.asyncIterator]() {
-              payload.onRunCreated?.({ run_id: `run-${n}` });
-              if (n === 1) {
-                yield {
-                  event: "values",
-                  data: { __interrupt__: toolHead.tasks[0].interrupts },
-                };
-              }
-              if (n !== 2) await openUntil(payload.signal);
-            },
-          };
-        }
+        (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => ({
+          async *[Symbol.asyncIterator]() {
+            payload.onRunCreated?.({ run_id: "run-1" });
+            yield {
+              event: "values",
+              data: { __interrupt__: toolHead.tasks[0].interrupts },
+            };
+            await openUntil(payload.signal, firstEnded.promise);
+          },
+        })
+      );
+      (client.runs.create as Mock)
+        .mockResolvedValueOnce({
+          run_id: "run-2",
+          created_at: "2026-01-01T00:00:00Z",
+        })
+        .mockResolvedValueOnce({
+          run_id: "run-3",
+          created_at: "2026-01-01T00:00:01Z",
+        });
+      (client.runs.joinStream as Mock).mockImplementation(
+        (_threadId: string, runId: string, payload: RunsStreamPayload) => ({
+          async *[Symbol.asyncIterator]() {
+            await openUntil(
+              payload.signal,
+              runId === "run-2"
+                ? secondEnded.promise
+                : thirdEnded.promise
+            );
+            yield* [];
+          },
+        })
       );
       const orch = orchestrator({ tools: [tool] });
       orch.initThreadId("t1");
       await orch.hydrationPromise;
       void orch.submit({ messages: [message("m1")] });
       await vi.waitFor(() => expect(tool.execute).toHaveBeenCalled());
-      void orch.submitDirect({ messages: [message("m2")] });
+      await orch.submit({ messages: [message("m2")] });
+      await vi.waitFor(() => expect(client.runs.create).toHaveBeenCalledTimes(1));
+      expect(
+        (client.runs.create as Mock).mock.calls[0][2].multitaskStrategy
+      ).toBe("enqueue");
       const answerable: boolean[] = [];
       orch.subscribe(() =>
         answerable.push(orch.isLoading || orch.runsHeadlessTools)
       );
 
       answer("sunny");
-      await vi.waitFor(() => expect(client.runs.stream).toHaveBeenCalledTimes(3));
-      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+      await vi.waitFor(() => expect(client.runs.create).toHaveBeenCalledTimes(2));
 
       expect(
-        (client.runs.stream as Mock).mock.calls[2][2].command
+        (client.runs.create as Mock).mock.calls[1][2].command
       ).toBeDefined();
+      expect(
+        (client.runs.create as Mock).mock.calls[1][2].multitaskStrategy
+      ).toBe("enqueue");
+      expect(orch.runsHeadlessTools).toBe(true);
+
+      firstEnded.resolve();
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledTimes(1)
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+
+      expect(orch.runsHeadlessTools).toBe(true);
       expect(answerable).not.toContain(false);
+
+      secondEnded.resolve();
+      await vi.waitFor(() =>
+        expect(client.runs.joinStream).toHaveBeenCalledTimes(2)
+      );
+      await vi.waitFor(() => expect(orch.isLoading).toBe(true));
+
       expect(orch.runsHeadlessTools).toBe(false);
-      await orch.stop({ cancel: false });
+      expect(answerable).not.toContain(false);
+      expect(
+        (client.runs.joinStream as Mock).mock.calls[1][1]
+      ).toBe("run-3");
+
+      thirdEnded.resolve();
+      await vi.waitFor(() => expect(orch.isLoading).toBe(false));
+      expect(orch.runsHeadlessTools).toBe(false);
+      orch.dispose();
+    });
+
+    it("a queued headless resume dropped by a thread switch stops counting as running", async () => {
+      let answer!: (result: string) => void;
+      const tool: HeadlessToolImplementation<{ city: string }, string> = {
+        tool: { name: "get_weather" },
+        execute: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              answer = resolve;
+            })
+        ),
+      };
+      const firstEnded = deferred();
+      (client.runs.stream as Mock).mockImplementation(
+        (_threadId: string, _assistantId: string, payload: RunsStreamPayload) => ({
+          async *[Symbol.asyncIterator]() {
+            payload.onRunCreated?.({ run_id: "run-1" });
+            yield {
+              event: "values",
+              data: { __interrupt__: toolHead.tasks[0].interrupts },
+            };
+            await openUntil(payload.signal, firstEnded.promise);
+          },
+        })
+      );
+      (client.runs.create as Mock).mockResolvedValue({
+        run_id: "run-2",
+        created_at: "2026-01-01T00:00:00Z",
+      });
+      const orch = orchestrator({ tools: [tool] });
+      orch.initThreadId("t1");
+      await orch.hydrationPromise;
+      void orch.submit({ messages: [message("m1")] });
+      await vi.waitFor(() => expect(tool.execute).toHaveBeenCalled());
+
+      answer("sunny");
+      await vi.waitFor(() => expect(client.runs.create).toHaveBeenCalledOnce());
+      expect(orch.runsHeadlessTools).toBe(true);
+      expect(orch.isLoading).toBe(true);
+
+      orch.switchThread("t2");
+      await orch.hydrationPromise;
+      await vi.waitFor(() =>
+        expect(client.runs.cancel).toHaveBeenCalledWith("t1", "run-2")
+      );
+
+      orch.switchThread("t1");
+      await orch.hydrationPromise;
+      expect(orch.runsHeadlessTools).toBe(false);
+      expect(orch.isLoading).toBe(false);
       orch.dispose();
     });
 
