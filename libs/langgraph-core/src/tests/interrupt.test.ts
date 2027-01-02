@@ -232,3 +232,41 @@ describe("task result in state history", () => {
     ]);
   });
 });
+
+describe("sequential interrupts", () => {
+  it("keeps task in next when resuming into a second interrupt", async () => {
+    const checkpointer = new MemorySaver();
+    const graph = new StateGraph(
+      Annotation.Root({
+        answers: Annotation<string[]>({
+          reducer: (a: string[], b: string[]) => a.concat(b),
+          default: () => [],
+        }),
+      })
+    )
+      .addNode("review", () => {
+        const first = interrupt("first") as string;
+        const second = interrupt("second") as string;
+        return { answers: [first, second] };
+      })
+      .addEdge(START, "review")
+      .compile({ checkpointer });
+
+    const config = { configurable: { thread_id: "t1" } };
+
+    await graph.invoke({ answers: [] }, config);
+    expect((await graph.getState(config)).next).toEqual(["review"]);
+
+    await graph.invoke(new Command({ resume: "yes" }), config);
+    // After resuming the first interrupt, the node should hit the second
+    // interrupt and still appear in next.
+    expect((await graph.getState(config)).next).toEqual(["review"]);
+
+    const result = await graph.invoke(
+      new Command({ resume: "also yes" }),
+      config
+    );
+    expect((await graph.getState(config)).next).toEqual([]);
+    expect(result.answers).toEqual(["yes", "also yes"]);
+  });
+});
