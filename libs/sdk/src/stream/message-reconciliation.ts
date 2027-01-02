@@ -1,4 +1,4 @@
-import type { BaseMessage } from "@langchain/core/messages";
+import { type BaseMessage, ToolMessage } from "@langchain/core/messages";
 
 export interface ReconcileMessagesFromValuesOptions {
   /**
@@ -90,13 +90,16 @@ export function reconcileMessagesFromValues({
       ? currentMessages[streamIdx]
       : undefined;
 
-    if (
-      streamedMessage != null &&
-      preferValuesMessage?.(valuesMessage, streamedMessage) !== true
-    ) {
-      merged.push(streamedMessage);
-    } else {
+    if (streamedMessage == null) {
       merged.push(valuesMessage);
+    } else if (preferValuesMessage?.(valuesMessage, streamedMessage)) {
+      merged.push(withMissingToolArtifact(valuesMessage, streamedMessage));
+    } else {
+      merged.push(
+        addOnly
+          ? streamedMessage
+          : withMissingToolArtifact(streamedMessage, valuesMessage)
+      );
     }
   }
 
@@ -119,6 +122,37 @@ export function reconcileMessagesFromValues({
       : merged,
     valueMessageIds,
   };
+}
+
+// A committed tool artifact can arrive without stream-only metadata like
+// the namespace or finish reason. Keep the chosen message and fill just
+// the missing artifact from the other copy of the same result.
+function withMissingToolArtifact(
+  message: BaseMessage,
+  other: BaseMessage
+): BaseMessage {
+  if (
+    !ToolMessage.isInstance(message) ||
+    message.artifact != null ||
+    !ToolMessage.isInstance(other) ||
+    other.artifact == null ||
+    message.tool_call_id !== other.tool_call_id ||
+    !jsonishEqual(message.content, other.content)
+  ) {
+    return message;
+  }
+
+  return new ToolMessage({
+    ...(message.id != null ? { id: message.id } : {}),
+    ...(message.name != null ? { name: message.name } : {}),
+    content: message.content,
+    tool_call_id: message.tool_call_id,
+    ...(message.status != null ? { status: message.status } : {}),
+    ...(message.metadata != null ? { metadata: message.metadata } : {}),
+    additional_kwargs: message.additional_kwargs,
+    response_metadata: message.response_metadata,
+    artifact: other.artifact,
+  });
 }
 
 /**
@@ -422,6 +456,7 @@ export function messagesEqual(
     jsonishEqual(previous.content, next.content) &&
     previousRecord.tool_call_id === nextRecord.tool_call_id &&
     previousRecord.status === nextRecord.status &&
+    jsonishEqual(previousRecord.artifact, nextRecord.artifact) &&
     jsonishEqual(
       previousRecord.additional_kwargs,
       nextRecord.additional_kwargs
